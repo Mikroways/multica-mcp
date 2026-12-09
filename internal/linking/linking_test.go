@@ -140,18 +140,77 @@ func TestRelinkRevokesPrevious(t *testing.T) {
 	}
 }
 
+// A previous row that does not decrypt with a known key is bad: the new link
+// replaces it, as before the N-d fix.
 func TestRelinkWhenOldRowUndecryptable(t *testing.T) {
 	e := newEnv(t)
 	e.fake.AddUser(anaEmail, ws1)
 	id := ident("ana", anaEmail)
 	e.link(t, id)
 	l, _ := e.st.Get(context.Background(), testIssuer, "ana")
-	l.KeyID, l.Status = "gone", store.StatusInvalid
+	l.PATIDCiphertext[len(l.PATIDCiphertext)-1] ^= 1
+	l.Status = store.StatusInvalid
 	_ = e.st.Put(context.Background(), l)
 	e.link(t, id)
+	second := e.lastPAT(t)
 	l, _ = e.st.Get(context.Background(), testIssuer, "ana")
-	if l.KeyID != "k1" || l.Status != store.StatusActive {
-		t.Fatalf("link %+v", l)
+	got, err := e.kr.Open(l.KeyID, keyring.AAD{Issuer: testIssuer, Subject: "ana", Column: ColumnPAT}, l.PATCiphertext)
+	if err != nil || string(got) != second || l.Status != store.StatusActive {
+		t.Fatalf("the row does not have the new PAT: %+v", l)
+	}
+	if !e.fake.TokenValid(second) {
+		t.Fatal("the new PAT was revoked")
+	}
+	if !strings.Contains(e.logs.String(), "undecryptable") {
+		t.Fatal("no reason in the log")
+	}
+}
+
+// Security review N-d: a previous row with a key that this process does not
+// have keeps a PAT that only that key can read. confirmar_codigo must not
+// replace the row: it revokes the new PAT and keeps the old row, so the old
+// PAT can still be revoked when the key is back.
+func TestRelinkWhenOldRowKeyUnknown(t *testing.T) {
+	e := newEnv(t)
+	e.fake.AddUser(anaEmail, ws1)
+	id := ident("ana", anaEmail)
+	e.link(t, id)
+	first := e.lastPAT(t)
+	old, _ := e.st.Get(context.Background(), testIssuer, "ana")
+	old.KeyID, old.Status = "gone", store.StatusInvalid
+	_ = e.st.Put(context.Background(), old)
+	old, _ = e.st.Get(context.Background(), testIssuer, "ana")
+
+	e.fake.Advance(61 * time.Second)
+	e.clock.add(61 * time.Second)
+	if _, err := e.svc.StartLink(context.Background(), id); err != nil {
+		t.Fatalf("StartLink: %v", err)
+	}
+	code := e.fake.Code(anaEmail)
+	if err := e.svc.ConfirmCode(context.Background(), id, code); !errors.Is(err, ErrKeyUnavailable) {
+		t.Fatalf("err = %v", err)
+	}
+	second := e.lastPAT(t)
+	if second == first || e.fake.TokenValid(second) {
+		t.Fatal("the new PAT is still valid")
+	}
+	if !e.fake.TokenValid(first) {
+		t.Fatal("the previous PAT changed")
+	}
+	got, _ := e.st.Get(context.Background(), testIssuer, "ana")
+	if !reflect.DeepEqual(got, old) {
+		t.Fatalf("the previous row changed:\n got %+v\nwant %+v", got, old)
+	}
+	logs := e.logs.String()
+	for _, want := range []string{`"reason":"key_unavailable"`, `"key_id":"gone"`, `"sub":"ana"`} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("the log does not have %s: %s", want, logs)
+		}
+	}
+	for _, s := range append(e.fake.JWTs(), append(e.fake.PATs(), code, anaEmail)...) {
+		if strings.Contains(logs, s) {
+			t.Fatal("the log contains a secret")
+		}
 	}
 }
 

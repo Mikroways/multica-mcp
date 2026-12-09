@@ -235,9 +235,9 @@ func (s *Service) ConfirmCode(ctx context.Context, id oauth.Identity, code strin
 	if err != nil {
 		return s.mapError(err)
 	}
-	reject := func(reason string, err error) error {
+	reject := func(reason string, err error, attrs ...any) error {
 		s.revoke(ctx, id, jwt, tok.ID, "rejected_pat")
-		s.log.Warn("link rejected", slog.String("sub", id.Subject), slog.String("reason", reason))
+		s.log.Warn("link rejected", append([]any{slog.String("sub", id.Subject), slog.String("reason", reason)}, attrs...)...)
 		return err
 	}
 	me, err := s.mc.Me(ctx, tok.Secret)
@@ -261,10 +261,16 @@ func (s *Service) ConfirmCode(ctx context.Context, id oauth.Identity, code strin
 		defaultWS = ws[0].ID
 	}
 	if old, err := s.st.Get(ctx, id.Issuer, id.Subject); err == nil {
-		if oldID, err := s.open(old, ColumnPATID); err == nil {
-			s.revoke(ctx, id, jwt, oldID, "previous_pat")
-		} else {
+		oldID, err := s.open(old, ColumnPATID)
+		switch {
+		case errors.Is(err, keyring.ErrUnknownKey):
+			// Security review N-d: only the missing key can read the previous
+			// PAT. Keep the row, so the PAT can be revoked when the key is back.
+			return reject("key_unavailable", ErrKeyUnavailable, slog.String("key_id", old.KeyID))
+		case err != nil:
 			s.log.Warn("previous PAT not revoked", slog.String("sub", id.Subject), slog.String("reason", "undecryptable"))
+		default:
+			s.revoke(ctx, id, jwt, oldID, "previous_pat")
 		}
 		if defaultWS == "" {
 			defaultWS = old.DefaultWorkspaceID

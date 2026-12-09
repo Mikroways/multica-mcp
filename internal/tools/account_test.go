@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Mikroways/multica-mcp/internal/multica/multicatest"
 	"github.com/Mikroways/multica-mcp/internal/oauth/oauthtest"
+	"github.com/Mikroways/multica-mcp/internal/store"
 )
 
 var ws1 = multicatest.Workspace{ID: "ws-1", Name: "Mikroways", Slug: "mikroways", IssuePrefix: "MW"}
@@ -237,4 +239,29 @@ func TestUnknownKeyMessage(t *testing.T) {
 	_ = le.Store.Put(ctx, l)
 	text, isErr := call(t, cs, "listar_workspaces", nil)
 	mustContain(t, text, isErr, true, "No puedo leer tu vinculación ahora. Probá en un rato.")
+}
+
+// Security review N-d: confirmar_codigo with a previous row that uses an
+// unknown key fails. The message says to try later and does not say which
+// control failed.
+func TestConfirmUnknownKeyMessage(t *testing.T) {
+	cs, le := connectEnv(t, nil, nil)
+	le.Fake.AddUser(oauthtest.Email, ws1)
+	// A previous row, not active, with a key that this process does not have.
+	now := time.Now()
+	err := le.Store.Put(context.Background(), store.Link{
+		Issuer: oauthtest.Issuer, Subject: "user-a", EmailHMAC: []byte("hmac"),
+		Status: store.StatusInvalid, PATCiphertext: []byte("ct"), PATIDCiphertext: []byte("ct"),
+		KeyID: "gone", CreatedAt: now, UpdatedAt: now, LastUsedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, isErr := call(t, cs, "vincular_cuenta", nil)
+	mustContain(t, text, isErr, false, "Te mandé un código a tu email")
+	text, isErr = call(t, cs, "confirmar_codigo", map[string]any{"codigo": le.Fake.Code(oauthtest.Email)})
+	mustContain(t, text, isErr, true, "No pude vincular tu cuenta. Probá en un rato.")
+	if strings.Contains(strings.ToLower(text), "clave") {
+		t.Fatalf("the message tells which control failed: %q", text)
+	}
 }
