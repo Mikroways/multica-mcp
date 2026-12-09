@@ -47,8 +47,25 @@ var asymmetricAlgs = []jose.SignatureAlgorithm{
 }
 
 // NewVerifier checks cfg and returns a Verifier.
-// It rejects "none", HMAC algorithms and an allowed azp equal to the audience.
 func NewVerifier(cfg Config, keys KeySet) (*Verifier, error) {
+	algs, err := cfg.algorithms()
+	if err != nil {
+		return nil, err
+	}
+	if keys == nil {
+		return nil, errors.New("oauth: key set is required")
+	}
+	return &Verifier{cfg: cfg, algs: algs, keys: keys, now: time.Now}, nil
+}
+
+// Validate checks cfg. It rejects "none", HMAC algorithms and an allowed
+// azp equal to the audience.
+func (cfg Config) Validate() error {
+	_, err := cfg.algorithms()
+	return err
+}
+
+func (cfg Config) algorithms() ([]jose.SignatureAlgorithm, error) {
 	if cfg.Issuer == "" {
 		return nil, errors.New("oauth: issuer is required")
 	}
@@ -72,10 +89,7 @@ func NewVerifier(cfg Config, keys KeySet) (*Verifier, error) {
 		}
 		algs = append(algs, alg)
 	}
-	if keys == nil {
-		return nil, errors.New("oauth: key set is required")
-	}
-	return &Verifier{cfg: cfg, algs: algs, keys: keys, now: time.Now}, nil
+	return algs, nil
 }
 
 // claims are the access token claims that the server reads.
