@@ -350,6 +350,8 @@ func (h *handlers) assign(ctx context.Context, req *mcp.CallToolRequest, in Assi
 			note = "\n- No arrancó ningún agente."
 		case outcome.Started():
 			startedIDs = append(startedIDs, c.outcomeAgent(ctx, *outcome))
+		case outcome.Status == "deferred":
+			note = "\n- Multica dejó el agente en espera (" + clean(outcome.ReasonCode) + ")."
 		default:
 			note = "\n- Multica no arrancó el agente (" + clean(outcome.ReasonCode) + ")."
 		}

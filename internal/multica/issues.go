@@ -73,10 +73,15 @@ type Outcome struct {
 	ReasonCode string `json:"reason_code"`
 }
 
-// Started reports whether the outcome means that a run starts now or later.
-// blocked does not start; deferred with run_suppressed does not start.
+// Started reports whether a run starts now: queued, coalesced (merged into a
+// pending run) or steered. deferred waits (for example, backlog or
+// suppress_run) and blocked does not start (internal/handler/admission.go).
 func (o Outcome) Started() bool {
-	return o.Status != "blocked" && !(o.Status == "deferred" && o.ReasonCode == "run_suppressed")
+	switch o.Status {
+	case "queued", "coalesced", "steered":
+		return true
+	}
+	return false
 }
 
 // TriggerPreview is the body of POST /api/issues/preview-trigger.

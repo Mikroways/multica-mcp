@@ -270,3 +270,12 @@ func TestDirectory(t *testing.T) {
 		t.Fatalf("projects: %+v %v", projects, err)
 	}
 }
+
+func TestOutcomeStarted(t *testing.T) {
+	for status, want := range map[string]bool{"queued": true, "coalesced": true, "steered": true,
+		"deferred": false, "blocked": false, "": false} {
+		if got := (multica.Outcome{Status: status}).Started(); got != want {
+			t.Errorf("%q: got %v, want %v", status, got, want)
+		}
+	}
+}
