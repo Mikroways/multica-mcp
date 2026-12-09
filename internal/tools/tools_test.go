@@ -3,6 +3,7 @@ package tools_test
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/Mikroways/multica-mcp/internal/linking/linkingtest"
 	"github.com/Mikroways/multica-mcp/internal/oauth"
 	"github.com/Mikroways/multica-mcp/internal/oauth/oauthtest"
 	"github.com/Mikroways/multica-mcp/internal/tools"
@@ -31,6 +33,15 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 func connect(t *testing.T, mutate func(map[string]any),
 	elicit func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error)) *mcp.ClientSession {
 	t.Helper()
+	cs, _ := connectEnv(t, mutate, elicit)
+	return cs
+}
+
+// connectEnv is connect, and it also returns the linking environment with the fake Multica.
+func connectEnv(t *testing.T, mutate func(map[string]any),
+	elicit func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error)) (*mcp.ClientSession, *linkingtest.Env) {
+	t.Helper()
+	le := linkingtest.New(t, slog.New(slog.DiscardHandler))
 	s := oauthtest.NewSigner()
 	v, err := oauth.NewVerifier(oauth.Config{
 		Issuer: oauthtest.Issuer, Audience: oauthtest.Audience,
@@ -39,7 +50,7 @@ func connect(t *testing.T, mutate func(map[string]any),
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := tools.NewServer("test")
+	server := tools.NewServer("test", le.Service)
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
 	ts := httptest.NewServer(auth.RequireBearerToken(v.Verify, nil)(h))
 	t.Cleanup(ts.Close)
@@ -54,7 +65,7 @@ func connect(t *testing.T, mutate func(map[string]any),
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cs.Close() })
-	return cs
+	return cs, le
 }
 
 func callTool(t *testing.T, cs *mcp.ClientSession, name string) (string, map[string]any) {
@@ -94,7 +105,7 @@ func TestToolAnnotations(t *testing.T) {
 	for _, tool := range res.Tools {
 		got[tool.Name] = tool
 	}
-	for _, name := range []string{"estado_cuenta", "probar_confirmacion"} {
+	for _, name := range []string{"estado_cuenta", "probar_confirmacion", "listar_workspaces"} {
 		tool := got[name]
 		if tool == nil {
 			t.Fatalf("tool %s not listed", name)
@@ -106,8 +117,18 @@ func TestToolAnnotations(t *testing.T) {
 			t.Errorf("%s: no description", name)
 		}
 	}
-	if len(res.Tools) != 2 {
-		t.Errorf("expected 2 tools, got %d", len(res.Tools))
+	if d := got["desvincular_cuenta"]; d == nil || d.Annotations == nil || d.Annotations.DestructiveHint == nil || !*d.Annotations.DestructiveHint {
+		t.Error("desvincular_cuenta: DestructiveHint not set")
+	}
+	for _, name := range []string{"vincular_cuenta", "confirmar_codigo"} {
+		tool := got[name]
+		if tool == nil || tool.Annotations == nil || tool.Annotations.ReadOnlyHint ||
+			tool.Annotations.DestructiveHint == nil || *tool.Annotations.DestructiveHint {
+			t.Errorf("%s: annotations", name)
+		}
+	}
+	if len(res.Tools) != 6 {
+		t.Errorf("expected 6 tools, got %d", len(res.Tools))
 	}
 }
 

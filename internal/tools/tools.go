@@ -1,9 +1,12 @@
 // Package tools defines the MCP tools of the server.
 //
-// Stage 1 has two tools without side effects:
+// Tools of stage 1, without side effects:
 //   - estado_cuenta: who the user is, and the state of the Multica account link.
 //   - probar_confirmacion: asks for a confirmation with MCP elicitation and reports the answer.
 //     It gives the evidence for decision D1 in each Claude client.
+//
+// Tools of stage 2 (account.go, workspaces.go): vincular_cuenta,
+// confirmar_codigo, desvincular_cuenta and listar_workspaces.
 package tools
 
 import (
@@ -13,6 +16,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/Mikroways/multica-mcp/internal/linking"
 	"github.com/Mikroways/multica-mcp/internal/oauth"
 )
 
@@ -31,10 +35,18 @@ const (
 // NoInput is the input of a tool without parameters.
 type NoInput struct{}
 
+// Values of AccountStatus.State.
+const (
+	StateLinked   = "vinculada"
+	StateUnlinked = "sin_vincular"
+	StateExpired  = "vencida"
+)
+
 // AccountStatus is the structured output of estado_cuenta.
 type AccountStatus struct {
 	Name        string `json:"nombre"`
 	Linked      bool   `json:"vinculada"`
+	State       string `json:"estado"`
 	Elicitation bool   `json:"soporta_elicitacion"`
 }
 
@@ -45,22 +57,23 @@ type ConfirmationTest struct {
 	Confirmed   bool   `json:"confirmo"`
 }
 
-// NewServer returns an MCP server with the tools of stage 1.
-func NewServer(version string) *mcp.Server {
+// NewServer returns an MCP server with all the tools.
+func NewServer(version string, links *linking.Service) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "multica-mcp", Title: "Multica", Version: version}, nil)
-	Register(s)
+	Register(s, links)
 	return s
 }
 
-// Register adds the tools of stage 1 to s.
-func Register(s *mcp.Server) {
+// Register adds all the tools to s.
+func Register(s *mcp.Server, links *linking.Service) {
+	h := &handlers{links: links}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:  "estado_cuenta",
 		Title: "Estado de la cuenta",
 		Description: "Dice quién sos y si tu cuenta de Multica está vinculada. " +
 			"También dice si este cliente de Claude soporta confirmaciones. No cambia nada.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)},
-	}, accountStatus)
+	}, h.accountStatus)
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:  "probar_confirmacion",
@@ -69,7 +82,13 @@ func Register(s *mcp.Server) {
 			"No hace ningún cambio. Sirve para saber si este cliente de Claude muestra confirmaciones.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: new(false)},
 	}, confirmationTest)
+
+	registerAccount(s, h)
+	registerWorkspaces(s, h)
 }
+
+// handlers holds the dependencies of the tools.
+type handlers struct{ links *linking.Service }
 
 func text(s string) []mcp.Content { return []mcp.Content{&mcp.TextContent{Text: s}} }
 
@@ -93,13 +112,28 @@ func identity(req *mcp.CallToolRequest) (oauth.Identity, error) {
 	return id, nil
 }
 
-func accountStatus(_ context.Context, req *mcp.CallToolRequest, _ NoInput) (*mcp.CallToolResult, AccountStatus, error) {
+func (h *handlers) accountStatus(ctx context.Context, req *mcp.CallToolRequest, _ NoInput) (*mcp.CallToolResult, AccountStatus, error) {
 	id, err := identity(req)
 	if err != nil {
 		return nil, AccountStatus{}, err
 	}
-	out := AccountStatus{Name: id.DisplayName(), Linked: false, Elicitation: supportsElicitation(req)}
-	msg := "Sos " + out.Name + ". Tu cuenta de Multica está sin vincular."
+	st, err := h.links.Status(ctx, id)
+	if err != nil {
+		return failure(err), AccountStatus{}, nil
+	}
+	out := AccountStatus{Name: id.DisplayName(), Elicitation: supportsElicitation(req)}
+	msg := "Sos " + out.Name + "."
+	switch st {
+	case linking.StateActive:
+		out.Linked, out.State = true, StateLinked
+		msg += " Tu cuenta de Multica está vinculada."
+	case linking.StateInvalid:
+		out.State = StateExpired
+		msg += " Tu vinculación con Multica venció. Decí 'vincular cuenta'."
+	default:
+		out.State = StateUnlinked
+		msg += " Tu cuenta de Multica está sin vincular."
+	}
 	if out.Elicitation {
 		msg += " Tu cliente soporta confirmaciones."
 	} else {

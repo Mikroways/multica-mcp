@@ -314,3 +314,6 @@ func (s *Service) open(l store.Link, column string) (string, error) {
 	b, err := s.kr.Open(l.KeyID, aad(l, column), ct)
 	return string(b), err
 }
+
+// Multica returns the Multica client, for the tools that run inside WithPAT.
+func (s *Service) Multica() Multica { return s.mc }

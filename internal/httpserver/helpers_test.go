@@ -19,6 +19,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/Mikroways/multica-mcp/internal/httpserver"
+	"github.com/Mikroways/multica-mcp/internal/linking/linkingtest"
 	"github.com/Mikroways/multica-mcp/internal/logging"
 	"github.com/Mikroways/multica-mcp/internal/oauth"
 	"github.com/Mikroways/multica-mcp/internal/oauth/oauthtest"
@@ -52,6 +53,7 @@ type env struct {
 	public     *httptest.Server
 	intern     *httptest.Server
 	logs       *syncBuffer
+	linking    *linkingtest.Env
 }
 
 func newEnv(t *testing.T) *env {
@@ -70,7 +72,8 @@ func newEnv(t *testing.T) *env {
 	e := &env{signer: s, logs: logs}
 	e.panicValue.Store("boom")
 	// A test-only tool that panics, to test the recovery inside the MCP SDK goroutines.
-	server := tools.NewServer("test")
+	e.linking = linkingtest.New(t, log)
+	server := tools.NewServer("test", e.linking.Service)
 	mcp.AddTool(server, &mcp.Tool{Name: "explotar"}, func(context.Context, *mcp.CallToolRequest, tools.NoInput) (*mcp.CallToolResult, any, error) {
 		panic(e.panicValue.Load().(string))
 	})
