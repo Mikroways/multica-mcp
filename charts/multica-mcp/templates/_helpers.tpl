@@ -82,6 +82,8 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
   value: {{ .Values.config.logLevel | quote }}
 - name: MCP_SESSION_TIMEOUT
   value: {{ .Values.config.sessionTimeout | quote }}
+- name: MCP_CONFIRMATION_FALLBACK
+  value: {{ .Values.confirmation.fallback | quote }}
 - name: MULTICA_API_URL
   value: {{ required "multica.apiURL is required" .Values.multica.apiURL | quote }}
 - name: MCP_KEYS_DIR

@@ -86,7 +86,10 @@ func newEnvLog(t *testing.T, raw bool) *env {
 	e.panicValue.Store("boom")
 	// A test-only tool that panics, to test the recovery inside the MCP SDK goroutines.
 	e.linking = linkingtest.New(t, log)
-	server := tools.NewServer("test", e.linking.Service)
+	server, err := tools.NewServer("test", e.linking.Service, tools.Options{Log: log})
+	if err != nil {
+		t.Fatal(err)
+	}
 	mcp.AddTool(server, &mcp.Tool{Name: "explotar"}, func(context.Context, *mcp.CallToolRequest, tools.NoInput) (*mcp.CallToolResult, any, error) {
 		panic(e.panicValue.Load().(string))
 	})

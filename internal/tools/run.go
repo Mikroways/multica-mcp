@@ -1,0 +1,413 @@
+package tools
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/Mikroways/multica-mcp/internal/multica"
+	"github.com/Mikroways/multica-mcp/internal/oauth"
+)
+
+// API is the part of the Multica API that the issue tools use.
+type API interface {
+	Me(ctx context.Context, bearer string) (multica.User, error)
+	ListWorkspaces(ctx context.Context, bearer string) ([]multica.Workspace, error)
+	ListIssues(ctx context.Context, bearer, workspace string, f multica.IssueFilter) (multica.IssueList, error)
+	GetIssue(ctx context.Context, bearer, workspace, ref string) (multica.Issue, error)
+	ListComments(ctx context.Context, bearer, workspace, issueID string, n int) ([]multica.Comment, error)
+	CreateIssue(ctx context.Context, bearer, workspace string, in multica.NewIssue) (multica.Issue, error)
+	AssignIssue(ctx context.Context, bearer, workspace, issueID, assigneeType, assigneeID string) (multica.Issue, *multica.Outcome, error)
+	AddComment(ctx context.Context, bearer, workspace, issueID, content, key string) (multica.Comment, []multica.Outcome, error)
+	PreviewTrigger(ctx context.Context, bearer, workspace string, in multica.TriggerPreview) ([]string, error)
+	PreviewComment(ctx context.Context, bearer, workspace, issueID, content string) ([]multica.PreviewAgent, error)
+	ActiveTasks(ctx context.Context, bearer, workspace, issueID string) ([]multica.Task, error)
+	TaskRuns(ctx context.Context, bearer, workspace, issueID string) ([]multica.Task, error)
+	WorkingAgents(ctx context.Context, bearer, workspace string) ([]multica.WorkingAgent, error)
+	ChildProgress(ctx context.Context, bearer, workspace string) (map[string]multica.Progress, error)
+	Members(ctx context.Context, bearer, workspace string) ([]multica.Member, error)
+	Agents(ctx context.Context, bearer, workspace string) ([]multica.Agent, error)
+	Squads(ctx context.Context, bearer, workspace string) ([]multica.Squad, error)
+	Projects(ctx context.Context, bearer, workspace string) ([]multica.Project, error)
+}
+
+// lastWorkspace keeps the last workspace that each user used (design §7.1).
+// It lives in memory: after a restart, a user with more than one workspace
+// says the workspace again.
+type lastWorkspace struct {
+	mu sync.Mutex
+	m  map[string]string // oauth.UserID -> workspace ID
+}
+
+func (l *lastWorkspace) get(user string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.m[user]
+}
+
+func (l *lastWorkspace) set(user, ws string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.m == nil {
+		l.m = map[string]string{}
+	}
+	if len(l.m) >= 100000 {
+		clear(l.m)
+	}
+	l.m[user] = ws
+}
+
+// call holds the data of one tool call with a linked account.
+type call struct {
+	id  oauth.Identity
+	req *mcp.CallToolRequest
+	pat string
+	ws  multica.Workspace
+	api API
+
+	agents   []multica.Agent
+	members  []multica.Member
+	squads   []multica.Squad
+	projects []multica.Project
+}
+
+func (c *call) user() string { return oauth.UserID(c.id.Issuer, c.id.Subject) }
+
+// ask is a question to the user (for example, which workspace). It is not an
+// error, and the tool does not run.
+type ask struct{ res *mcp.CallToolResult }
+
+func (a *ask) Error() string { return "tools: question to the user" }
+
+// question returns an ask with a sentence and, after the fixed line of
+// Multica content, up to maxItems names.
+func question(sentence string, names []string) *ask {
+	var b strings.Builder
+	b.WriteString(sentence)
+	if len(names) > 0 {
+		b.WriteString("\n" + untrustedHeader)
+		for i, n := range names {
+			if i == maxItems {
+				fmt.Fprintf(&b, "\ny %d más.", len(names)-maxItems)
+				break
+			}
+			b.WriteString("\n- " + clean(n))
+		}
+	}
+	return &ask{res: plain(b.String())}
+}
+
+// run runs fn with the PAT of the user and the chosen workspace.
+// fn returns the text result; errors of Multica become short messages.
+func (h *handlers) run(ctx context.Context, req *mcp.CallToolRequest, tool, wsIn string,
+	fn func(ctx context.Context, c *call) (*mcp.CallToolResult, error)) (*mcp.CallToolResult, error) {
+	id, err := identity(req)
+	if err != nil {
+		return nil, err
+	}
+	var res *mcp.CallToolResult
+	err = h.links.WithPAT(ctx, id, func(ctx context.Context, pat string) error {
+		wss, err := h.api.ListWorkspaces(ctx, pat)
+		if err != nil {
+			return err
+		}
+		c := &call{id: id, req: req, pat: pat, api: h.api}
+		if c.ws, err = h.pickWorkspace(c.user(), wss, wsIn); err != nil {
+			return err
+		}
+		res, err = fn(ctx, c)
+		if err == nil {
+			h.last.set(c.user(), c.ws.ID)
+		}
+		return err
+	})
+	var q *ask
+	switch {
+	case errors.As(err, &q):
+		return q.res, nil
+	case err != nil:
+		h.logError(tool, id, err)
+		return failure(err), nil
+	}
+	return res, nil
+}
+
+// logError logs a failed tool call: tool, sub and, for Multica, the method,
+// the route without IDs and the status (design §8). Never the error text.
+func (h *handlers) logError(tool string, id oauth.Identity, err error) {
+	attrs := []any{slog.String("tool", tool), slog.String("sub", id.Subject)}
+	var ae *multica.APIError
+	switch {
+	case errors.As(err, &ae):
+		attrs = append(attrs, slog.String("multica_method", ae.Method), slog.String("multica_route", ae.Path),
+			slog.Int("multica_status", ae.Status))
+		if ae.Code != "" {
+			attrs = append(attrs, slog.String("multica_code", ae.Code))
+		}
+	case multica.IsUnavailable(err):
+		attrs = append(attrs, slog.String("reason", "multica_unavailable"))
+	default:
+		attrs = append(attrs, slog.String("reason", "other"))
+	}
+	h.log.Warn("tool error", attrs...)
+}
+
+// pickWorkspace chooses the workspace (design §7.1): the one that the user
+// says, the only one, or the last one used. Otherwise it asks.
+func (h *handlers) pickWorkspace(user string, wss []multica.Workspace, in string) (multica.Workspace, error) {
+	names := make([]string, 0, len(wss))
+	for _, w := range wss {
+		names = append(names, w.Name)
+	}
+	if in = strings.TrimSpace(in); in != "" {
+		for _, w := range wss {
+			if strings.EqualFold(w.Slug, in) || strings.EqualFold(w.ID, in) {
+				return w, nil
+			}
+		}
+		cands := make([]candidate, 0, len(wss))
+		for _, w := range wss {
+			cands = append(cands, candidate{ID: w.ID, Name: w.Name, Kind: "workspace"})
+		}
+		got, matches, err := matchName(in, cands)
+		switch {
+		case errors.Is(err, errAmbiguous):
+			return multica.Workspace{}, question("Hay varios workspaces con ese nombre. Decí cuál.", candNames(matches))
+		case err != nil:
+			return multica.Workspace{}, question("No encontré ese workspace. Tus workspaces:", names)
+		}
+		for _, w := range wss {
+			if w.ID == got.ID {
+				return w, nil
+			}
+		}
+	}
+	switch len(wss) {
+	case 0:
+		return multica.Workspace{}, question("No tenés workspaces en Multica.", nil)
+	case 1:
+		return wss[0], nil
+	}
+	if last := h.last.get(user); last != "" {
+		for _, w := range wss {
+			if w.ID == last {
+				return w, nil
+			}
+		}
+	}
+	return multica.Workspace{}, question(fmt.Sprintf("Tenés %d workspaces. Decí cuál.", len(wss)), names)
+}
+
+func candNames(cs []candidate) []string {
+	out := make([]string, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, c.Name)
+	}
+	return out
+}
+
+// loadAgents reads the agents of the workspace once per call.
+func (c *call) loadAgents(ctx context.Context) error {
+	if c.agents != nil {
+		return nil
+	}
+	a, err := c.api.Agents(ctx, c.pat, c.ws.ID)
+	if a == nil {
+		a = []multica.Agent{}
+	}
+	c.agents = a
+	return err
+}
+
+func (c *call) loadMembers(ctx context.Context) error {
+	if c.members != nil {
+		return nil
+	}
+	m, err := c.api.Members(ctx, c.pat, c.ws.ID)
+	if m == nil {
+		m = []multica.Member{}
+	}
+	c.members = m
+	return err
+}
+
+func (c *call) loadSquads(ctx context.Context) error {
+	if c.squads != nil {
+		return nil
+	}
+	s, err := c.api.Squads(ctx, c.pat, c.ws.ID)
+	if s == nil {
+		s = []multica.Squad{}
+	}
+	c.squads = s
+	return err
+}
+
+// agentName returns the name of an agent ID, or "un agente".
+func (c *call) agentName(ctx context.Context, id string) string {
+	if c.loadAgents(ctx) == nil {
+		for _, a := range c.agents {
+			if a.ID == id {
+				return a.Name
+			}
+		}
+	}
+	return "un agente"
+}
+
+// assigneeName returns the name of a member, agent or squad.
+func (c *call) assigneeName(ctx context.Context, typ, id string) string {
+	switch typ {
+	case "agent":
+		return c.agentName(ctx, id)
+	case "member":
+		if c.loadMembers(ctx) == nil {
+			for _, m := range c.members {
+				if m.UserID == id {
+					return m.Name
+				}
+			}
+		}
+		return "una persona"
+	case "squad":
+		if c.loadSquads(ctx) == nil {
+			for _, s := range c.squads {
+				if s.ID == id {
+					return s.Name
+				}
+			}
+		}
+		return "un squad"
+	}
+	return "nadie"
+}
+
+// me are the words for "me" in an assignee filter.
+var me = map[string]bool{"yo": true, "mi": true, "me": true, "mio": true, "mis": true, "mios": true}
+
+// resolveAssignee resolves a name to a member, an agent or a squad of kinds.
+func (c *call) resolveAssignee(ctx context.Context, in string, kinds ...string) (candidate, error) {
+	if me[fold(in)] && containsKind(kinds, "member") {
+		u, err := c.api.Me(ctx, c.pat)
+		if err != nil {
+			return candidate{}, err
+		}
+		return candidate{ID: u.ID, Name: u.Name, Kind: "member"}, nil
+	}
+	var cands []candidate
+	for _, k := range kinds {
+		switch k {
+		case "member":
+			if err := c.loadMembers(ctx); err != nil {
+				return candidate{}, err
+			}
+			for _, m := range c.members {
+				cands = append(cands, candidate{ID: m.UserID, Name: m.Name, Kind: k})
+			}
+		case "agent":
+			if err := c.loadAgents(ctx); err != nil {
+				return candidate{}, err
+			}
+			for _, a := range c.agents {
+				cands = append(cands, candidate{ID: a.ID, Name: a.Name, Kind: k})
+			}
+		case "squad":
+			if err := c.loadSquads(ctx); err != nil {
+				return candidate{}, err
+			}
+			for _, s := range c.squads {
+				cands = append(cands, candidate{ID: s.ID, Name: s.Name, Kind: k})
+			}
+		}
+	}
+	got, matches, err := matchName(in, cands)
+	switch {
+	case errors.Is(err, errAmbiguous):
+		return candidate{}, question("Hay varios con ese nombre. Decí cuál.", candNames(matches))
+	case err != nil:
+		return candidate{}, question("No encontré a nadie con ese nombre en este workspace.", nil)
+	}
+	return got, nil
+}
+
+func containsKind(kinds []string, k string) bool {
+	for _, x := range kinds {
+		if x == k {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveProject resolves a project name.
+func (c *call) resolveProject(ctx context.Context, in string) (candidate, error) {
+	if c.projects == nil {
+		p, err := c.api.Projects(ctx, c.pat, c.ws.ID)
+		if err != nil {
+			return candidate{}, err
+		}
+		c.projects = p
+	}
+	cands := make([]candidate, 0, len(c.projects))
+	for _, p := range c.projects {
+		cands = append(cands, candidate{ID: p.ID, Name: p.Title, Kind: "project"})
+	}
+	got, matches, err := matchName(in, cands)
+	switch {
+	case errors.Is(err, errAmbiguous):
+		return candidate{}, question("Hay varios proyectos con ese nombre. Decí cuál.", candNames(matches))
+	case err != nil:
+		return candidate{}, question("No encontré ese proyecto en este workspace.", nil)
+	}
+	return got, nil
+}
+
+// getIssue reads an issue by the reference that the user says.
+func (c *call) getIssue(ctx context.Context, in string) (multica.Issue, error) {
+	ref, ok := issueRef(in, c.ws.IssuePrefix)
+	if !ok {
+		return multica.Issue{}, question("No entendí el issue. Decilo como "+exampleRef(c.ws.IssuePrefix)+".", nil)
+	}
+	is, err := c.api.GetIssue(ctx, c.pat, c.ws.ID, ref)
+	if multica.StatusOf(err) == 404 {
+		return multica.Issue{}, question("No encontré el issue "+ref+" en este workspace.", nil)
+	}
+	return is, err
+}
+
+func exampleRef(prefix string) string {
+	if prefix == "" {
+		return "PREFIJO-123"
+	}
+	return clean(prefix) + "-123"
+}
+
+// inputSchema returns the input schema of In. Without the D1-c mode it removes
+// the "confirmacion" property: the model does not see it.
+func inputSchema[In any](withConfirmation bool) *jsonschema.Schema {
+	s, err := jsonschema.For[In](nil)
+	if err != nil {
+		panic(err)
+	}
+	if !withConfirmation {
+		delete(s.Properties, "confirmacion")
+		s.Required = slicesDelete(s.Required, "confirmacion")
+	}
+	return s
+}
+
+func slicesDelete(xs []string, x string) []string {
+	out := xs[:0]
+	for _, v := range xs {
+		if v != x {
+			out = append(out, v)
+		}
+	}
+	return out
+}

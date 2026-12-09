@@ -137,3 +137,17 @@ func TestInsecureAllowedForLocalTests(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestConfirmationFallback(t *testing.T) {
+	c, err := config.Load(env(map[string]string{"MCP_RESOURCE_URL": "https://x.example/mcp"}))
+	if err != nil || c.ConfirmationFallback != "off" {
+		t.Fatalf("default: %q, %v", c.ConfirmationFallback, err)
+	}
+	c, err = config.Load(env(map[string]string{"MCP_RESOURCE_URL": "https://x.example/mcp", "MCP_CONFIRMATION_FALLBACK": "signed"}))
+	if err != nil || c.ConfirmationFallback != "signed" {
+		t.Fatalf("signed: %q, %v", c.ConfirmationFallback, err)
+	}
+	if _, err := config.Load(env(map[string]string{"MCP_RESOURCE_URL": "https://x.example/mcp", "MCP_CONFIRMATION_FALLBACK": "on"})); err == nil {
+		t.Fatal("an unknown value was accepted")
+	}
+}
