@@ -1,4 +1,10 @@
 # Sessions of MCP Streamable HTTP live in memory. Keep one replica.
+# The local limits are per replica (security review N-a):
+#   - send-code: 1 per user every 60 s, and 4 per minute in total;
+#   - verify-code (confirmar_codigo): 3 per user per minute, and 15 per minute in total.
+# Multica limits send-code to 5 and verify-code to 20 per minute per IP, and
+# all the replicas share the IP. With more than one replica, the global
+# limits stop working: N replicas allow N times the global limit.
 replicaCount: 1
 
 image:

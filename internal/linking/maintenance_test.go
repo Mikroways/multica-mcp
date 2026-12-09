@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Mikroways/multica-mcp/internal/keyring"
 	"github.com/Mikroways/multica-mcp/internal/multica"
 	"github.com/Mikroways/multica-mcp/internal/store"
 )
@@ -94,6 +95,28 @@ func TestEmailChangedMarksInvalid(t *testing.T) {
 	}
 	if !strings.Contains(e.logs.String(), "email_changed") {
 		t.Fatal("no reason in the log")
+	}
+}
+
+// Security review N-c (docs/deploy.md): a new email_hmac_key makes every
+// link invalid, and the user links again. The relink revokes the old PAT.
+func TestNewEmailHMACKeyInvalidatesLinks(t *testing.T) {
+	e := linked(t)
+	old := e.lastPAT(t)
+	e.mac, _ = keyring.NewMAC(b64key(98))
+	e.svc = e.service(e.kr)
+	if _, err := e.listWS("ana"); !errors.Is(err, ErrLinkInvalid) {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(e.logs.String(), "email_changed") {
+		t.Fatal("no reason in the log")
+	}
+	e.link(t, ident("ana", anaEmail))
+	if e.fake.TokenValid(old) {
+		t.Fatal("the old PAT is still valid")
+	}
+	if _, err := e.listWS("ana"); err != nil {
+		t.Fatalf("after relink: %v", err)
 	}
 }
 
