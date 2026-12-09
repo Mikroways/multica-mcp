@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -485,5 +486,23 @@ func TestElicitationErrorDoesNotRun(t *testing.T) {
 	contains(t, text, "No pude pedir la confirmación")
 	if st["hecho"] == true || len(le.Fake.Started()) != 0 {
 		t.Fatalf("the action ran: %v", st)
+	}
+}
+
+// The confirmation question never carries Unicode format characters from a
+// name of Multica: they can make the question read differently.
+func TestConfirmationQuestionHasNoFormatCharacters(t *testing.T) {
+	el := &elicitor{action: "decline"}
+	e := newIssueEnv(t, mode{elicit: el})
+	e.fake.AddAgent("ws-1", "agent-3", "Ayudante\u202E\u2066 malo\u200B")
+	text, _, _ := e.tool(t, "asignar_agente", map[string]any{"issue": "MW-1", "agente": "ayudante"})
+	q := el.asked()
+	if len(q) != 1 {
+		t.Fatalf("text %q, questions %q: want one question", text, q)
+	}
+	for _, r := range q[0] {
+		if unicode.Is(unicode.Cf, r) {
+			t.Fatalf("question %q keeps %U", q[0], r)
+		}
 	}
 }

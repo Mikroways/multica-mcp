@@ -81,14 +81,15 @@ func failure(err error) *mcp.CallToolResult {
 	return &mcp.CallToolResult{IsError: true, Content: text(message(err))}
 }
 
-// clean makes one line from a text of Multica: no control characters,
-// no new lines, and at most 80 characters.
+// clean makes one line from a text of Multica: no control characters, no
+// Unicode format characters (bidi overrides, zero width spaces), no new lines,
+// and at most 80 characters.
 func clean(s string) string { return cleanN(s, 80) }
 
 // cleanN is clean with a limit of n characters.
 func cleanN(s string, n int) string {
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || r == ' ' || r == ' ' {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == ' ' || r == ' ' {
 			return ' '
 		}
 		return r
