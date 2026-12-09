@@ -221,3 +221,20 @@ func TestToolsHaveNoEmailParameter(t *testing.T) {
 		}
 	}
 }
+
+// Final review I3: a row with a key this process does not have keeps the link
+// and tells the user to try later, not to link again.
+func TestUnknownKeyMessage(t *testing.T) {
+	cs, le := connectEnv(t, nil, nil)
+	le.Fake.AddUser(oauthtest.Email, ws1)
+	linkAccount(t, cs, le.Fake)
+	ctx := context.Background()
+	l, err := le.Store.Get(ctx, oauthtest.Issuer, "user-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.KeyID = "gone"
+	_ = le.Store.Put(ctx, l)
+	text, isErr := call(t, cs, "listar_workspaces", nil)
+	mustContain(t, text, isErr, true, "No puedo leer tu vinculación ahora. Probá en un rato.")
+}

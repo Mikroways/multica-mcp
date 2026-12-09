@@ -175,6 +175,8 @@ Las sesiones MCP viven en memoria: el chart usa una réplica. Los límites local
    ```
 
 3. Desplegá. El MCP cifra con la clave nueva y re-cifra cada fila vieja cuando la lee.
+   - Si el chart crea el Secret (`keys.create: true`), la anotación `checksum/keys` reinicia el pod.
+   - Si usás `keys.existingSecret`, el pod no se reinicia solo. Reinicialo antes del paso 4: `kubectl rollout restart deployment/<release>-multica-mcp`.
 4. Corré `rekey` una vez, con la misma configuración que el Deployment. Ejemplo con el CronJob (el comando no se probó en un cluster):
 
    ```bash
@@ -184,6 +186,8 @@ Las sesiones MCP viven en memoria: el chart usa una réplica. Los límites local
 
 5. En el log del job, verificá `"msg":"rekey finished"` con `"ok":true`.
 6. Borrá la clave vieja de `encryption_keys` y desplegá otra vez.
+
+Un pod que todavía no tiene la clave nueva no invalida los vínculos. El usuario recibe "No puedo leer tu vinculación ahora. Probá en un rato." y el log tiene `"reason":"unknown_key"` con el `key_id`. Reiniciá el pod.
 
 Si `rekey` termina con `"ok":false`, una fila no se pudo descifrar. No borres la clave vieja: revisá el log (tiene el `sub` de la fila).
 

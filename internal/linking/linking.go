@@ -40,6 +40,9 @@ var (
 	ErrLinkInvalid   = errors.New("linking: link not valid")
 	ErrUnavailable   = errors.New("linking: Multica unavailable")
 	ErrPATNotRevoked = errors.New("linking: link removed, PAT not revoked")
+	// ErrKeyUnavailable: the row uses an encryption key that this process does
+	// not have. It is a configuration fault: the link stays active.
+	ErrKeyUnavailable = errors.New("linking: encryption key not available")
 )
 
 // RateLimitError is ErrRateLimited with the time to wait.
@@ -276,8 +279,15 @@ func (s *Service) ConfirmCode(ctx context.Context, id oauth.Identity, code strin
 	return nil
 }
 
+// revokeTimeout limits a revocation that runs after the request was cancelled.
+const revokeTimeout = 10 * time.Second
+
 // revoke revokes the PAT with tokenID. A failure is logged, not returned.
+// It does not stop when ctx is cancelled: a client that closes the connection
+// must not leave a valid PAT in Multica (final review I2).
 func (s *Service) revoke(ctx context.Context, id oauth.Identity, bearer, tokenID, what string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
+	defer cancel()
 	if err := s.mc.RevokeToken(ctx, bearer, tokenID); err != nil {
 		s.log.Warn("PAT not revoked", slog.String("sub", id.Subject), slog.String("pat", what),
 			slog.Int("multica_status", multica.StatusOf(err)))

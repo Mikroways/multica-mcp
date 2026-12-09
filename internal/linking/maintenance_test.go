@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -96,10 +97,29 @@ func TestEmailChangedMarksInvalid(t *testing.T) {
 	}
 }
 
-func TestUndecryptableMarksInvalid(t *testing.T) {
+// Final review I3: a key that this pod does not have yet (rotation without
+// restart, rolling update) is a configuration fault, not a bad link.
+func TestUnknownKeyKeepsLink(t *testing.T) {
 	e := linked(t)
 	l, _ := e.st.Get(context.Background(), testIssuer, "ana")
 	l.KeyID = "gone"
+	_ = e.st.Put(context.Background(), l)
+	if _, err := e.listWS("ana"); !errors.Is(err, ErrKeyUnavailable) {
+		t.Fatalf("err = %v", err)
+	}
+	l, _ = e.st.Get(context.Background(), testIssuer, "ana")
+	if l.Status != store.StatusActive {
+		t.Fatal("the link was invalidated")
+	}
+	if !strings.Contains(e.logs.String(), "unknown_key") {
+		t.Fatal("no reason in the log")
+	}
+}
+
+func TestTamperedCiphertextMarksInvalid(t *testing.T) {
+	e := linked(t)
+	l, _ := e.st.Get(context.Background(), testIssuer, "ana")
+	l.PATCiphertext[len(l.PATCiphertext)-1] ^= 1
 	_ = e.st.Put(context.Background(), l)
 	if _, err := e.listWS("ana"); !errors.Is(err, ErrLinkInvalid) {
 		t.Fatalf("err = %v", err)
@@ -266,5 +286,71 @@ func TestReadWithOldKeyReencrypts(t *testing.T) {
 	l, _ := e.st.Get(context.Background(), testIssuer, "ana")
 	if l.KeyID != "k2" {
 		t.Fatalf("key %q", l.KeyID)
+	}
+}
+
+// hookedMultica runs before once, before the first RevokeToken.
+// before can call RevokeToken again: the flag is set first.
+type hookedMultica struct {
+	Multica
+	done   atomic.Bool
+	before func()
+}
+
+func (h *hookedMultica) RevokeToken(ctx context.Context, bearer, id string) error {
+	if h.done.CompareAndSwap(false, true) {
+		h.before()
+	}
+	return h.Multica.RevokeToken(ctx, bearer, id)
+}
+
+// Final review I1: a re-link between ListStale and Delete must survive the cleanup.
+func TestCleanupKeepsALinkMadeDuringTheRun(t *testing.T) {
+	e := linked(t)
+	ctx := context.Background()
+	id := ident("ana", anaEmail)
+	_ = e.st.SetStatus(ctx, testIssuer, "ana", store.StatusInvalid, time.Now())
+	hooked := &hookedMultica{Multica: e.svc.mc}
+	hooked.before = func() { e.link(t, id) } // the user links again while the job runs
+	e.svc.mc = hooked
+	if _, err := e.svc.Cleanup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	l, err := e.st.Get(ctx, testIssuer, "ana")
+	if err != nil || l.Status != store.StatusActive {
+		t.Fatalf("the new link was removed: %v", err)
+	}
+	if !e.fake.TokenValid(e.lastPAT(t)) {
+		t.Fatal("the new PAT was revoked")
+	}
+}
+
+// Final review I1: invalidating an old version of a row must not touch a newer one.
+func TestInvalidateDoesNotTouchANewerLink(t *testing.T) {
+	e := linked(t)
+	ctx := context.Background()
+	old, _ := e.st.Get(ctx, testIssuer, "ana")
+	_ = e.st.SetStatus(ctx, testIssuer, "ana", store.StatusInvalid, time.Now())
+	e.link(t, ident("ana", anaEmail)) // newer row
+	if err := e.svc.invalidate(ctx, old, "multica_401"); err == nil || !errors.Is(err, ErrLinkInvalid) {
+		t.Fatalf("err = %v", err)
+	}
+	l, _ := e.st.Get(ctx, testIssuer, "ana")
+	if l.Status != store.StatusActive {
+		t.Fatal("the newer link was invalidated")
+	}
+}
+
+// I1 follow-up: after WithPAT re-encrypts the row, a 401 must still invalidate it.
+func TestUnauthorizedAfterReencryptMarksInvalid(t *testing.T) {
+	e := linked(t)
+	e.svc = e.service(ring(t, "k2", "k1", "k2"))
+	e.fake.Revoke(e.lastPAT(t))
+	if _, err := e.listWS("ana"); !errors.Is(err, ErrLinkInvalid) {
+		t.Fatalf("err = %v", err)
+	}
+	l, _ := e.st.Get(context.Background(), testIssuer, "ana")
+	if l.KeyID != "k2" || l.Status != store.StatusInvalid {
+		t.Fatalf("key %q status %q", l.KeyID, l.Status)
 	}
 }

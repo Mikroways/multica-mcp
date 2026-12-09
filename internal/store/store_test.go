@@ -209,3 +209,31 @@ func TestMigrationsIdempotent(t *testing.T) {
 		s.Close()
 	}
 }
+
+func TestConditionalWritesMatchTheRowVersion(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	old := sample("a")
+	_ = s.Put(ctx, old)
+	newer := sample("a")
+	newer.PATIDCiphertext = []byte("ct-id-2")
+	_ = s.Put(ctx, newer)
+	if err := s.SetStatusIf(ctx, old, StatusInvalid, t0); !errors.Is(err, ErrConflict) {
+		t.Fatalf("SetStatusIf on an old version: %v", err)
+	}
+	if err := s.DeleteIf(ctx, old); !errors.Is(err, ErrConflict) {
+		t.Fatalf("DeleteIf on an old version: %v", err)
+	}
+	if l, _ := s.Get(ctx, old.Issuer, old.Subject); l.Status != StatusActive {
+		t.Fatal("the newer row changed")
+	}
+	if err := s.SetStatusIf(ctx, newer, StatusInvalid, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteIf(ctx, newer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(ctx, old.Issuer, old.Subject); !errors.Is(err, ErrNotFound) {
+		t.Fatal("not deleted")
+	}
+}

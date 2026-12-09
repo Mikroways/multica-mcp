@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Mikroways/multica-mcp/internal/keyring"
+	"github.com/Mikroways/multica-mcp/internal/multica"
 	"github.com/Mikroways/multica-mcp/internal/store"
 )
 
@@ -293,3 +294,35 @@ func TestLogsHaveNoSecrets(t *testing.T) {
 
 // methodsWithIdentity are the methods that take an oauth.Identity.
 var methodsWithIdentity = []string{"StartLink", "ConfirmCode", "Status", "Unlink", "WithPAT"}
+
+// cancelAfterCreate cancels the request context right after CreateToken,
+// as a client that closes the connection.
+type cancelAfterCreate struct {
+	Multica
+	cancel context.CancelFunc
+}
+
+func (c cancelAfterCreate) CreateToken(ctx context.Context, jwt, name string, days int) (multica.Token, error) {
+	tok, err := c.Multica.CreateToken(ctx, jwt, name, days)
+	c.cancel()
+	return tok, err
+}
+
+// Final review I2: a cancelled confirmar_codigo must not leave a valid PAT in Multica.
+func TestCancelAfterCreateTokenRevokesThePAT(t *testing.T) {
+	e := newEnv(t)
+	e.fake.AddUser(anaEmail, ws1)
+	id := ident("ana", anaEmail)
+	e.fake.Advance(61 * time.Second)
+	if _, err := e.svc.StartLink(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	e.svc.mc = cancelAfterCreate{Multica: e.svc.mc, cancel: cancel}
+	if err := e.svc.ConfirmCode(ctx, id, e.fake.Code(anaEmail)); err == nil {
+		t.Fatal("ConfirmCode succeeded with a cancelled context")
+	}
+	if pat := e.lastPAT(t); e.fake.TokenValid(pat) {
+		t.Fatal("the PAT is still valid in Multica")
+	}
+}

@@ -56,18 +56,21 @@ func NewRemoteKeySet(jwksURL string, client *http.Client, minInterval, maxAge ti
 	return &RemoteKeySet{url: jwksURL, client: client, minInterval: minInterval, maxAge: maxAge, now: time.Now}
 }
 
-// Start reads the JWKS in the background until the first good read.
-// It retries once per minInterval. Ready reports the result.
+// Start reads the JWKS in the background for the life of ctx: at once, then
+// every maxAge/2. After a failed read, it retries once per minInterval.
+// Ready reports the result. Without this reload, a pod without requests
+// would stop being ready after maxAge and never come back.
 func (k *RemoteKeySet) Start(ctx context.Context) {
 	go func() {
-		t := time.NewTicker(max(k.minInterval, time.Millisecond))
-		defer t.Stop()
 		for {
-			if k.refresh(ctx) == nil && k.Ready() {
-				return
+			wait := k.maxAge / 2
+			if err := k.refresh(ctx); err != nil || !k.Ready() {
+				wait = k.minInterval
 			}
+			t := time.NewTimer(max(wait, time.Millisecond))
 			select {
 			case <-ctx.Done():
+				t.Stop()
 				return
 			case <-t.C:
 			}

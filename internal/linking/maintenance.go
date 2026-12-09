@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/Mikroways/multica-mcp/internal/keyring"
 	"github.com/Mikroways/multica-mcp/internal/multica"
 	"github.com/Mikroways/multica-mcp/internal/oauth"
 	"github.com/Mikroways/multica-mcp/internal/store"
@@ -13,8 +14,13 @@ import (
 
 // invalidate marks the link as invalid and logs the reason.
 // It does not delete the row: a new link can then revoke the old PAT.
+// If the row changed (for example, a new link), it does not touch the new row.
 func (s *Service) invalidate(ctx context.Context, l store.Link, reason string) error {
-	if err := s.st.SetStatus(ctx, l.Issuer, l.Subject, store.StatusInvalid, s.cfg.Now()); err != nil {
+	err := s.st.SetStatusIf(ctx, l, store.StatusInvalid, s.cfg.Now())
+	if errors.Is(err, store.ErrConflict) {
+		return ErrLinkInvalid
+	}
+	if err != nil {
 		return err
 	}
 	s.log.Warn("link invalidated", slog.String("sub", l.Subject), slog.String("reason", reason))
@@ -42,11 +48,20 @@ func (s *Service) WithPAT(ctx context.Context, id oauth.Identity, fn func(ctx co
 		return s.invalidate(ctx, l, "email_changed")
 	}
 	pat, err := s.open(l, ColumnPAT)
+	if errors.Is(err, keyring.ErrUnknownKey) {
+		// A rotation without a restart, or a rolling update: this process does
+		// not have the key yet. The link is good; the configuration is not.
+		s.log.Error("link not readable", slog.String("sub", l.Subject),
+			slog.String("reason", "unknown_key"), slog.String("key_id", l.KeyID))
+		return ErrKeyUnavailable
+	}
 	if err != nil {
 		return s.invalidate(ctx, l, "undecryptable")
 	}
 	if l.KeyID != s.kr.ActiveID() {
-		s.recrypt(ctx, l)
+		if n, err := s.recrypt(ctx, l); err == nil {
+			l = n // the new version: invalidate must match it
+		}
 	}
 
 	now := s.cfg.Now()
@@ -77,24 +92,29 @@ func (s *Service) WithPAT(ctx context.Context, id oauth.Identity, fn func(ctx co
 	return err
 }
 
-// recrypt encrypts both columns of l again with the active key.
-// A failure is logged: the row still decrypts with its old key.
-func (s *Service) recrypt(ctx context.Context, l store.Link) error {
+// recrypt encrypts both columns of l again with the active key and returns
+// the new version of the row. A failure is logged: the row still decrypts
+// with its old key. A conflict (another process changed the row) returns
+// store.ErrConflict.
+func (s *Service) recrypt(ctx context.Context, l store.Link) (store.Link, error) {
 	pat, err1 := s.open(l, ColumnPAT)
 	patID, err2 := s.open(l, ColumnPATID)
 	if err := errors.Join(err1, err2); err != nil {
-		return err
+		return l, err
 	}
 	n := l
 	if err := s.seal(&n, pat, patID); err != nil {
-		return err
+		return l, err
 	}
 	err := s.st.Recrypt(ctx, l.Issuer, l.Subject, l.KeyID, n.KeyID, n.PATCiphertext, n.PATIDCiphertext, s.cfg.Now())
-	if err != nil && !errors.Is(err, store.ErrConflict) {
-		s.log.Warn("link not re-encrypted", slog.String("sub", l.Subject))
-		return err
+	if errors.Is(err, store.ErrConflict) {
+		return l, err
 	}
-	return nil
+	if err != nil {
+		s.log.Warn("link not re-encrypted", slog.String("sub", l.Subject))
+		return l, err
+	}
+	return n, nil
 }
 
 // Unlink revokes the PAT in Multica and deletes the link (design §5.4).
@@ -112,7 +132,10 @@ func (s *Service) Unlink(ctx context.Context, id oauth.Identity) error {
 	if err != nil {
 		return err
 	}
-	if err := s.st.Delete(ctx, l.Issuer, l.Subject); err != nil && !errors.Is(err, store.ErrNotFound) {
+	if err := s.st.DeleteIf(ctx, l); errors.Is(err, store.ErrConflict) {
+		// A new link was made while unlinking. Keep it: its PAT is valid.
+		return fmt.Errorf("%w: the link changed", ErrUnavailable)
+	} else if err != nil {
 		return err
 	}
 	s.log.Info("account unlinked", slog.String("sub", l.Subject))
@@ -154,7 +177,10 @@ func (s *Service) Cleanup(ctx context.Context) (removed int, err error) {
 			failed++
 			continue
 		}
-		if err := s.st.Delete(ctx, l.Issuer, l.Subject); err != nil && !errors.Is(err, store.ErrNotFound) {
+		if err := s.st.DeleteIf(ctx, l); errors.Is(err, store.ErrConflict) {
+			// The user linked again during the run: keep the new link.
+			continue
+		} else if err != nil {
 			failed++
 			continue
 		}
@@ -176,7 +202,11 @@ func (s *Service) Rekey(ctx context.Context) (updated int, err error) {
 	}
 	failed := 0
 	for _, l := range links {
-		if err := s.recrypt(ctx, l); err != nil {
+		_, err := s.recrypt(ctx, l)
+		if errors.Is(err, store.ErrConflict) {
+			continue // another process changed the row; it is not counted
+		}
+		if err != nil {
 			s.log.Warn("link not re-encrypted", slog.String("sub", l.Subject))
 			failed++
 			continue

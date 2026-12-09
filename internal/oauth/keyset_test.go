@@ -287,3 +287,32 @@ func TestJSONSerializationRejected(t *testing.T) {
 		t.Fatal("JSON serialization accepted by the verifier")
 	}
 }
+
+// Final review C1: without requests, the background reload keeps the key set ready.
+func TestStartKeepsReadyWithoutRequests(t *testing.T) {
+	s := signer("k1")
+	j := newJWKSServer(t, s.JWK())
+	ks := NewRemoteKeySet(j.srv.URL, j.srv.Client(), 10*time.Millisecond, 200*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ks.Start(ctx)
+	time.Sleep(600 * time.Millisecond)
+	if !ks.Ready() {
+		t.Fatalf("not ready after max age without requests (fetches: %d)", j.fetches.Load())
+	}
+	// After an IdP outage longer than max age, the key set comes back.
+	j.mu.Lock()
+	j.fail = true
+	j.mu.Unlock()
+	time.Sleep(400 * time.Millisecond)
+	if ks.Ready() {
+		t.Fatal("ready with a stale cache and the IdP down")
+	}
+	j.mu.Lock()
+	j.fail = false
+	j.mu.Unlock()
+	time.Sleep(200 * time.Millisecond)
+	if !ks.Ready() {
+		t.Fatal("not ready after the IdP came back")
+	}
+}

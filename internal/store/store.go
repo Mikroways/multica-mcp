@@ -239,6 +239,31 @@ func (s *Store) SetPATExpiry(ctx context.Context, iss, sub string, exp, at time.
 		WHERE keycloak_iss = ? AND keycloak_sub = ?`, s.nt(exp), s.t(at), iss, sub)
 }
 
+// SetStatusIf changes the status only if the row is still the version l:
+// the same PAT ID ciphertext. Each Seal has a new random nonce, so a new link
+// or a re-encryption makes a new version. Otherwise it returns ErrConflict.
+func (s *Store) SetStatusIf(ctx context.Context, l Link, st Status, at time.Time) error {
+	err := s.exec(ctx, "set status", `UPDATE account_links SET status = ?, updated_at = ?
+		WHERE keycloak_iss = ? AND keycloak_sub = ? AND pat_id_ciphertext = ?`,
+		string(st), s.t(at), l.Issuer, l.Subject, l.PATIDCiphertext)
+	if errors.Is(err, ErrNotFound) {
+		return ErrConflict
+	}
+	return err
+}
+
+// DeleteIf removes the link only if the row is still the version l.
+// Otherwise it returns ErrConflict.
+func (s *Store) DeleteIf(ctx context.Context, l Link) error {
+	err := s.exec(ctx, "delete", `DELETE FROM account_links
+		WHERE keycloak_iss = ? AND keycloak_sub = ? AND pat_id_ciphertext = ?`,
+		l.Issuer, l.Subject, l.PATIDCiphertext)
+	if errors.Is(err, ErrNotFound) {
+		return ErrConflict
+	}
+	return err
+}
+
 // Touch records the last use of the link.
 func (s *Store) Touch(ctx context.Context, iss, sub string, at time.Time) error {
 	return s.exec(ctx, "touch", `UPDATE account_links SET last_used_at = ?

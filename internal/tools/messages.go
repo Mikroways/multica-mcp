@@ -30,6 +30,7 @@ const (
 	msgForbidden    = "No tenés permiso para eso en Multica."
 	msgUnavailable  = "Multica no responde. Probá en un rato."
 	msgInternal     = "No pude completar el pedido. Probá en un rato."
+	msgKeyMissing   = "No puedo leer tu vinculación ahora. Probá en un rato."
 	msgPATNotRevokd = "Desvinculé tu cuenta, pero no pude revocar el token. Revocalo en Multica, en tu lista de tokens."
 )
 
@@ -48,6 +49,8 @@ func message(err error) string {
 		return msgBadCode
 	case errors.Is(err, linking.ErrWrongCode):
 		return msgWrongCode
+	case errors.Is(err, linking.ErrKeyUnavailable):
+		return msgKeyMissing
 	case errors.Is(err, linking.ErrPATNotRevoked):
 		return msgPATNotRevokd
 	case errors.Is(err, linking.ErrUnavailable), errors.Is(err, context.DeadlineExceeded),
