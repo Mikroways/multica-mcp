@@ -1,7 +1,8 @@
 // Package multicatest is a fake Multica API server for tests.
 //
 // It follows the behavior of Multica v0.14.3 that docs/api-mapping.md
-// describes (§3 to §6.2): login by code, PATs, /api/me and /api/workspaces.
+// describes: login by code, PATs, /api/me and /api/workspaces (§3 to §6.2),
+// and the issue endpoints with their run triggers (§6.3 to §7, §11).
 // Sign-up is closed: send-code for an unknown email returns 403.
 // Only tests use it.
 package multicatest
@@ -64,6 +65,12 @@ type Server struct {
 	sentTo   []string
 	headers  http.Header
 	lastPATs []string
+
+	// Issues (issues.go).
+	dirs     map[string]*directory // by workspace ID
+	blind    bool
+	started  []Run
+	idemKeys []string
 }
 
 // New starts a fake server. It stops at the end of the test.
@@ -83,6 +90,7 @@ func New(t *testing.T) *Server {
 	mux.HandleFunc("POST /api/tokens/current/renew", s.auth(s.renew))
 	mux.HandleFunc("GET /api/me", s.auth(s.me))
 	mux.HandleFunc("GET /api/workspaces", s.auth(s.listWorkspaces))
+	s.registerIssues(mux)
 	s.srv = httptest.NewServer(s.middleware(mux))
 	t.Cleanup(s.srv.Close)
 	return s

@@ -1,0 +1,673 @@
+package multicatest
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Issue is an issue of the fake server.
+type Issue struct {
+	ID, Identifier, Title, Description, Status, Priority string
+	AssigneeType, AssigneeID, ProjectID                  string
+}
+
+// Comment is a comment of the fake server.
+type Comment struct {
+	ID, IssueID, AuthorType, AuthorID, Content string
+}
+
+// Task is an agent task of the fake server.
+type Task struct {
+	ID, AgentID, IssueID, Status string
+	StartedAt, CompletedAt       time.Time
+}
+
+// Run is a run that a write started.
+type Run struct {
+	IssueID, AgentID, Source string
+}
+
+type directory struct {
+	members  [][2]string // user_id, name
+	agents   [][2]string // id, name
+	squads   [][3]string // id, name, leader_id
+	projects [][2]string // id, title
+	issues   []*Issue
+	comments []*Comment
+	tasks    []Task
+	progress map[string][2]int // parent issue id -> total, done
+	working  []map[string]any
+}
+
+func (s *Server) dirLocked(ws string) *directory {
+	if s.dirs == nil {
+		s.dirs = map[string]*directory{}
+	}
+	d := s.dirs[ws]
+	if d == nil {
+		d = &directory{progress: map[string][2]int{}}
+		s.dirs[ws] = d
+	}
+	return d
+}
+
+// AddMember adds a member to a workspace. userID is the assignee ID.
+func (s *Server) AddMember(ws, userID, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.dirLocked(ws)
+	d.members = append(d.members, [2]string{userID, name})
+}
+
+// AddAgent adds an agent to a workspace.
+func (s *Server) AddAgent(ws, id, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.dirLocked(ws)
+	d.agents = append(d.agents, [2]string{id, name})
+}
+
+// AddSquad adds a squad with its leader agent.
+func (s *Server) AddSquad(ws, id, name, leaderID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.dirLocked(ws)
+	d.squads = append(d.squads, [3]string{id, name, leaderID})
+}
+
+// AddProject adds a project to a workspace.
+func (s *Server) AddProject(ws, id, title string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.dirLocked(ws)
+	d.projects = append(d.projects, [2]string{id, title})
+}
+
+// AddIssue adds an issue. Empty ID, Identifier and Status get values.
+func (s *Server) AddIssue(ws string, is Issue) Issue {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return *s.addIssueLocked(ws, is)
+}
+
+func (s *Server) addIssueLocked(ws string, is Issue) *Issue {
+	d := s.dirLocked(ws)
+	if is.ID == "" {
+		is.ID = fmt.Sprintf("00000000-0000-4000-8000-%012d", len(d.issues)+1+len(s.dirs)*1000)
+	}
+	if is.Identifier == "" {
+		is.Identifier = fmt.Sprintf("%s-%d", s.prefixLocked(ws), len(d.issues)+1)
+	}
+	if is.Status == "" {
+		is.Status = "todo"
+	}
+	p := &is
+	d.issues = append(d.issues, p)
+	return p
+}
+
+// AddComment adds a comment to an issue.
+func (s *Server) AddComment(ws string, c Comment) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.dirLocked(ws)
+	if c.ID == "" {
+		c.ID = fmt.Sprintf("comment-%d", len(d.comments)+1)
+	}
+	d.comments = append(d.comments, &c)
+}
+
+// AddTask adds an agent task.
+func (s *Server) AddTask(ws string, t Task) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.dirLocked(ws)
+	d.tasks = append(d.tasks, t)
+}
+
+// SetProgress sets the sub-issue progress of a parent issue.
+func (s *Server) SetProgress(ws, parentID string, total, done int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dirLocked(ws).progress[parentID] = [2]int{total, done}
+}
+
+// AddWorkingAgent adds an element to GET /api/working-agents.
+func (s *Server) AddWorkingAgent(ws, id, name string, running int, issueIDs ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.dirLocked(ws)
+	d.working = append(d.working, map[string]any{"id": id, "name": name, "running_task_count": running, "issue_ids": issueIDs})
+}
+
+// SetPreviewBlind makes both previews return no agents. The writes still
+// start runs: it simulates a preview that misses an agent.
+func (s *Server) SetPreviewBlind(b bool) { s.mu.Lock(); s.blind = b; s.mu.Unlock() }
+
+// Started returns the runs that writes started, in order.
+func (s *Server) Started() []Run {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.started)
+}
+
+// Issues returns the issues of a workspace.
+func (s *Server) Issues(ws string) []Issue {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Issue
+	for _, is := range s.dirLocked(ws).issues {
+		out = append(out, *is)
+	}
+	return out
+}
+
+// Comments returns the comments of a workspace.
+func (s *Server) Comments(ws string) []Comment {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Comment
+	for _, c := range s.dirLocked(ws).comments {
+		out = append(out, *c)
+	}
+	return out
+}
+
+// IdempotencyKeys returns the Idempotency-Key of every comment request.
+func (s *Server) IdempotencyKeys() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.idemKeys)
+}
+
+func (s *Server) prefixLocked(ws string) string {
+	for _, u := range s.users {
+		for _, w := range u.workspaces {
+			if w.ID == ws {
+				return w.IssuePrefix
+			}
+		}
+	}
+	return "X"
+}
+
+func (s *Server) registerIssues(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/issues", s.wsAuth(s.listIssues))
+	mux.HandleFunc("POST /api/issues", s.wsAuth(s.createIssue))
+	mux.HandleFunc("GET /api/issues/child-progress", s.wsAuth(s.childProgress))
+	mux.HandleFunc("POST /api/issues/preview-trigger", s.wsAuth(s.previewTrigger))
+	mux.HandleFunc("GET /api/issues/{id}", s.wsAuth(s.getIssue))
+	mux.HandleFunc("PUT /api/issues/{id}", s.wsAuth(s.updateIssue))
+	mux.HandleFunc("GET /api/issues/{id}/comments", s.wsAuth(s.listComments))
+	mux.HandleFunc("POST /api/issues/{id}/comments", s.wsAuth(s.addComment))
+	mux.HandleFunc("POST /api/issues/{id}/comments/trigger-preview", s.wsAuth(s.previewComment))
+	mux.HandleFunc("GET /api/issues/{id}/active-task", s.wsAuth(s.activeTask))
+	mux.HandleFunc("GET /api/issues/{id}/task-runs", s.wsAuth(s.taskRuns))
+	mux.HandleFunc("GET /api/working-agents", s.wsAuth(s.workingAgents))
+	mux.HandleFunc("GET /api/workspaces/{wsid}/members", s.auth(s.members))
+	mux.HandleFunc("GET /api/agents", s.wsAuth(s.agents))
+	mux.HandleFunc("GET /api/squads", s.wsAuth(s.squads))
+	mux.HandleFunc("GET /api/projects", s.wsAuth(s.projects))
+}
+
+func memberOf(u *user, ws string) bool {
+	for _, w := range u.workspaces {
+		if w.ID == ws {
+			return true
+		}
+	}
+	return false
+}
+
+// wsAuth is auth plus the workspace header, like RequireWorkspaceMember.
+func (s *Server) wsAuth(next func(http.ResponseWriter, *http.Request, *directory)) http.HandlerFunc {
+	return s.auth(func(w http.ResponseWriter, r *http.Request, u *user, _ string) {
+		ws := r.Header.Get("X-Workspace-ID")
+		if ws == "" {
+			writeError(w, http.StatusBadRequest, "workspace_id or workspace_slug is required")
+			return
+		}
+		s.mu.Lock()
+		ok := memberOf(u, ws)
+		s.mu.Unlock()
+		if !ok {
+			writeError(w, http.StatusNotFound, "workspace not found")
+			return
+		}
+		s.mu.Lock()
+		d := s.dirLocked(ws)
+		s.mu.Unlock()
+		next(w, r, d)
+	})
+}
+
+func issueJSON(is *Issue) map[string]any {
+	var assigneeType, assigneeID, projectID any
+	if is.AssigneeType != "" {
+		assigneeType, assigneeID = is.AssigneeType, is.AssigneeID
+	}
+	if is.ProjectID != "" {
+		projectID = is.ProjectID
+	}
+	return map[string]any{
+		"id": is.ID, "identifier": is.Identifier, "title": is.Title, "description": is.Description,
+		"status": is.Status, "status_name": is.Status, "status_category": is.Status, "priority": is.Priority,
+		"assignee_type": assigneeType, "assignee_id": assigneeID, "project_id": projectID,
+		"updated_at": "2026-12-09T10:00:00Z",
+	}
+}
+
+func (s *Server) findIssueLocked(d *directory, ref string) *Issue {
+	for _, is := range d.issues {
+		if is.ID == ref || strings.EqualFold(is.Identifier, ref) {
+			return is
+		}
+	}
+	return nil
+}
+
+func split(v string) []string {
+	if v == "" {
+		return nil
+	}
+	return strings.Split(v, ",")
+}
+
+var categories = map[string][]string{
+	"unstarted": {"backlog", "todo"}, "started": {"in_progress", "in_review", "blocked"},
+	"done": {"done"}, "closed": {"cancelled"},
+}
+
+func (s *Server) listIssues(w http.ResponseWriter, r *http.Request, d *directory) {
+	q := r.URL.Query()
+	statuses := split(q.Get("statuses"))
+	for _, c := range split(q.Get("status_categories")) {
+		statuses = append(statuses, categories[c]...)
+	}
+	s.mu.Lock()
+	var match []map[string]any
+	for i := len(d.issues) - 1; i >= 0; i-- { // the newest first
+		is := d.issues[i]
+		switch {
+		case len(statuses) > 0 && !slices.Contains(statuses, is.Status),
+			q.Get("assignee_id") != "" && is.AssigneeID != q.Get("assignee_id"),
+			q.Get("assignee_types") != "" && is.AssigneeType != q.Get("assignee_types"),
+			q.Get("project_id") != "" && is.ProjectID != q.Get("project_id"):
+			continue
+		}
+		match = append(match, issueJSON(is))
+	}
+	s.mu.Unlock()
+	total := len(match)
+	var limit int
+	_, _ = fmt.Sscan(q.Get("limit"), &limit)
+	if limit > 0 && len(match) > limit {
+		match = match[:limit]
+	}
+	if match == nil {
+		match = []map[string]any{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"issues": match, "total": total})
+}
+
+func (s *Server) getIssue(w http.ResponseWriter, r *http.Request, d *directory) {
+	s.mu.Lock()
+	is := s.findIssueLocked(d, r.PathValue("id"))
+	var out map[string]any
+	if is != nil {
+		out = issueJSON(is)
+	}
+	s.mu.Unlock()
+	if is == nil {
+		writeError(w, http.StatusNotFound, "issue not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// targetsLocked returns the agent that an assignee starts: the agent, or the
+// leader of a squad. Backlog starts nothing.
+func (s *Server) targetsLocked(d *directory, assigneeType, assigneeID, status string) []string {
+	if status == "backlog" {
+		return nil
+	}
+	switch assigneeType {
+	case "agent":
+		return []string{assigneeID}
+	case "squad":
+		for _, sq := range d.squads {
+			if sq[0] == assigneeID {
+				return []string{sq[2]}
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Server) createIssue(w http.ResponseWriter, r *http.Request, d *directory) {
+	var in struct {
+		Title, Description, Status, Priority string
+		AssigneeType                         string `json:"assignee_type"`
+		AssigneeID                           string `json:"assignee_id"`
+		ProjectID                            string `json:"project_id"`
+		AllowDuplicate                       bool   `json:"allow_duplicate"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&in)
+	if in.Title == "" {
+		writeError(w, http.StatusBadRequest, "title is required")
+		return
+	}
+	if len(in.Description) > 65536 {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "too long", "code": "field_too_long"})
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !in.AllowDuplicate {
+		for _, is := range d.issues {
+			if is.Title == in.Title && is.Status != "done" && is.Status != "cancelled" {
+				writeJSON(w, http.StatusConflict, map[string]any{"code": "active_duplicate_issue", "error": "duplicate", "issue": issueJSON(is)})
+				return
+			}
+		}
+	}
+	ws := r.Header.Get("X-Workspace-ID")
+	is := s.addIssueLocked(ws, Issue{Title: in.Title, Description: in.Description, Status: in.Status, Priority: in.Priority,
+		AssigneeType: in.AssigneeType, AssigneeID: in.AssigneeID, ProjectID: in.ProjectID})
+	for _, a := range s.targetsLocked(d, is.AssigneeType, is.AssigneeID, is.Status) {
+		s.startLocked(d, is.ID, a, "assign")
+	}
+	writeJSON(w, http.StatusCreated, issueJSON(is))
+}
+
+func (s *Server) startLocked(d *directory, issueID, agentID, source string) {
+	s.started = append(s.started, Run{IssueID: issueID, AgentID: agentID, Source: source})
+	d.tasks = append(d.tasks, Task{ID: fmt.Sprintf("task-%d", len(d.tasks)+1), AgentID: agentID, IssueID: issueID, Status: "queued"})
+}
+
+func (s *Server) updateIssue(w http.ResponseWriter, r *http.Request, d *directory) {
+	var in struct {
+		AssigneeType string `json:"assignee_type"`
+		AssigneeID   string `json:"assignee_id"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&in)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	is := s.findIssueLocked(d, r.PathValue("id"))
+	if is == nil {
+		writeError(w, http.StatusNotFound, "issue not found")
+		return
+	}
+	is.AssigneeType, is.AssigneeID = in.AssigneeType, in.AssigneeID
+	out := issueJSON(is)
+	if in.AssigneeType == "agent" || in.AssigneeType == "squad" {
+		targets := s.targetsLocked(d, in.AssigneeType, in.AssigneeID, is.Status)
+		for _, a := range targets {
+			s.startLocked(d, is.ID, a, "assign")
+		}
+		if len(targets) > 0 {
+			out["run_outcome"] = map[string]string{"target_type": in.AssigneeType, "target_id": in.AssigneeID, "status": "queued", "reason_code": ""}
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) previewTrigger(w http.ResponseWriter, r *http.Request, d *directory) {
+	var in struct {
+		IssueIDs     []string `json:"issue_ids"`
+		IsCreate     bool     `json:"is_create"`
+		AssigneeType string   `json:"assignee_type"`
+		AssigneeID   string   `json:"assignee_id"`
+		Status       string   `json:"status"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&in)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	triggers := []map[string]string{}
+	add := func(issueID, status string) {
+		for _, a := range s.targetsLocked(d, in.AssigneeType, in.AssigneeID, status) {
+			triggers = append(triggers, map[string]string{"issue_id": issueID, "agent_id": a, "source": "assign"})
+		}
+	}
+	if in.IsCreate {
+		st := in.Status
+		if st == "" {
+			st = "todo"
+		}
+		add("", st)
+	} else {
+		for _, id := range in.IssueIDs {
+			// Like Multica: only UUIDs; an identifier is skipped.
+			if is := s.findIssueLocked(d, id); is != nil && is.ID == id {
+				add(id, is.Status)
+			}
+		}
+	}
+	if s.blind {
+		triggers = []map[string]string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"triggers": triggers, "total_count": len(triggers)})
+}
+
+var mentionRe = regexp.MustCompile(`mention://(agent|squad)/([A-Za-z0-9-]+)`)
+
+type commentTrigger struct {
+	agentID, source, targetType, targetID string
+	explicit                              bool
+}
+
+func (s *Server) commentTriggersLocked(d *directory, is *Issue, content string) []commentTrigger {
+	var out []commentTrigger
+	if is.AssigneeType == "agent" && is.Status != "backlog" {
+		out = append(out, commentTrigger{agentID: is.AssigneeID, source: "issue_assignee"})
+	}
+	for _, m := range mentionRe.FindAllStringSubmatch(content, -1) {
+		if m[1] == "agent" {
+			out = append(out, commentTrigger{m[2], "mention_agent", "agent", m[2], true})
+			continue
+		}
+		for _, sq := range d.squads {
+			if sq[0] == m[2] {
+				out = append(out, commentTrigger{sq[2], "mention_squad_leader", "squad", m[2], true})
+			}
+		}
+	}
+	return out
+}
+
+func (s *Server) agentNameLocked(d *directory, id string) string {
+	for _, a := range d.agents {
+		if a[0] == id {
+			return a[1]
+		}
+	}
+	return ""
+}
+
+func (s *Server) previewComment(w http.ResponseWriter, r *http.Request, d *directory) {
+	var in struct{ Content string }
+	_ = json.NewDecoder(r.Body).Decode(&in)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	is := s.findIssueLocked(d, r.PathValue("id"))
+	if is == nil {
+		writeError(w, http.StatusNotFound, "issue not found")
+		return
+	}
+	agents := []map[string]string{}
+	if !s.blind {
+		for _, t := range s.commentTriggersLocked(d, is, in.Content) {
+			agents = append(agents, map[string]string{"id": t.agentID, "name": s.agentNameLocked(d, t.agentID), "source": t.source, "reason": "x"})
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"agents": agents})
+}
+
+func (s *Server) addComment(w http.ResponseWriter, r *http.Request, d *directory) {
+	var in struct{ Content string }
+	_ = json.NewDecoder(r.Body).Decode(&in)
+	if len(in.Content) > 65536 {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "too long", "code": "field_too_long"})
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.idemKeys = append(s.idemKeys, r.Header.Get("Idempotency-Key"))
+	is := s.findIssueLocked(d, r.PathValue("id"))
+	if is == nil {
+		writeError(w, http.StatusNotFound, "issue not found")
+		return
+	}
+	c := &Comment{ID: fmt.Sprintf("comment-%d", len(d.comments)+1), IssueID: is.ID, AuthorType: "member", Content: in.Content}
+	d.comments = append(d.comments, c)
+	outcomes := []map[string]string{}
+	for _, t := range s.commentTriggersLocked(d, is, in.Content) {
+		s.startLocked(d, is.ID, t.agentID, t.source)
+		if t.explicit {
+			outcomes = append(outcomes, map[string]string{"target_type": t.targetType, "target_id": t.targetID, "status": "queued", "reason_code": ""})
+		}
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"id": c.ID, "issue_id": is.ID, "author_type": "member",
+		"author_id": "", "content": c.Content, "trigger_outcomes": outcomes})
+}
+
+func (s *Server) listComments(w http.ResponseWriter, r *http.Request, d *directory) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	is := s.findIssueLocked(d, r.PathValue("id"))
+	if is == nil {
+		writeError(w, http.StatusNotFound, "issue not found")
+		return
+	}
+	var n int
+	_, _ = fmt.Sscan(r.URL.Query().Get("recent"), &n)
+	out := []map[string]any{}
+	for _, c := range d.comments {
+		if c.IssueID == is.ID {
+			out = append(out, map[string]any{"id": c.ID, "issue_id": c.IssueID, "author_type": c.AuthorType,
+				"author_id": c.AuthorID, "content": c.Content, "parent_id": nil})
+		}
+	}
+	if n > 0 && len(out) > n {
+		out = out[len(out)-n:]
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func taskJSON(t Task) map[string]any {
+	tm := func(v time.Time) any {
+		if v.IsZero() {
+			return nil
+		}
+		return v.UTC().Format(time.RFC3339)
+	}
+	return map[string]any{"id": t.ID, "agent_id": t.AgentID, "issue_id": t.IssueID, "status": t.Status,
+		"started_at": tm(t.StartedAt), "completed_at": tm(t.CompletedAt)}
+}
+
+func (s *Server) tasksLocked(d *directory, issueRef string, active bool) ([]map[string]any, bool) {
+	is := s.findIssueLocked(d, issueRef)
+	if is == nil {
+		return nil, false
+	}
+	out := []map[string]any{}
+	for _, t := range d.tasks {
+		isActive := slices.Contains([]string{"queued", "dispatched", "running", "waiting_local_directory"}, t.Status)
+		if t.IssueID == is.ID && (!active || isActive) {
+			out = append(out, taskJSON(t))
+		}
+	}
+	return out, true
+}
+
+func (s *Server) activeTask(w http.ResponseWriter, r *http.Request, d *directory) {
+	s.mu.Lock()
+	out, ok := s.tasksLocked(d, r.PathValue("id"), true)
+	s.mu.Unlock()
+	if !ok {
+		writeError(w, http.StatusNotFound, "issue not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tasks": out})
+}
+
+func (s *Server) taskRuns(w http.ResponseWriter, r *http.Request, d *directory) {
+	s.mu.Lock()
+	out, ok := s.tasksLocked(d, r.PathValue("id"), false)
+	s.mu.Unlock()
+	if !ok {
+		writeError(w, http.StatusNotFound, "issue not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) workingAgents(w http.ResponseWriter, _ *http.Request, d *directory) {
+	s.mu.Lock()
+	out := slices.Clone(d.working)
+	s.mu.Unlock()
+	if out == nil {
+		out = []map[string]any{}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) childProgress(w http.ResponseWriter, _ *http.Request, d *directory) {
+	s.mu.Lock()
+	out := []map[string]any{}
+	for id, p := range d.progress {
+		out = append(out, map[string]any{"parent_issue_id": id, "total": p[0], "done": p[1]})
+	}
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"progress": out})
+}
+
+func (s *Server) members(w http.ResponseWriter, r *http.Request, u *user, _ string) {
+	ws := r.PathValue("wsid")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !memberOf(u, ws) {
+		writeError(w, http.StatusNotFound, "workspace not found")
+		return
+	}
+	out := []map[string]string{}
+	for _, m := range s.dirLocked(ws).members {
+		out = append(out, map[string]string{"id": "m-" + m[0], "user_id": m[0], "name": m[1], "role": "member"})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) agents(w http.ResponseWriter, _ *http.Request, d *directory) {
+	s.mu.Lock()
+	out := []map[string]any{}
+	for _, a := range d.agents {
+		out = append(out, map[string]any{"id": a[0], "name": a[1], "archived_at": nil})
+	}
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) squads(w http.ResponseWriter, _ *http.Request, d *directory) {
+	s.mu.Lock()
+	out := []map[string]any{}
+	for _, sq := range d.squads {
+		out = append(out, map[string]any{"id": sq[0], "name": sq[1], "leader_id": sq[2], "archived_at": nil})
+	}
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) projects(w http.ResponseWriter, _ *http.Request, d *directory) {
+	s.mu.Lock()
+	out := []map[string]any{}
+	for _, p := range d.projects {
+		out = append(out, map[string]any{"id": p[0], "title": p[1]})
+	}
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"projects": out, "total": len(out), "has_more": false})
+}
