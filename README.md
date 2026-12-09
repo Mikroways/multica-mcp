@@ -1,10 +1,10 @@
-## Multica MCP
+# Multica MCP
 
 Servidor MCP remoto para gestionar workspaces de Multica desde Claude (web, desktop, móvil y voz). Cada usuario opera con su propia identidad y sus propios permisos de Multica. La autorización usa OAuth con Keycloak como servidor de autorización.
 
-Licencia: Apache 2.0 (`LICENSE`).
+Licencia: Apache 2.0 ([LICENSE](LICENSE)).
 
-### Estado: etapa 3 (primera versión)
+## Qué hace
 
 - MCP sobre Streamable HTTP en `/mcp`, con TLS en el Ingress.
 - Metadata del recurso protegido (RFC 9728) en `/.well-known/oauth-protected-resource/mcp` y en `/.well-known/oauth-protected-resource`.
@@ -13,25 +13,38 @@ Licencia: Apache 2.0 (`LICENSE`).
 - Herramientas de issues, con confirmación antes de arrancar agentes.
 - Validado contra Multica `v0.14.3` (tests de contrato en el CI).
 
-### Agregar el conector en Claude
+## Agregar el conector en Claude
 
-El Owner de la organización de Claude agrega el conector una sola vez. Los pasos están en `docs/keycloak.md`, sección 6.
+Antes, quien administra Keycloak aplica [docs/keycloak.md](docs/keycloak.md).
 
-Después, cada miembro de la organización:
+### Owner de la organización de Claude (una sola vez)
 
-1. Abre **Settings** > **Connectors** en Claude.
-2. Busca `Multica` y hace clic en **Connect**.
-3. Hace login en Keycloak con su cuenta de Mikroways.
-4. En una conversación, dice "vinculá mi cuenta de Multica".
-5. Recibe un código de 6 números en su email y se lo dice a Claude.
+1. Abrí **Organization settings** > **Connectors**.
+2. Hacé clic en **Add custom connector**.
+3. Completá:
+   - **Name**: `Multica`.
+   - **URL**: `https://<host-del-mcp>/mcp`.
+4. Abrí **Advanced settings**.
+5. Completá:
+   - **OAuth Client ID**: `multica-mcp-claude`.
+   - **OAuth Client Secret**: vacío.
+6. Hacé clic en **Add**.
 
-La vinculación se hace una sola vez. Si vence o alguien revoca el token en Multica, Claude pide vincular otra vez.
+### Cada miembro de la organización
+
+1. En Claude, abrí **Settings** > **Connectors**.
+2. Buscá `Multica` y hacé clic en **Connect**.
+3. Entrá en Keycloak con tu cuenta de Mikroways.
+4. En una conversación, decí "vinculá mi cuenta de Multica".
+5. Leé el código de 6 números que llega a tu email y decíselo a Claude.
+
+Vinculás la cuenta una sola vez. Si la vinculación vence o alguien revoca el token en Multica, Claude te pide vincular otra vez.
 
 Sólo puede operar un usuario con el email verificado en Keycloak y con una cuenta en Multica, invitado a un workspace.
 
 **Aviso:** el código de 6 números que decís o escribís queda en el historial de la conversación de Claude. Vale una sola vez y vence a los 10 minutos.
 
-### Herramientas
+## Herramientas
 
 | Herramienta | Qué hace | Ejemplo por voz | Cambia algo |
 |---|---|---|---|
@@ -56,34 +69,44 @@ Reglas de las respuestas:
 - Nombres: podés decir una parte del nombre, sin tildes. Si hay más de una coincidencia, Claude te pregunta.
 - Issues: podés decir el identificador (`LABSMW-182`) o sólo el número (`182`).
 
-### Confirmación antes de arrancar agentes
+## Confirmación antes de arrancar agentes
 
-Crear un issue asignado a un agente, comentar en un issue de un agente (o con una mención) y asignar un agente arrancan agentes de Multica. Antes de hacerlo, el MCP pide la vista previa a Multica:
+Estas acciones pueden arrancar agentes de Multica:
 
-- Si la acción no arranca agentes, el MCP la ejecuta.
-- Si tu cliente de Claude soporta confirmaciones (elicitación MCP), el MCP te pregunta, fuera del modelo, con el nombre del agente y del workspace. Sólo ejecuta si aceptás.
-- Si tu cliente no las soporta, el MCP no arranca agentes. La respuesta lo dice. Las lecturas y las escrituras que no arrancan agentes funcionan igual.
+- Crear un issue asignado a un agente, o en un proyecto que pasa los issues nuevos a un agente.
+- Comentar en un issue de un agente, o con una mención a un agente.
+- Asignar un agente.
 
-Para saber qué hace tu cliente, decí "probá la confirmación de Multica". Si después de ejecutar arrancó un agente que la vista previa no mostró, la respuesta lo dice.
+Antes de hacerlas, el MCP pide a Multica la lista de agentes que van a arrancar:
 
-El modo D1-c (confirmación firmada para clientes sin elicitación) existe, pero está apagado. Ver `docs/operations.md`, sección 4.
+- Si no arranca ningún agente, el MCP hace la acción.
+- Si tu cliente de Claude muestra una pregunta de confirmación en pantalla, el MCP te pregunta con el nombre del agente y del workspace. El MCP hace la acción sólo si aceptás.
+- Si tu cliente no muestra esa pregunta, el MCP no hace la acción y te lo dice. Creá o asigná el issue desde la web de Multica, o usá otro cliente de Claude.
 
-### Documentos
+Las lecturas y las acciones que no arrancan agentes funcionan en todos los clientes.
 
-- Diseño: `docs/superpowers/specs/2026-12-04-multica-mcp-design.md`.
-- Mapeo de la API de Multica: `docs/api-mapping.md`.
-- Configuración de Keycloak y alta del conector en Claude: `docs/keycloak.md`.
-- Despliegue, claves y rotación: `docs/deploy.md`.
-- Operación, límites por IP, confirmación y procedimiento de incidente: `docs/operations.md`.
+Para saber si tu cliente muestra la pregunta, decí "probá la confirmación de Multica".
 
-### Endpoints
+Después de la acción, si arrancó un agente que la lista no mostró, la respuesta lo dice.
+
+Hay un modo de confirmación firmada para clientes sin pregunta en pantalla. Está apagado. Ver [docs/operations.md](docs/operations.md#4-confirmación-antes-de-arrancar-agentes).
+
+## Documentos
+
+- Configuración de Keycloak: [docs/keycloak.md](docs/keycloak.md).
+- Despliegue, claves y rotación: [docs/deploy.md](docs/deploy.md).
+- Operación, límites por IP, confirmación y procedimiento de incidente: [docs/operations.md](docs/operations.md).
+- Mapeo de la API de Multica: [docs/api-mapping.md](docs/api-mapping.md).
+- Diseño: [docs/superpowers/specs/2026-12-04-multica-mcp-design.md](docs/superpowers/specs/2026-12-04-multica-mcp-design.md).
+
+## Endpoints
 
 | Listener | Puerto | Rutas | Público |
 |---|---|---|---|
 | Público | `8080` | `/mcp`, `/.well-known/oauth-protected-resource[/mcp]` | Sí, por el Ingress |
 | Interno | `9090` | `/healthz`, `/readyz`, `/metrics` | No |
 
-### Configuración
+## Configuración
 
 | Variable | Default | Descripción |
 |---|---|---|
@@ -98,7 +121,7 @@ El modo D1-c (confirmación firmada para clientes sin elicitación) existe, pero
 | `INTERNAL_LISTEN_ADDR` | `:9090` | Listener interno. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` o `error`. |
 | `MCP_SESSION_TIMEOUT` | `30m` | Tiempo máximo de una sesión MCP sin uso. |
-| `MCP_CONFIRMATION_FALLBACK` | `off` | Confirmación para clientes sin elicitación: `off` (D1-b) o `signed` (D1-c). Ver `docs/operations.md`. |
+| `MCP_CONFIRMATION_FALLBACK` | `off` | Confirmación para clientes sin elicitación: `off` (no arranca agentes) o `signed` (confirmación firmada). Ver [docs/operations.md](docs/operations.md#4-confirmación-antes-de-arrancar-agentes). |
 | `MULTICA_API_URL` | (obligatoria) | URL de la API de Multica. Usa `https`. |
 | `MCP_KEYS_DIR` | `/etc/multica-mcp/keys` | Directorio con `encryption_keys`, `confirmation_hmac_key` y `email_hmac_key`. |
 | `STORE_DRIVER` | `postgres` | `postgres` (variables `PG*` de libpq) o `sqlite` (sólo desarrollo). |
@@ -108,11 +131,24 @@ El modo D1-c (confirmación firmada para clientes sin elicitación) existe, pero
 | `SQLITE_PATH` | | Archivo de SQLite, con `STORE_DRIVER=sqlite`. |
 | `MCP_ALLOW_INSECURE` | `false` | Permite `http://` y otro `PGSSLMODE`. Sólo para pruebas locales. |
 
-### Logs
+## Logs
 
-Los logs son JSON. Tienen el método, la ruta del servidor (no la URL del request), el código HTTP, la duración, el `sub` de Keycloak, la herramienta, el resultado, un motivo fijo y, si Multica falló, el método, la ruta y el código HTTP de Multica. Nunca tienen headers, cuerpos, tokens, JWT o PAT de Multica, ids de PAT, valores `confirmacion`, códigos, emails ni argumentos de herramientas. Tres tests (`internal/httpserver/logs_test.go`) lo verifican, también en los caminos de error.
+Los logs son JSON. Tienen:
 
-### Desarrollo
+- El método, la ruta del servidor (no la URL del request), el código HTTP y la duración.
+- El `sub` de Keycloak, la herramienta, el resultado y un motivo fijo.
+- Si Multica falló: el método, la ruta y el código HTTP de Multica.
+
+Los logs nunca tienen:
+
+- Headers ni cuerpos.
+- Tokens, JWT ni PAT de Multica, ni ids de PAT.
+- Valores `confirmacion` ni códigos de login.
+- Emails ni argumentos de herramientas.
+
+Tres tests (`internal/httpserver/logs_test.go`) lo verifican, también en los caminos de error.
+
+## Desarrollo
 
 Las versiones de las herramientas están en `.tool-versions` (`asdf install`).
 
@@ -136,7 +172,7 @@ Tests de contrato contra Multica `v0.14.3`: la vinculación y los endpoints de i
 ./test/contract/run.sh
 ```
 
-### Imagen
+## Imagen
 
 ```bash
 docker build --build-arg VERSION=0.3.0 -t multica-mcp:0.3.0 .
@@ -144,9 +180,9 @@ docker build --build-arg VERSION=0.3.0 -t multica-mcp:0.3.0 .
 
 La imagen es distroless y corre con el usuario `65532`.
 
-Las versiones publicadas están en `ghcr.io/mikroways/multica-mcp` y el chart en `oci://ghcr.io/mikroways/charts/multica-mcp`. Sólo un tag `v*` publica: ver `docs/deploy.md` §7.
+Las versiones publicadas están en `ghcr.io/mikroways/multica-mcp` y el chart en `oci://ghcr.io/mikroways/charts/multica-mcp`. Sólo un tag `v*` publica: ver [docs/deploy.md](docs/deploy.md#7-publicar-una-versión).
 
-### Helm
+## Helm
 
 ```bash
 helm lint charts/multica-mcp \
@@ -156,6 +192,6 @@ helm lint charts/multica-mcp \
   --set database.tls.caConfigMap=rds-ca
 ```
 
-El detalle de los valores (claves, db-operator, TLS, CronJob, NetworkPolicy y confirmación) está en `docs/deploy.md`.
+El detalle de los valores (claves, db-operator, TLS, CronJob, NetworkPolicy y confirmación) está en [docs/deploy.md](docs/deploy.md).
 
 El Ingress publica sólo `/mcp` y `/.well-known/oauth-protected-resource`. Las sesiones MCP viven en memoria: el chart usa una réplica.

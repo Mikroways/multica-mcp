@@ -1,24 +1,19 @@
 # Configuración de Keycloak para Multica MCP
 
-Esta guía es para la persona que administra el realm `mikroways` de Keycloak. Un agente no aplica estos cambios: los aplica un humano.
+Esta guía es para la persona que administra el realm `mikroways` de Keycloak.
 
-La guía sigue el diseño (`docs/superpowers/specs/2026-12-04-multica-mcp-design.md`, §4.1 y §4.3, opción A) y las decisiones del 2026-12-09:
+La configuración tiene dos reglas:
 
-- **D2.** No hay control de grupo. Opera cualquier usuario del realm con `email_verified = true` y con cuenta en Multica.
-- **D3.** Un único client público, compartido por todos los usuarios. El Owner de la organización de Claude agrega el conector una vez.
-
-Leyenda:
-
-- **[V]** verificado (corrido o leído), con la fecha.
-- **[I]** inferido. Verificalo cuando apliques el paso.
+- No hay control de grupo. Opera cualquier usuario del realm con `email_verified = true` y con cuenta en Multica.
+- Hay un único client público, compartido por todos los usuarios. El Owner de la organización de Claude agrega el conector una vez.
 
 ## 1. Valores
 
 | Dato | Valor |
 |---|---|
 | Realm | `mikroways` |
-| Issuer | `https://idp.mikroways.net/auth/realms/mikroways` **[V 2026-12-09]** |
-| JWKS | `https://idp.mikroways.net/auth/realms/mikroways/protocol/openid-connect/certs` **[V 2026-12-09]**: tiene una clave `RS256` de firma. |
+| Issuer | `https://idp.mikroways.net/auth/realms/mikroways` |
+| JWKS | `https://idp.mikroways.net/auth/realms/mikroways/protocol/openid-connect/certs`. Tiene una clave `RS256` de firma. |
 | Client ID | `multica-mcp-claude` |
 | Audiencia (recurso) | `multica-mcp`. Es distinta del client ID a propósito. |
 | Client scope | `multica-mcp` |
@@ -94,7 +89,7 @@ Por eso los pasos 2 y 3 son obligatorios.
 
 **Importante:** el tipo tiene que ser `boolean`. Con `String`, el token trae `"true"` y el servidor responde `403`.
 
-No agregues un mapper de grupos (decisión D2).
+No agregues un mapper de grupos.
 
 ## 3. Crear el client `multica-mcp-claude`
 
@@ -125,7 +120,7 @@ No agregues un mapper de grupos (decisión D2).
 1. Completá:
    - **Root URL**: vacío.
    - **Home URL**: vacío.
-   - **Valid redirect URIs**: `https://claude.ai/api/mcp/auth_callback`. Una sola entrada, exacta, sin comodines.
+   - **Valid redirect URIs**: `https://claude.ai/api/mcp/auth_callback`. Una sola entrada, exacta, sin comodines. Claude web, desktop y móvil usan esta URI ([doc de Anthropic](https://claude.com/docs/connectors/building/authentication#callback-urls)). Claude Code usa otra URI (loopback) y esta guía no la configura.
    - **Valid post logout redirect URIs**: vacío.
    - **Web origins**: vacío.
 2. Hacé clic en **Save**.
@@ -137,12 +132,12 @@ Que el realm publique `S256` sólo indica que Keycloak lo soporta. Si el client 
 #### PKCE
 
 1. En el client, abrí la pestaña **Settings**.
-2. En **Capability config**, activá el switch **PKCE Method** (`pkceRequired`) **[I]**.
+2. En **Capability config**, activá el switch **PKCE Method** (`pkceRequired`).
 3. En el selector que aparece, elegí `S256` (**Proof Key for Code Exchange Code Challenge Method**, atributo `pkce.code.challenge.method`). No uses `plain`.
 4. En la misma pestaña, verificá que **Consent required** está en `Off`.
 5. Hacé clic en **Save**.
 
-La ubicación (pestaña **Settings**, **Capability config**) y el atributo `pkce.code.challenge.method` están **[V 2026-12-09]** en la consola de administración de `idp.mikroways.net`. El texto exacto del switch y del selector es **[I]**. En otras versiones de Keycloak el campo está en **Advanced > Advanced settings**.
+En otras versiones de Keycloak, el campo está en **Advanced** > **Advanced settings**.
 
 #### Vida del token y de la sesión
 
@@ -168,7 +163,7 @@ Cuando vence la sesión, Claude pide entrar otra vez con Keycloak. La vinculaci�
 1. En el client, abrí la pestaña **Client scopes**.
 2. Hacé clic en **Add client scope**.
 3. Elegí `multica-mcp` y agregalo como **Default**.
-4. Verificá que `basic`, `email` y `profile` están como **Default**. `basic` pone el claim `sub` en Keycloak 25 o posterior **[I]**.
+4. Verificá que `basic`, `email` y `profile` están como **Default**. En la sección 5, verificá que el token tiene `sub`.
 5. Si `offline_access` aparece en la lista, quitalo (**Remove**). El client no debe recibir refresh tokens de larga duración.
 6. Opcional: quitá los scopes que el conector no usa (`roles`, `web-origins`, `address`, `phone`, `microprofile-jwt`, `acr`, `organization`).
 
@@ -188,21 +183,17 @@ El scope `multica-mcp` tiene que tener el tipo `None` en la lista del realm. Si 
 4. Si dice `None`, no cambies nada. Es lo esperado: el paso 2 crea el scope con **Type** `None`.
 5. Si dice `Default` u `Optional`, abrí el desplegable de esa columna y elegí `None`.
 
-El valor `None` está sólo en el desplegable de la columna **Assigned type**. No está en estos dos lugares:
+El valor `None` está sólo en el desplegable de la columna **Assigned type**.
 
-- El menú de tres puntos de la fila (**Change type to**) ofrece sólo `Default` y `Optional`.
-- En la pestaña **Client scopes** del client, `multica-mcp` tiene que estar como `Default` (sección 3.5). Eso es correcto. Ahí `None` no existe.
-
-Si el desplegable de la columna no muestra `None`, anotá el valor actual y las opciones que ves, y avisá en el issue.
-
-La ubicación de `None` (sólo en el desplegable de la columna) está **[V 2026-12-09]** en el código de la consola de administración de `idp.mikroways.net`. Los textos de pantalla (**Assigned type**, **Change type to**) son **[I]**.
+Si el desplegable no muestra `None`, no agregues el conector en Claude. Cualquier client del realm puede recibir tokens para el MCP. Pedí ayuda a quien opera el MCP.
 
 ## 5. Verificar el token sin hacer login
 
 1. Abrí **Clients** > `multica-mcp-claude` > **Client scopes** > **Evaluate**.
 2. En **Users**, elegí un usuario de prueba con email verificado.
 3. Abrí **Generated access token**.
-4. Verificá estos claims:
+4. Verificá los claims de la tabla de abajo.
+5. Abrí **Generated ID token**. Verificá que `aud` es `multica-mcp-claude` y que no contiene `multica-mcp`.
 
 | Claim | Valor esperado |
 |---|---|
@@ -216,34 +207,15 @@ La ubicación de `None` (sólo en el desplegable de la columna) está **[V 2026-
 | `exp` - `iat` | `300` (5 minutos) |
 | `scope` | contiene `multica-mcp` y no contiene `offline_access` |
 
-5. Abrí **Generated ID token**. Verificá que `aud` es `multica-mcp-claude` y que no contiene `multica-mcp`.
-
 No copies el token generado a un issue, a un chat ni a un archivo.
 
-## 6. Agregar el conector en Claude (Owner de la organización)
+## 6. Agregar el conector en Claude
 
-Esta sección es para el Owner de la organización de Claude. Los nombres de las pantallas de Claude son **[I]**: verificalos cuando hagas el paso.
-
-1. Abrí **Organization settings** > **Connectors**.
-2. Hacé clic en **Add custom connector**.
-3. Completá:
-   - **Name**: `Multica`.
-   - **URL**: `https://<host-del-mcp>/mcp`.
-4. Abrí **Advanced settings** ("Your own OAuth client").
-5. Completá:
-   - **OAuth Client ID**: `multica-mcp-claude`.
-   - **OAuth Client Secret**: vacío.
-6. Hacé clic en **Add**.
-
-Cada miembro de la organización:
-
-1. Abre **Settings** > **Connectors**.
-2. Busca `Multica` y hace clic en **Connect**.
-3. Hace login en Keycloak.
+Los pasos del Owner de la organización de Claude y de cada miembro están en el [README](../README.md#agregar-el-conector-en-claude).
 
 ## 7. Descubrimiento del servidor de autorización
 
-Claude lee `https://<host-del-mcp>/.well-known/oauth-protected-resource/mcp`. Ahí encuentra el issuer. Después busca la metadata del issuer. Resultado de las URL que prueba un cliente MCP **[V 2026-12-09]**:
+Claude lee `https://<host-del-mcp>/.well-known/oauth-protected-resource/mcp`. Ahí encuentra el issuer. Después busca la metadata del issuer. Un cliente MCP prueba estas URL:
 
 | URL | Resultado |
 |---|---|
@@ -251,14 +223,47 @@ Claude lee `https://<host-del-mcp>/.well-known/oauth-protected-resource/mcp`. Ah
 | `https://idp.mikroways.net/.well-known/openid-configuration/auth/realms/mikroways` | `404` |
 | `https://idp.mikroways.net/auth/realms/mikroways/.well-known/openid-configuration` | `200` |
 
-La spec de MCP (2025-11-25) pide probar las tres. Que Claude encuentre la tercera es **[I]**. Si el login falla antes de la pantalla de Keycloak:
+La spec de MCP (2025-11-25) pide probar las tres. Si el login falla antes de la pantalla de Keycloak:
 
-1. Agregá en el ingress del IdP un rewrite de `/.well-known/oauth-authorization-server/auth/realms/mikroways` a `/auth/realms/mikroways/.well-known/openid-configuration`.
-2. Probá el conector otra vez.
+1. Agregá en el IdP una ruta que lleve `/.well-known/oauth-authorization-server/auth/realms/mikroways` a `/auth/realms/mikroways/.well-known/openid-configuration`. Con ingress-nginx, agregá este Ingress en el namespace de Keycloak:
+
+   ```yaml
+   apiVersion: networking.k8s.io/v1
+   kind: Ingress
+   metadata:
+     name: keycloak-oauth-metadata
+     annotations:
+       nginx.ingress.kubernetes.io/rewrite-target: /auth/realms/mikroways/.well-known/openid-configuration
+   spec:
+     ingressClassName: nginx
+     tls:
+       - hosts: [idp.mikroways.net]
+         secretName: <secret-tls-del-idp>
+     rules:
+       - host: idp.mikroways.net
+         http:
+           paths:
+             - path: /.well-known/oauth-authorization-server/auth/realms/mikroways
+               pathType: Exact
+               backend:
+                 service:
+                   name: <service-de-keycloak>
+                   port:
+                     name: <puerto-http-de-keycloak>
+   ```
+
+   Completá `<secret-tls-del-idp>`, `<service-de-keycloak>` y `<puerto-http-de-keycloak>` con los valores del Ingress actual de Keycloak.
+2. Verificá que la URL responde `200`:
+
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' https://idp.mikroways.net/.well-known/oauth-authorization-server/auth/realms/mikroways
+   ```
+
+3. Probá el conector otra vez.
 
 ## 8. Registro dinámico de clients (DCR)
 
-Esta configuración no usa DCR. El realm publica un `registration_endpoint` **[V 2026-12-09]**. Con un client ID cargado en el conector, Claude no registra un client nuevo **[I]**. No cambies las políticas de DCR del realm para este conector.
+Esta configuración no usa DCR. El realm publica un `registration_endpoint`, pero con un client ID cargado en el conector Claude usa ese client y no registra uno nuevo ([doc de Anthropic](https://claude.com/docs/connectors/building/authentication#custom-connectors)). No cambies las políticas de DCR del realm para este conector.
 
 ## 9. Valores del Helm chart
 
@@ -270,19 +275,11 @@ Esta configuración no usa DCR. El realm publica un `registration_endpoint` **[V
 | `config.oidc.allowedAZP` | `[multica-mcp-claude]` |
 | `config.oidc.allowedAlgs` | `[RS256]` |
 
-Los valores de Multica, las claves, la base y la NetworkPolicy están en `docs/deploy.md`.
+Los valores de Multica, las claves, la base y la NetworkPolicy están en [docs/deploy.md](deploy.md).
 
-## 10. Verificado e inferido
+## 10. Probar el conector
 
-Verificado el 2026-12-09:
-
-- El issuer, el JWKS, la clave `RS256` y el soporte de `S256` (metadata pública del realm).
-- Las tres URL de descubrimiento de la sección 7.
-- El servidor rechaza cada token mal formado de la sección 1 (tests unitarios del repo).
-
-Inferido, para verificar en la prueba manual:
-
-- Que Claude acepta un client público sin secret.
-- Que Claude encuentra la metadata del issuer con path.
-- Los nombres de las pantallas de Claude de la sección 6.
-- Que `basic` pone `sub` en la versión de Keycloak del realm (la versión no se conoce).
+1. Agregá el conector en Claude con un usuario de prueba que tiene el email verificado ([README](../README.md#agregar-el-conector-en-claude)).
+2. En una conversación, decí "¿mi cuenta de Multica está vinculada?". Resultado esperado: Claude usa `estado_cuenta` y dice que la cuenta no está vinculada.
+3. Conectate con un usuario que no tiene el email verificado. Resultado esperado: el MCP responde `403` y Claude no puede usar las herramientas.
+4. Si falla el paso 2 antes de la pantalla de Keycloak, aplicá la sección 7.

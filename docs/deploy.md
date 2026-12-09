@@ -1,6 +1,6 @@
 # Despliegue de Multica MCP
 
-Esta guía es para quien despliega el MCP con helmfile y SOPS en Kubernetes. Un agente no despliega: un humano aplica estos pasos.
+Esta guía es para quien despliega el MCP con helmfile y SOPS en Kubernetes.
 
 ## 1. Qué necesita el MCP
 
@@ -36,7 +36,7 @@ Cada clave es un valor aleatorio de 32 bytes en base64. Las tres claves son dist
    openssl rand -base64 32
    ```
 
-5. Generá la clave HMAC de la confirmación (`confirmation_hmac_key`). Firma los valores `confirmacion` del modo D1-c (sección 3.8). El MCP la exige aunque el modo esté apagado:
+5. Generá la clave HMAC de la confirmación (`confirmation_hmac_key`). Firma los valores `confirmacion` de la confirmación firmada ([sección 3.9](#39-confirmación-antes-de-arrancar-agentes)). El MCP la exige aunque ese modo esté apagado:
 
    ```bash
    openssl rand -base64 32
@@ -211,7 +211,11 @@ confirmation:
   fallback: "off"
 ```
 
-Con `off` (por defecto, decisión D1-b), un cliente de Claude sin elicitación no puede arrancar agentes. Con `signed` (D1-c), el MCP usa una confirmación firmada de un solo uso, con la clave `confirmation_hmac_key`. No pongas `signed` sin una decisión escrita de christian.rodriguez. El detalle está en `docs/operations.md`, sección 4.
+Con `off` (por defecto), un cliente de Claude sin elicitación no puede arrancar agentes.
+
+Con `signed`, el MCP usa una confirmación firmada de un solo uso, con la clave `confirmation_hmac_key`. El modelo puede confirmar sin el usuario. No pongas `signed` sin una decisión escrita de quien es responsable del proyecto.
+
+El detalle y el riesgo están en [docs/operations.md, sección 4](operations.md#4-confirmación-antes-de-arrancar-agentes).
 
 ## 4. Verificar el despliegue
 
@@ -260,9 +264,9 @@ Si cambiás `email_hmac_key`:
 
 Antes del cambio, avisá a los usuarios que tienen que vincular su cuenta de nuevo.
 
-## 6. Procedimiento de incidente (riesgo A1)
+## 6. Procedimiento de incidente
 
-El procedimiento está en `docs/operations.md`, sección 3, junto con la operación diaria del MCP.
+El procedimiento está en [docs/operations.md, sección 3](operations.md#3-procedimiento-de-incidente), junto con la operación diaria del MCP.
 
 ## 7. Publicar una versión
 
