@@ -235,6 +235,8 @@ Esta configuración no usa DCR. El realm publica un `registration_endpoint` **[V
 | `config.oidc.allowedAZP` | `[multica-mcp-claude]` |
 | `config.oidc.allowedAlgs` | `[RS256]` |
 
+Los valores de Multica, las claves, la base y la NetworkPolicy están en `docs/deploy.md`.
+
 ## 10. Verificado e inferido
 
 Verificado el 2026-12-09:

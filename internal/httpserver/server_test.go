@@ -1,12 +1,23 @@
 package httpserver_test
 
 import (
+	"context"
+	"fmt"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/Mikroways/multica-mcp/internal/httpserver"
+	"github.com/Mikroways/multica-mcp/internal/logging"
+	"github.com/Mikroways/multica-mcp/internal/oauth"
 	"github.com/Mikroways/multica-mcp/internal/oauth/oauthtest"
 )
 
@@ -133,5 +144,72 @@ func TestMetricsCountRejections(t *testing.T) {
 	body := readAll(t, resp.Body)
 	if !strings.Contains(body, `multica_mcp_auth_rejections_total{reason="email_not_verified"} 1`) {
 		t.Fatalf("metrics:\n%s", body)
+	}
+}
+
+// B1: the body of a 401 or a 500 does not say which check failed.
+// The reason goes only to the log.
+func TestErrorBodyIsGeneric(t *testing.T) {
+	e := newEnv(t)
+	bad := e.signer.Token("u", func(c map[string]any) { c["aud"] = "otro-client" })
+	resp := e.rpc(t, bad, "", initializeBody)
+	body := readAll(t, resp.Body)
+	if resp.StatusCode != 401 || strings.Contains(body, "audience") {
+		t.Fatalf("401 body = %q (status %d)", body, resp.StatusCode)
+	}
+	if !strings.Contains(e.logs.String(), "audience") {
+		t.Fatal("the log does not have the reason")
+	}
+
+	down := func(context.Context, string, *http.Request) (*auth.TokenInfo, error) {
+		return nil, fmt.Errorf("oauth: %w: JWKS status 503", oauth.ErrKeySetUnavailable)
+	}
+	logs := &syncBuffer{}
+	pub := httptest.NewServer(httpserver.NewPublic(httpserver.Config{
+		ResourceURL: resourceURL, Issuer: oauthtest.Issuer, SessionTimeout: time.Minute,
+	}, down, mcp.NewServer(&mcp.Implementation{Name: "t", Version: "1"}, nil),
+		logging.New(logs, slog.LevelDebug), httpserver.NewMetrics(prometheus.NewRegistry())))
+	defer pub.Close()
+	req, _ := http.NewRequest(http.MethodPost, pub.URL+"/mcp", strings.NewReader(initializeBody))
+	req.Header.Set("Authorization", "Bearer x")
+	r2, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r2.Body.Close()
+	body = readAll(t, r2.Body)
+	if r2.StatusCode != 500 || strings.Contains(body, "JWKS") || strings.Contains(body, "key set") {
+		t.Fatalf("500 body = %q (status %d)", body, r2.StatusCode)
+	}
+	if !strings.Contains(logs.String(), "JWKS status 503") {
+		t.Fatal("the log does not have the reason")
+	}
+}
+
+func TestReadyz(t *testing.T) {
+	var ready error
+	srv := httptest.NewServer(httpserver.NewInternal(prometheus.NewRegistry(), func(context.Context) error { return ready }))
+	defer srv.Close()
+	get := func() (int, string) {
+		r, err := http.Get(srv.URL + "/readyz")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		return r.StatusCode, readAll(t, r.Body)
+	}
+	if code, _ := get(); code != 200 {
+		t.Fatalf("ready: %d", code)
+	}
+	ready = fmt.Errorf("store: dial tcp 10.0.0.1:5432: password=secret")
+	code, body := get()
+	if code != 503 || strings.Contains(body, "secret") || strings.Contains(body, "10.0.0.1") {
+		t.Fatalf("not ready: %d %q", code, body)
+	}
+	// /healthz does not depend on the dependencies.
+	r, _ := http.Get(srv.URL + "/healthz")
+	r.Body.Close()
+	if r.StatusCode != 200 {
+		t.Fatalf("healthz: %d", r.StatusCode)
 	}
 }

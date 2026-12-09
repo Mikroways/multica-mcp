@@ -19,6 +19,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/Mikroways/multica-mcp/internal/httpserver"
+	"github.com/Mikroways/multica-mcp/internal/linking/linkingtest"
 	"github.com/Mikroways/multica-mcp/internal/logging"
 	"github.com/Mikroways/multica-mcp/internal/oauth"
 	"github.com/Mikroways/multica-mcp/internal/oauth/oauthtest"
@@ -52,9 +53,14 @@ type env struct {
 	public     *httptest.Server
 	intern     *httptest.Server
 	logs       *syncBuffer
+	linking    *linkingtest.Env
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) *env { t.Helper(); return newEnvLog(t, false) }
+
+// newEnvLog builds the environment. With raw = true, the logger has no
+// redaction barrier and no time: a test of logs then sees every leak.
+func newEnvLog(t *testing.T, raw bool) *env {
 	t.Helper()
 	s := oauthtest.NewSigner()
 	v, err := oauth.NewVerifier(oauth.Config{
@@ -67,10 +73,20 @@ func newEnv(t *testing.T) *env {
 	}
 	logs := &syncBuffer{}
 	log := logging.New(logs, slog.LevelDebug)
+	if raw {
+		log = slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug,
+			ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+				if len(groups) == 0 && a.Key == slog.TimeKey {
+					return slog.Attr{}
+				}
+				return a
+			}}))
+	}
 	e := &env{signer: s, logs: logs}
 	e.panicValue.Store("boom")
 	// A test-only tool that panics, to test the recovery inside the MCP SDK goroutines.
-	server := tools.NewServer("test")
+	e.linking = linkingtest.New(t, log)
+	server := tools.NewServer("test", e.linking.Service)
 	mcp.AddTool(server, &mcp.Tool{Name: "explotar"}, func(context.Context, *mcp.CallToolRequest, tools.NoInput) (*mcp.CallToolResult, any, error) {
 		panic(e.panicValue.Load().(string))
 	})
@@ -83,7 +99,7 @@ func newEnv(t *testing.T) *env {
 		SessionTimeout: time.Minute,
 	}, v.Verify, server, log, m)
 	e.public = httptest.NewServer(pub)
-	e.intern = httptest.NewServer(httpserver.NewInternal(reg))
+	e.intern = httptest.NewServer(httpserver.NewInternal(reg, func(context.Context) error { return nil }))
 	t.Cleanup(e.public.Close)
 	t.Cleanup(e.intern.Close)
 	return e

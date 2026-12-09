@@ -1,4 +1,3 @@
-{{- $resourceURL := required "config.resourceURL is required (public URL ending in /mcp)" .Values.config.resourceURL }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,6 +14,12 @@ spec:
       {{- with .Values.podAnnotations }}
       annotations:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.keys.create }}
+      {{- if not .Values.podAnnotations }}
+      annotations:
+      {{- end }}
+        checksum/keys: {{ include (print $.Template.BasePath "/secret-keys.yaml") . | sha256sum }}
       {{- end }}
       labels:
         {{- include "multica-mcp.labels" . | nindent 8 }}
@@ -37,30 +42,13 @@ spec:
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           env:
-            - name: MCP_RESOURCE_URL
-              value: {{ $resourceURL | quote }}
-            - name: OIDC_ISSUER
-              value: {{ .Values.config.oidc.issuer | quote }}
-            {{- with .Values.config.oidc.jwksURL }}
-            - name: OIDC_JWKS_URL
-              value: {{ . | quote }}
-            {{- end }}
-            - name: OIDC_AUDIENCE
-              value: {{ .Values.config.oidc.audience | quote }}
-            - name: OIDC_ALLOWED_AZP
-              value: {{ join "," .Values.config.oidc.allowedAZP | quote }}
-            - name: OIDC_ALLOWED_ALGS
-              value: {{ join "," .Values.config.oidc.allowedAlgs | quote }}
-            - name: MCP_SCOPES_SUPPORTED
-              value: {{ join "," .Values.config.scopesSupported | quote }}
-            - name: LOG_LEVEL
-              value: {{ .Values.config.logLevel | quote }}
-            - name: MCP_SESSION_TIMEOUT
-              value: {{ .Values.config.sessionTimeout | quote }}
+            {{- include "multica-mcp.env" . | nindent 12 }}
             - name: LISTEN_ADDR
               value: ":8080"
             - name: INTERNAL_LISTEN_ADDR
               value: ":9090"
+          volumeMounts:
+            {{- include "multica-mcp.volumeMounts" . | nindent 12 }}
           ports:
             - name: http
               containerPort: 8080
@@ -78,6 +66,8 @@ spec:
               port: internal
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        {{- include "multica-mcp.volumes" . | nindent 8 }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

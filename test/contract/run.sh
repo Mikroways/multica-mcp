@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Runs the contract tests of the linking flow against Multica v0.14.3.
+# It needs Docker with Compose, Go and curl. It generates the development
+# code, the JWT secret and the database password of each run, and never
+# writes them to a file.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$here/../.." && pwd)"
+
+MULTICA_DEV_VERIFICATION_CODE="$(od -An -N4 -tu4 /dev/urandom | awk '{printf "%06d", $1 % 1000000}')"
+MULTICA_JWT_SECRET="$(openssl rand -hex 32)"
+MULTICA_DB_PASSWORD="$(openssl rand -hex 16)"
+MULTICA_CONTRACT_PORT="${MULTICA_CONTRACT_PORT:-58181}"
+export MULTICA_DEV_VERIFICATION_CODE MULTICA_JWT_SECRET MULTICA_DB_PASSWORD MULTICA_CONTRACT_PORT
+
+project="multica-mcp-contract-$$"
+compose() { docker compose -p "$project" -f "$here/compose.yaml" "$@"; }
+trap 'compose down -v >/dev/null 2>&1 || true' EXIT
+
+compose up -d --quiet-pull
+url="http://127.0.0.1:${MULTICA_CONTRACT_PORT}"
+for _ in $(seq 1 90); do
+  if curl -fsS "$url/health" >/dev/null 2>&1; then break; fi
+  sleep 2
+done
+curl -fsS "$url/health" >/dev/null
+
+cd "$root"
+MULTICA_CONTRACT_URL="$url" MULTICA_CONTRACT_DEV_CODE="$MULTICA_DEV_VERIFICATION_CODE" \
+  go test -count=1 -tags contract -run Contract -v ./internal/linking/
