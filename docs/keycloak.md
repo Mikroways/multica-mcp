@@ -132,14 +132,36 @@ No agregues un mapper de grupos (decisión D2).
 
 ### 3.4 PKCE y vida de los tokens
 
+Que el realm publique `S256` sólo indica que Keycloak lo soporta. Si el client no exige PKCE, Keycloak acepta un login sin `code_challenge`. Por eso el client tiene que exigirlo.
+
+#### PKCE
+
+1. En el client, abrí la pestaña **Settings**.
+2. En **Capability config**, activá el switch **PKCE Method** (`pkceRequired`) **[I]**.
+3. En el selector que aparece, elegí `S256` (**Proof Key for Code Exchange Code Challenge Method**, atributo `pkce.code.challenge.method`). No uses `plain`.
+4. En la misma pestaña, verificá que **Consent required** está en `Off`.
+5. Hacé clic en **Save**.
+
+La ubicación (pestaña **Settings**, **Capability config**) y el atributo `pkce.code.challenge.method` están **[V 2026-12-09]** en la consola de administración de `idp.mikroways.net`. El texto exacto del switch y del selector es **[I]**. En otras versiones de Keycloak el campo está en **Advanced > Advanced settings**.
+
+#### Vida del token y de la sesión
+
 1. En el client, abrí la pestaña **Advanced**.
 2. En **Advanced settings**, completá:
-   - **Proof Key for Code Exchange Code Challenge Method**: `S256`. El realm publica `S256` **[V 2026-12-09]**.
    - **Access Token Lifespan**: `5` minutos.
-   - **Client Session Idle**: `8` horas (propuesta; ajustalo a la política de la organización).
-   - **Client Session Max**: `7` días (propuesta; ajustalo a la política de la organización).
+   - **Client Session Idle**: vacío.
+   - **Client Session Max**: vacío.
 3. Hacé clic en **Save** en esa sección.
-4. En la pestaña **Settings**, verificá que **Consent required** está en `Off`.
+
+Con **Client Session Idle** y **Client Session Max** vacíos, el client hereda los valores del realm (**Realm settings > Sessions > SSO Session Idle** y **SSO Session Max**).
+
+Si querés valores propios, cada uno tiene que ser menor o igual que el valor del realm. Si es mayor, Keycloak no guarda el cambio y muestra un error como este:
+
+> La vida útil máxima de la sesión del cliente no puede exceder la vida útil máxima de la sesión SSO del Realm.
+
+Antes de poner un valor propio, leé los dos valores del realm en **Realm settings > Sessions**.
+
+Cuando vence la sesión, Claude pide entrar otra vez con Keycloak. La vinculación con Multica no se pierde.
 
 ### 3.5 Client scopes del client
 
