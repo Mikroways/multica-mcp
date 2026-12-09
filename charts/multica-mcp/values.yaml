@@ -1,0 +1,88 @@
+# Sessions of MCP Streamable HTTP live in memory. Keep one replica.
+replicaCount: 1
+
+image:
+  repository: ghcr.io/mikroways/multica-mcp
+  # Default: .Chart.AppVersion
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+config:
+  # Public URL of the MCP endpoint. Required. It must end in /mcp.
+  resourceURL: ""
+  oidc:
+    issuer: https://idp.mikroways.net/auth/realms/mikroways
+    # Default: <issuer>/protocol/openid-connect/certs
+    jwksURL: ""
+    audience: multica-mcp
+    # Client IDs (azp) allowed. Must be different from the audience.
+    allowedAZP:
+      - multica-mcp-claude
+    allowedAlgs:
+      - RS256
+  scopesSupported:
+    - openid
+    - email
+    - multica-mcp
+  logLevel: info
+  sessionTimeout: 30m
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+service:
+  type: ClusterIP
+  port: 8080
+  # Health and metrics. The Ingress never routes to this port.
+  internalPort: 9090
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # Public host, for example multica-mcp.mikroways.net
+  host: ""
+  tls:
+    enabled: true
+    secretName: ""
+
+metrics:
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 128Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
