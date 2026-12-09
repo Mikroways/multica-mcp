@@ -20,20 +20,31 @@ var ErrKeySetUnavailable = errors.New("key set unavailable")
 // maxJWKSSize limits the JWKS response body.
 const maxJWKSSize = 1 << 20
 
+// fetchTimeout limits one read of the JWKS.
+const fetchTimeout = 10 * time.Second
+
 // RemoteKeySet verifies JWT signatures with the JWKS of the realm.
 //
-// It reads the JWKS again only when a token has an unknown "kid", and at most
-// once per minInterval. A token with a known "kid" and a bad signature never
-// starts a read. This stops a client with forged tokens from sending a stream
-// of requests to the central IdP.
+// It reads the JWKS again when a token has an unknown "kid" or when the cache
+// is older than maxAge, and at most once per minInterval. A token with a known
+// "kid" and a bad signature never starts a read. This stops a client with
+// forged tokens from sending a stream of requests to the central IdP.
+//
+// The read uses its own context, not the context of the request: a client
+// that cancels its request cannot leave an error in the cache (review M1).
+// The cache has a maximum age: a key removed from the realm stops working
+// after maxAge (review M2). If the cache is older than maxAge and the JWKS
+// cannot be read, the key set fails closed with ErrKeySetUnavailable.
 type RemoteKeySet struct {
 	url         string
 	client      *http.Client
 	minInterval time.Duration
+	maxAge      time.Duration
 	now         func() time.Time
 
 	mu      sync.RWMutex
 	keys    map[string]jose.JSONWebKey
+	keysAt  time.Time // time of the last good read
 	lastErr error
 
 	fetchMu   sync.Mutex
@@ -41,13 +52,43 @@ type RemoteKeySet struct {
 }
 
 // NewRemoteKeySet returns a key set that reads the JWKS at jwksURL with client.
-func NewRemoteKeySet(jwksURL string, client *http.Client, minInterval time.Duration) *RemoteKeySet {
-	return &RemoteKeySet{url: jwksURL, client: client, minInterval: minInterval, now: time.Now}
+func NewRemoteKeySet(jwksURL string, client *http.Client, minInterval, maxAge time.Duration) *RemoteKeySet {
+	return &RemoteKeySet{url: jwksURL, client: client, minInterval: minInterval, maxAge: maxAge, now: time.Now}
+}
+
+// Start reads the JWKS in the background until the first good read.
+// It retries once per minInterval. Ready reports the result.
+func (k *RemoteKeySet) Start(ctx context.Context) {
+	go func() {
+		t := time.NewTicker(max(k.minInterval, time.Millisecond))
+		defer t.Stop()
+		for {
+			if k.refresh(ctx) == nil && k.Ready() {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
+}
+
+// Ready reports whether the key set has keys newer than maxAge.
+func (k *RemoteKeySet) Ready() bool {
+	k.mu.RLock()
+	defer k.mu.RUnlock()
+	return !k.staleLocked()
+}
+
+func (k *RemoteKeySet) staleLocked() bool {
+	return k.keysAt.IsZero() || k.now().Sub(k.keysAt) >= k.maxAge
 }
 
 // VerifySignature implements KeySet.
 func (k *RemoteKeySet) VerifySignature(ctx context.Context, jwt string) ([]byte, error) {
-	jws, err := jose.ParseSigned(jwt, asymmetricAlgs)
+	jws, err := jose.ParseSignedCompact(jwt, asymmetricAlgs)
 	if err != nil || len(jws.Signatures) != 1 {
 		return nil, errors.New("malformed token")
 	}
@@ -57,8 +98,12 @@ func (k *RemoteKeySet) VerifySignature(ctx context.Context, jwt string) ([]byte,
 	}
 
 	key, ok := k.lookup(kid)
-	if !ok {
-		if err := k.refresh(ctx); err != nil {
+	if !ok || !k.Ready() {
+		err := k.refresh(ctx)
+		if !k.Ready() {
+			if err == nil {
+				err = ErrKeySetUnavailable
+			}
 			return nil, err
 		}
 		if key, ok = k.lookup(kid); !ok {
@@ -91,14 +136,17 @@ func (k *RemoteKeySet) refresh(ctx context.Context) error {
 	}
 	k.lastFetch = k.now()
 
-	keys, err := k.fetch(ctx)
+	// Own context: the read does not stop when the request is canceled.
+	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fetchTimeout)
+	defer cancel()
+	keys, err := k.fetch(fctx)
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if err != nil {
 		k.lastErr = fmt.Errorf("%w: %s", ErrKeySetUnavailable, err)
 		return k.lastErr
 	}
-	k.keys, k.lastErr = keys, nil
+	k.keys, k.keysAt, k.lastErr = keys, k.now(), nil
 	return nil
 }
 

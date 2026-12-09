@@ -141,7 +141,7 @@ func unixTime(f float64) time.Time {
 // because they give 403 and not 401.
 func (v *Verifier) Verify(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
 	// Step 1: algorithm and signature.
-	if _, err := jose.ParseSigned(token, v.algs); err != nil {
+	if _, err := jose.ParseSignedCompact(token, v.algs); err != nil {
 		return nil, reject("malformed token or algorithm not allowed")
 	}
 	payload, err := v.keys.VerifySignature(ctx, token)

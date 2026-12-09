@@ -48,9 +48,10 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	// The key set reads the JWKS of the realm when it sees a new key ID,
-	// at most once every 30 seconds.
-	keys := oauth.NewRemoteKeySet(cfg.JWKSURL, &http.Client{Timeout: 10 * time.Second}, 30*time.Second)
+	// The key set reads the JWKS of the realm when it sees a new key ID or
+	// when the cache is older than 10 minutes, at most once every 30 seconds.
+	keys := oauth.NewRemoteKeySet(cfg.JWKSURL, &http.Client{Timeout: 10 * time.Second}, 30*time.Second, 10*time.Minute)
+	keys.Start(ctx)
 	verifier, err := oauth.NewVerifier(cfg.OAuth(httpserver.ClockSkew), keys)
 	if err != nil {
 		return err

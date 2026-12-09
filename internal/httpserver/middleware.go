@@ -122,23 +122,31 @@ func recordSubject(next http.Handler) http.Handler {
 	})
 }
 
-// countingVerifier wraps verify. On failure it records a fixed reason for
-// the access log and the metrics. The reason is the verifier error text,
-// which never contains the token (see oauth.Verifier).
+// Errors that the client sees. They do not say which check failed (review B1).
+var (
+	errClientInvalidToken = auth.ErrInvalidToken
+	errClientUnavailable  = errors.New("service unavailable")
+)
+
+// countingVerifier wraps verify. On failure it records the reason for
+// the access log and the metrics, and returns a fixed error to the client.
+// The reason is the verifier error text, which never contains the token
+// (see oauth.Verifier).
 func countingVerifier(verify auth.TokenVerifier, m *Metrics) auth.TokenVerifier {
 	return func(ctx context.Context, token string, r *http.Request) (*auth.TokenInfo, error) {
 		ti, err := verify(ctx, token, r)
-		if err != nil {
-			reason := "invalid_token"
-			if !errors.Is(err, auth.ErrInvalidToken) {
-				reason = "verifier_error"
-			}
-			m.AuthRejections.WithLabelValues(reason).Inc()
-			if ri := infoFrom(r.Context()); ri != nil {
-				ri.reason = err.Error()
-			}
+		if err == nil {
+			return ti, nil
 		}
-		return ti, err
+		reason, clientErr := "invalid_token", errClientInvalidToken
+		if !errors.Is(err, auth.ErrInvalidToken) {
+			reason, clientErr = "verifier_error", errClientUnavailable
+		}
+		m.AuthRejections.WithLabelValues(reason).Inc()
+		if ri := infoFrom(r.Context()); ri != nil {
+			ri.reason = err.Error()
+		}
+		return nil, clientErr
 	}
 }
 

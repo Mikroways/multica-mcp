@@ -63,7 +63,7 @@ func (c *fakeClock) add(d time.Duration) {
 }
 
 func newTestKeySet(j *jwksServer, clock *fakeClock) *RemoteKeySet {
-	ks := NewRemoteKeySet(j.srv.URL, j.srv.Client(), 30*time.Second)
+	ks := NewRemoteKeySet(j.srv.URL, j.srv.Client(), 30*time.Second, 10*time.Minute)
 	ks.now = clock.now
 	return ks
 }
@@ -177,5 +177,113 @@ func TestRemoteKeySetUnavailable(t *testing.T) {
 	_, err = v.Verify(context.Background(), s.Token("u", nil), nil)
 	if err == nil || errors.Is(err, auth.ErrInvalidToken) || !errors.Is(err, ErrKeySetUnavailable) {
 		t.Fatalf("Verify err = %v, want ErrKeySetUnavailable without ErrInvalidToken", err)
+	}
+}
+
+// M1: a canceled request must not leave an error in the cache.
+func TestCanceledRequestDoesNotPoisonCache(t *testing.T) {
+	legit := signer("k1")
+	j := newJWKSServer(t, legit.JWK())
+	clock := &fakeClock{t: time.Unix(1_000_000, 0)}
+	ks := newTestKeySet(j, clock)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _ = ks.VerifySignature(ctx, signer("random-kid").Token("x", nil))
+	clock.add(time.Second)
+	if _, err := ks.VerifySignature(context.Background(), legit.Token("u", nil)); err != nil {
+		t.Fatalf("valid token after a canceled request: %v", err)
+	}
+}
+
+// M2: a key removed from the realm stops working after the maximum age.
+func TestRemovedKeyExpiresAfterMaxAge(t *testing.T) {
+	old := signer("old")
+	j := newJWKSServer(t, old.JWK())
+	clock := &fakeClock{t: time.Unix(1_000_000, 0)}
+	ks := newTestKeySet(j, clock)
+	if _, err := ks.VerifySignature(context.Background(), old.Token("u", nil)); err != nil {
+		t.Fatal(err)
+	}
+	j.set(signer("new").JWK())
+	clock.add(9 * time.Minute)
+	if _, err := ks.VerifySignature(context.Background(), old.Token("u", nil)); err != nil {
+		t.Fatalf("before max age: %v", err)
+	}
+	clock.add(2 * time.Minute)
+	if _, err := ks.VerifySignature(context.Background(), old.Token("u", nil)); err == nil {
+		t.Fatal("removed key still accepted after max age")
+	}
+}
+
+// After the maximum age, if the JWKS cannot be read, the key set fails closed.
+func TestStaleCacheFailsClosed(t *testing.T) {
+	s := signer("k1")
+	j := newJWKSServer(t, s.JWK())
+	clock := &fakeClock{t: time.Unix(1_000_000, 0)}
+	ks := newTestKeySet(j, clock)
+	if _, err := ks.VerifySignature(context.Background(), s.Token("u", nil)); err != nil {
+		t.Fatal(err)
+	}
+	j.mu.Lock()
+	j.fail = true
+	j.mu.Unlock()
+	clock.add(11 * time.Minute)
+	_, err := ks.VerifySignature(context.Background(), s.Token("u", nil))
+	if !errors.Is(err, ErrKeySetUnavailable) {
+		t.Fatalf("err = %v, want ErrKeySetUnavailable", err)
+	}
+}
+
+// M1: Start loads the JWKS; Ready is false until the first good read.
+func TestReadyAfterStart(t *testing.T) {
+	s := signer("k1")
+	j := newJWKSServer(t, s.JWK())
+	j.mu.Lock()
+	j.fail = true
+	j.mu.Unlock()
+	ks := NewRemoteKeySet(j.srv.URL, j.srv.Client(), 10*time.Millisecond, 10*time.Minute)
+	if ks.Ready() {
+		t.Fatal("ready before start")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ks.Start(ctx)
+	time.Sleep(50 * time.Millisecond)
+	if ks.Ready() {
+		t.Fatal("ready with the JWKS down")
+	}
+	j.mu.Lock()
+	j.fail = false
+	j.mu.Unlock()
+	deadline := time.Now().Add(2 * time.Second)
+	for !ks.Ready() {
+		if time.Now().After(deadline) {
+			t.Fatal("not ready after the JWKS came back")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// N1: a JWS in JSON serialization is rejected.
+func TestJSONSerializationRejected(t *testing.T) {
+	s := signer("k1")
+	j := newJWKSServer(t, s.JWK())
+	ks := newTestKeySet(j, &fakeClock{t: time.Unix(1_000_000, 0)})
+	compact := s.Token("u", nil)
+	jws, err := jose.ParseSignedCompact(compact, []jose.SignatureAlgorithm{jose.RS256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := jws.FullSerialize()
+	if _, err := ks.VerifySignature(context.Background(), full); err == nil {
+		t.Fatal("JSON serialization accepted by the key set")
+	}
+	v, err := NewVerifier(Config{Issuer: oauthtest.Issuer, Audience: oauthtest.Audience,
+		AllowedAZP: []string{oauthtest.ClientID}, AllowedAlgs: []string{"RS256"}}, s.KeySet())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.Verify(context.Background(), full, nil); err == nil {
+		t.Fatal("JSON serialization accepted by the verifier")
 	}
 }
