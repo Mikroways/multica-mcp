@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -208,6 +209,85 @@ func TestGlobalLimit(t *testing.T) {
 	e.clock.add(61 * time.Second)
 	if _, err := e.svc.StartLink(context.Background(), ident("e@example.com", "e@example.com")); err != nil {
 		t.Fatalf("after a minute: %v", err)
+	}
+}
+
+// wrongCode returns a code with the right format that is not the code of email.
+func (e *env) wrongCode(email string) string {
+	if e.fake.Code(email) == "000000" {
+		return "111111"
+	}
+	return "000000"
+}
+
+// Security review B-3: verify-code has a limit per IP in Multica, and all
+// the users of the MCP share the IP. The MCP limits the attempts of one user,
+// so that one user cannot block the linking of the others.
+func TestConfirmPerUserLimit(t *testing.T) {
+	e := newEnv(t)
+	e.fake.AddUser(anaEmail, ws1)
+	id := ident("ana", anaEmail)
+	if _, err := e.svc.StartLink(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		if err := e.svc.ConfirmCode(context.Background(), id, e.wrongCode(anaEmail)); !errors.Is(err, ErrWrongCode) {
+			t.Fatalf("attempt %d: err = %v", i+1, err)
+		}
+	}
+	err := e.svc.ConfirmCode(context.Background(), id, e.fake.Code(anaEmail))
+	var rl *RateLimitError
+	if !errors.Is(err, ErrRateLimited) || !errors.As(err, &rl) || rl.RetryAfter <= 0 || rl.RetryAfter > time.Minute {
+		t.Fatalf("attempt 4: err = %v", err)
+	}
+	if e.fake.Calls("POST /auth/verify-code") != 3 {
+		t.Fatal("the limited call reached Multica")
+	}
+	// Another user is not limited.
+	e.fake.AddUser("beto@example.com", ws1)
+	if err := e.svc.ConfirmCode(context.Background(), ident("beto", "beto@example.com"), "000000"); errors.Is(err, ErrRateLimited) {
+		t.Fatal("the limit of ana applies to beto")
+	}
+	e.clock.add(61 * time.Second)
+	if err := e.svc.ConfirmCode(context.Background(), id, e.fake.Code(anaEmail)); err != nil {
+		t.Fatalf("after a minute: %v", err)
+	}
+}
+
+func TestConfirmGlobalLimit(t *testing.T) {
+	e := newEnv(t)
+	for i := range 16 {
+		sub := fmt.Sprintf("u%02d", i)
+		err := e.svc.ConfirmCode(context.Background(), ident(sub, sub+"@example.com"), "000000")
+		if i < 15 && errors.Is(err, ErrRateLimited) {
+			t.Fatalf("attempt %d: err = %v", i+1, err)
+		}
+		if i == 15 && !errors.Is(err, ErrRateLimited) {
+			t.Fatalf("attempt 16: err = %v", err)
+		}
+	}
+	if e.fake.Calls("POST /auth/verify-code") != 15 {
+		t.Fatal("the limited call reached Multica")
+	}
+	e.clock.add(61 * time.Second)
+	if err := e.svc.ConfirmCode(context.Background(), ident("u15", "u15@example.com"), "000000"); errors.Is(err, ErrRateLimited) {
+		t.Fatalf("after a minute: %v", err)
+	}
+}
+
+// A code with a bad format does not reach Multica and does not count.
+func TestConfirmBadFormatDoesNotCount(t *testing.T) {
+	e := newEnv(t)
+	e.fake.AddUser(anaEmail, ws1)
+	id := ident("ana", anaEmail)
+	if _, err := e.svc.StartLink(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		_ = e.svc.ConfirmCode(context.Background(), id, "12")
+	}
+	if err := e.svc.ConfirmCode(context.Background(), id, e.fake.Code(anaEmail)); err != nil {
+		t.Fatalf("err = %v", err)
 	}
 }
 
