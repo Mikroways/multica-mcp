@@ -1,0 +1,183 @@
+package tools_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/Mikroways/multica-mcp/internal/oauth"
+	"github.com/Mikroways/multica-mcp/internal/oauth/oauthtest"
+	"github.com/Mikroways/multica-mcp/internal/tools"
+)
+
+// bearer adds an Authorization header to every request.
+type bearer struct{ token string }
+
+func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+b.token)
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// connect starts the MCP server behind the real token verifier and returns
+// a client session for a user. elicit is the client elicitation handler (nil = no support).
+func connect(t *testing.T, mutate func(map[string]any),
+	elicit func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error)) *mcp.ClientSession {
+	t.Helper()
+	s := oauthtest.NewSigner()
+	v, err := oauth.NewVerifier(oauth.Config{
+		Issuer: oauthtest.Issuer, Audience: oauthtest.Audience,
+		AllowedAZP: []string{oauthtest.ClientID}, AllowedAlgs: []string{"RS256"},
+	}, s.KeySet())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := tools.NewServer("test")
+	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
+	ts := httptest.NewServer(auth.RequireBearerToken(v.Verify, nil)(h))
+	t.Cleanup(ts.Close)
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1"},
+		&mcp.ClientOptions{ElicitationHandler: elicit})
+	cs, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{
+		Endpoint:   ts.URL,
+		HTTPClient: &http.Client{Transport: bearer{s.Token("user-a", mutate)}, Timeout: 10 * time.Second},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cs.Close() })
+	return cs
+}
+
+func callTool(t *testing.T, cs *mcp.ClientSession, name string) (string, map[string]any) {
+	t.Helper()
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: map[string]any{}})
+	if err != nil {
+		t.Fatalf("CallTool(%s): %v", name, err)
+	}
+	if res.IsError {
+		t.Fatalf("CallTool(%s) returned an error result: %+v", name, res.Content)
+	}
+	var text strings.Builder
+	for _, c := range res.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			text.WriteString(tc.Text)
+		}
+	}
+	var structured map[string]any
+	b, _ := json.Marshal(res.StructuredContent)
+	_ = json.Unmarshal(b, &structured)
+	return text.String(), structured
+}
+
+func answer(action string, content map[string]any) func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	return func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		return &mcp.ElicitResult{Action: action, Content: content}, nil
+	}
+}
+
+func TestToolAnnotations(t *testing.T) {
+	cs := connect(t, nil, nil)
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]*mcp.Tool{}
+	for _, tool := range res.Tools {
+		got[tool.Name] = tool
+	}
+	for _, name := range []string{"estado_cuenta", "probar_confirmacion"} {
+		tool := got[name]
+		if tool == nil {
+			t.Fatalf("tool %s not listed", name)
+		}
+		if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
+			t.Errorf("%s: ReadOnlyHint not set", name)
+		}
+		if tool.Description == "" {
+			t.Errorf("%s: no description", name)
+		}
+	}
+	if len(res.Tools) != 2 {
+		t.Errorf("expected 2 tools, got %d", len(res.Tools))
+	}
+}
+
+func TestEstadoCuenta(t *testing.T) {
+	text, st := callTool(t, connect(t, nil, nil), "estado_cuenta")
+	for _, want := range []string{"Ana Pérez", "sin vincular", "no soporta"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("text %q does not contain %q", text, want)
+		}
+	}
+	if st["nombre"] != "Ana Pérez" || st["vinculada"] != false || st["soporta_elicitacion"] != false {
+		t.Errorf("structured = %v", st)
+	}
+	if strings.Contains(text, oauthtest.Email) {
+		t.Errorf("text contains the email: %q", text)
+	}
+}
+
+func TestEstadoCuentaNameFallback(t *testing.T) {
+	text, _ := callTool(t, connect(t, func(c map[string]any) { delete(c, "name") }, nil), "estado_cuenta")
+	if !strings.Contains(text, "aperez") {
+		t.Errorf("text %q does not use preferred_username", text)
+	}
+}
+
+func TestEstadoCuentaWithElicitation(t *testing.T) {
+	text, st := callTool(t, connect(t, nil, answer("cancel", nil)), "estado_cuenta")
+	if st["soporta_elicitacion"] != true || strings.Contains(text, "no soporta") || !strings.Contains(text, "soporta") {
+		t.Errorf("text = %q, structured = %v", text, st)
+	}
+}
+
+func TestProbarConfirmacion(t *testing.T) {
+	cases := []struct {
+		name      string
+		elicit    func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error)
+		action    string
+		confirmed bool
+		text      string
+	}{
+		{"accept", answer("accept", map[string]any{"confirmar": true}), "accept", true, "confirmaste"},
+		{"accept with false", answer("accept", map[string]any{"confirmar": false}), "accept", false, "no confirmaste"},
+		{"decline", answer("decline", nil), "decline", false, "rechazaste"},
+		{"cancel", answer("cancel", nil), "cancel", false, "cancelaste"},
+		{"unsupported", nil, "unsupported", false, "Tu cliente no soporta"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			text, st := callTool(t, connect(t, nil, tc.elicit), "probar_confirmacion")
+			if st["accion"] != tc.action || st["confirmo"] != tc.confirmed {
+				t.Errorf("structured = %v", st)
+			}
+			if st["soporta_elicitacion"] != (tc.elicit != nil) {
+				t.Errorf("soporta_elicitacion = %v", st["soporta_elicitacion"])
+			}
+			if !strings.Contains(text, tc.text) {
+				t.Errorf("text %q does not contain %q", text, tc.text)
+			}
+		})
+	}
+}
+
+func TestProbarConfirmacionMessage(t *testing.T) {
+	var got *mcp.ElicitParams
+	elicit := func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		got = req.Params
+		return &mcp.ElicitResult{Action: "decline"}, nil
+	}
+	callTool(t, connect(t, nil, elicit), "probar_confirmacion")
+	if got == nil || !strings.Contains(got.Message, "No hace ningún cambio") {
+		t.Fatalf("elicitation params = %+v", got)
+	}
+}
