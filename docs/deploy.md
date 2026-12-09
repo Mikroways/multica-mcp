@@ -182,7 +182,7 @@ ingress:
   className: nginx
   host: multica-mcp.mikroways.net
   annotations:
-    # probar_confirmacion espera la respuesta del usuario hasta 2 minutos.
+    # Cada confirmación espera la respuesta del usuario hasta 2 minutos.
     nginx.ingress.kubernetes.io/proxy-read-timeout: "180"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "180"
     # Streamable HTTP manda la respuesta como stream (SSE). Sin buffer, cada
@@ -198,9 +198,9 @@ ingress:
 
 Por qué los timeouts:
 
-1. `probar_confirmacion` (y, en la etapa 3, cada confirmación antes de disparar un agente) espera la respuesta del usuario hasta 2 minutos (`internal/tools/tools.go:24`). Mientras espera, el stream no manda datos.
+1. `probar_confirmacion` y cada confirmación antes de arrancar un agente esperan la respuesta del usuario hasta 2 minutos (`internal/tools/tools.go:32`, `internal/tools/gate.go:146`). Mientras espera, el stream no manda datos.
 2. ingress-nginx corta una conexión sin datos a los 60 s por defecto (`proxy-read-timeout`). El valor `180` deja margen sobre los 2 minutos.
-3. El MCP no tiene un timeout de escritura propio (`cmd/multica-mcp/main.go:137`). El límite lo pone el Ingress.
+3. El MCP no tiene un timeout de escritura propio (`cmd/multica-mcp/main.go:147-151`). El límite lo pone el Ingress.
 
 Si el cluster usa otro controller de Ingress, aplicá el mismo criterio: timeout de lectura y escritura mayor que 120 s y sin buffer de respuesta.
 
@@ -270,8 +270,8 @@ El workflow `.github/workflows/build-and-publish.yml` hace esto:
 
 | Evento | Qué hace |
 |---|---|
-| Pull request a `main` | Corre `go vet`, `go test`, `helm lint` y `helm template`. Construye la imagen y empaqueta el chart. **No publica nada.** |
-| Tag `v*` en `Mikroways/multica-mcp` | Corre los mismos tests. Publica la imagen y el chart con la versión del tag. |
+| Pull request a `main` | Corre `gofmt`, `go vet`, `go test -race`, `helm lint`, `helm template` y los tests de contrato contra Multica `v0.14.3`. Construye la imagen y empaqueta el chart. **No publica nada.** |
+| Tag `v*` en `Mikroways/multica-mcp` | Corre los mismos tests, incluidos los de contrato. Publica la imagen y el chart con la versión del tag. |
 
 Sólo un tag publica. Crear el tag es la confirmación humana de la publicación. Un tag en un fork no publica nada. Un tag sobre un commit que no está en `main` tampoco: el job falla antes de publicar.
 
