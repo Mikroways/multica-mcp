@@ -95,6 +95,8 @@ docker build --build-arg VERSION=0.2.0 -t multica-mcp:0.2.0 .
 
 La imagen es distroless y corre con el usuario `65532`.
 
+Las versiones publicadas están en `ghcr.io/mikroways/multica-mcp` y el chart en `oci://ghcr.io/mikroways/charts/multica-mcp`. Sólo un tag `v*` publica: ver `docs/deploy.md` §7.
+
 ### Helm
 
 ```bash

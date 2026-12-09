@@ -1,0 +1,154 @@
+# Builds the image and the chart on every pull request, without publishing.
+# Publishes the image and the chart only when a human pushes a tag v*.
+# The tag is the human confirmation to publish (docs/deploy.md §7).
+name: build-and-publish
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    tags: ["v*"]
+
+# No job gets write permissions by default. Only "publish" gets packages: write.
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: ghcr.io/mikroways/multica-mcp
+  CHART_REPO: oci://ghcr.io/mikroways/charts
+
+jobs:
+  test:
+    name: Tests and lint
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version-file: .tool-versions
+          checksum-policy: required
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test ./...
+      - name: helm lint
+        run: helm lint charts/multica-mcp --set config.resourceURL=https://mcp.example.com/mcp
+      - name: helm template
+        run: |
+          helm template ci charts/multica-mcp \
+            --set config.resourceURL=https://mcp.example.com/mcp \
+            --set keys.existingSecret=multica-mcp-keys \
+            --set database.secretName=multica-mcp-db \
+            --set database.configMapName=multica-mcp-db \
+            --set database.tls.caConfigMap=rds-ca \
+            --set ingress.enabled=true \
+            --set ingress.host=mcp.example.com \
+            > /dev/null
+
+  # Pull requests only: build the image and package the chart, without pushing.
+  build:
+    name: Build (without publishing)
+    if: github.event_name == 'pull_request'
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          push: false
+          build-args: VERSION=pr-${{ github.event.pull_request.number }}
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version-file: .tool-versions
+          checksum-policy: required
+      - name: Package the chart
+        run: helm package charts/multica-mcp --destination dist
+
+  # Tags v* only, and only in the organization repo (a tag in a fork publishes nothing).
+  publish:
+    name: Publish image and chart
+    if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'Mikroways/multica-mcp'
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write # push the image and the chart to ghcr.io
+    steps:
+      - name: Read the version from the tag
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::The tag $TAG is not v<MAJOR>.<MINOR>.<PATCH>[-<pre-release>]"
+            exit 1
+          fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # main requires a review. A tag on a commit outside main publishes nothing.
+      - name: Check that the tag is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The commit of the tag is not on main. Tag a commit of main."
+            exit 1
+          fi
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Image metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          # Only the exact version: tags are immutable for GitOps. No "latest".
+          tags: type=raw,value=${{ steps.version.outputs.version }}
+          flavor: latest=false
+      - name: Build and push the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          no-cache: true
+          build-args: VERSION=${{ steps.version.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version-file: .tool-versions
+          checksum-policy: required
+      - name: Package and push the chart
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$REGISTRY_TOKEN" | helm registry login ghcr.io --username "$REGISTRY_USER" --password-stdin
+          helm package charts/multica-mcp --version "$VERSION" --app-version "$VERSION" --destination dist
+          helm push "dist/multica-mcp-${VERSION}.tgz" "$CHART_REPO"
+          helm registry logout ghcr.io

@@ -168,6 +168,42 @@ Los límites locales también son por réplica:
 
 Todas las réplicas salen por la misma IP. Con más de una réplica, el límite en total deja de valer: N réplicas permiten N veces ese límite y pueden pasar el límite de Multica.
 
+### 3.8 Ingress (ingress-nginx)
+
+El Ingress del chart publica sólo dos rutas: `/mcp` (`Exact`) y `/.well-known/oauth-protected-resource` (`Prefix`, incluye `/.well-known/oauth-protected-resource/mcp`). `/healthz`, `/readyz` y `/metrics` quedan dentro del cluster, en el puerto `9090`.
+
+```yaml
+config:
+  # Tiene que ser el host del Ingress, terminado en /mcp.
+  resourceURL: https://multica-mcp.mikroways.net/mcp
+
+ingress:
+  enabled: true
+  className: nginx
+  host: multica-mcp.mikroways.net
+  annotations:
+    # probar_confirmacion espera la respuesta del usuario hasta 2 minutos.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "180"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "180"
+    # Streamable HTTP manda la respuesta como stream (SSE). Sin buffer, cada
+    # mensaje llega a Claude en el momento.
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    # Opcional, si el cluster usa cert-manager:
+    # cert-manager.io/cluster-issuer: <issuer>
+  tls:
+    enabled: true
+    # Por defecto: <release>-multica-mcp-tls
+    secretName: ""
+```
+
+Por qué los timeouts:
+
+1. `probar_confirmacion` (y, en la etapa 3, cada confirmación antes de disparar un agente) espera la respuesta del usuario hasta 2 minutos (`internal/tools/tools.go:24`). Mientras espera, el stream no manda datos.
+2. ingress-nginx corta una conexión sin datos a los 60 s por defecto (`proxy-read-timeout`). El valor `180` deja margen sobre los 2 minutos.
+3. El MCP no tiene un timeout de escritura propio (`cmd/multica-mcp/main.go:137`). El límite lo pone el Ingress.
+
+Si el cluster usa otro controller de Ingress, aplicá el mismo criterio: timeout de lectura y escritura mayor que 120 s y sin buffer de respuesta.
+
 ## 4. Verificar el despliegue
 
 1. `kubectl get pods`: el pod está `Ready`. `/readyz` responde `200` sólo cuando el JWKS de Keycloak está cargado y Postgres responde.
@@ -224,3 +260,106 @@ Usá este procedimiento si alguien pudo leer la base y las claves del MCP, o si 
 3. Avisá a cada usuario vinculado: tiene que revisar su lista de tokens en Multica y revocar los que no reconoce. Un PAT robado puede crear otros PATs (riesgo A1).
 4. Pedí al administrador de Multica la lista de PATs creados en la ventana del incidente.
 5. Cada usuario vincula su cuenta otra vez con `vincular_cuenta`.
+
+## 7. Publicar una versión
+
+El workflow `.github/workflows/build-and-publish.yml` hace esto:
+
+| Evento | Qué hace |
+|---|---|
+| Pull request a `main` | Corre `go vet`, `go test`, `helm lint` y `helm template`. Construye la imagen y empaqueta el chart. **No publica nada.** |
+| Tag `v*` en `Mikroways/multica-mcp` | Corre los mismos tests. Publica la imagen y el chart con la versión del tag. |
+
+Sólo un tag publica. Crear el tag es la confirmación humana de la publicación. Un tag en un fork no publica nada. Un tag sobre un commit que no está en `main` tampoco: el job falla antes de publicar.
+
+### 7.1 Crear el tag
+
+1. Mergeá a `main` todo lo que va en la versión.
+2. Creá el tag sobre `main`. El formato es `v<MAJOR>.<MINOR>.<PATCH>`, con un sufijo opcional (`v0.3.0-rc.1`). Con otro formato, el workflow falla y no publica.
+
+   ```bash
+   git switch main && git pull
+   git tag -a v0.2.0 -m "v0.2.0"
+   git push origin v0.2.0
+   ```
+
+   También se puede crear desde **Releases > Draft a new release** en GitHub.
+3. En **Actions**, verificá que el job **Publish image and chart** termina bien.
+
+Qué publica el tag `v0.2.0`:
+
+| Artefacto | Referencia |
+|---|---|
+| Imagen | `ghcr.io/mikroways/multica-mcp:0.2.0` |
+| Chart (OCI) | `oci://ghcr.io/mikroways/charts/multica-mcp`, versión `0.2.0` |
+
+- La imagen tiene sólo el tag de la versión. No hay tag `latest` ni `0.2`: un tag publicado no cambia.
+- El chart se publica con `version` y `appVersion` iguales a la versión del tag, aunque `Chart.yaml` diga otra cosa. Así el chart usa por defecto la imagen de la misma versión.
+- La imagen es sólo `linux/amd64`.
+- No borres ni vuelvas a crear un tag publicado. Para corregir algo, publicá una versión nueva.
+
+### 7.2 Visibilidad del paquete
+
+La primera publicación crea dos paquetes en la organización: `multica-mcp` (imagen) y `charts/multica-mcp` (chart). GHCR los crea privados **[I]**. Elegí una de estas opciones.
+
+Opción A (recomendada): hacer públicos los paquetes. El repo es público y la imagen no tiene secretos.
+
+1. En GitHub, abrí la organización **Mikroways > Packages > multica-mcp**.
+2. Abrí **Package settings**.
+3. En **Danger Zone**, elegí **Change visibility** y después **Public**.
+4. Hacé lo mismo con el paquete `charts/multica-mcp`.
+
+Si GitHub no ofrece **Public**, la organización no permite paquetes públicos. Un Owner lo cambia en **Organization settings > Packages**. Los textos de pantalla son **[I]**.
+
+Opción B: dejar los paquetes privados y usar credenciales.
+
+1. Creá un token clásico de GitHub con el permiso `read:packages`, de una cuenta con acceso de lectura a los dos paquetes. GHCR no acepta tokens fine-grained **[I]**.
+2. Para la imagen, creá un Secret `kubernetes.io/dockerconfigjson` en el namespace del MCP, con el token cifrado con SOPS. Ejemplo sin cifrar (no lo guardes así en git):
+
+   ```yaml
+   apiVersion: v1
+   kind: Secret
+   metadata:
+     name: ghcr-pull
+   type: kubernetes.io/dockerconfigjson
+   stringData:
+     .dockerconfigjson: '{"auths":{"ghcr.io":{"auth":"<base64 de usuario:token>"}}}'
+   ```
+
+3. Configurá el chart. El Deployment y el CronJob usan el Secret:
+
+   ```yaml
+   imagePullSecrets:
+     - name: ghcr-pull
+   ```
+
+4. Para el chart, helmfile también necesita el token (ver §7.3).
+
+Si un push posterior del workflow falla con `403`, el repo perdió acceso de escritura al paquete. En **Package settings > Manage Actions access**, agregá el repo `multica-mcp` con el rol **Write** **[I]**.
+
+### 7.3 Ejemplo de helmfile con el chart OCI
+
+```yaml
+# helmfile.yaml
+repositories:
+  - name: mikroways-charts
+    url: ghcr.io/mikroways/charts
+    oci: true
+    # Sólo con paquetes privados (§7.2, opción B):
+    # username: '{{ requiredEnv "GHCR_USER" }}'
+    # password: '{{ requiredEnv "GHCR_TOKEN" }}'
+
+releases:
+  - name: multica-mcp
+    namespace: multica-mcp
+    chart: mikroways-charts/multica-mcp
+    version: 0.2.0
+    values:
+      - values/multica-mcp.yaml        # config, database, ingress (§3)
+    secrets:
+      - secrets/multica-mcp.sops.yaml  # keys (§2 y §3.1), cifrado con SOPS
+```
+
+- `values/multica-mcp.yaml` tiene `config`, `multica`, `database` e `ingress` (§3.2 a §3.8). Los valores de Keycloak están en `docs/keycloak.md` §9.
+- `secrets/multica-mcp.sops.yaml` tiene el bloque `keys` con `create: true` (§3.1). helmfile lo descifra con el plugin helm-secrets.
+- Fijá siempre `version`. Para actualizar, cambiá `version` y aplicá con `helmfile diff` y `helmfile apply`.
