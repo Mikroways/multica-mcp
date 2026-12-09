@@ -2,6 +2,7 @@ package httpserver_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -9,10 +10,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	jose "github.com/go-jose/go-jose/v4"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/Mikroways/multica-mcp/internal/httpserver"
@@ -43,10 +46,12 @@ func (b *syncBuffer) String() string {
 }
 
 type env struct {
-	signer *oauthtest.Signer
-	public *httptest.Server
-	intern *httptest.Server
-	logs   *syncBuffer
+	// panicValue is the value that the test tool "explotar" panics with.
+	panicValue atomic.Value
+	signer     *oauthtest.Signer
+	public     *httptest.Server
+	intern     *httptest.Server
+	logs       *syncBuffer
 }
 
 func newEnv(t *testing.T) *env {
@@ -62,6 +67,13 @@ func newEnv(t *testing.T) *env {
 	}
 	logs := &syncBuffer{}
 	log := logging.New(logs, slog.LevelDebug)
+	e := &env{signer: s, logs: logs}
+	e.panicValue.Store("boom")
+	// A test-only tool that panics, to test the recovery inside the MCP SDK goroutines.
+	server := tools.NewServer("test")
+	mcp.AddTool(server, &mcp.Tool{Name: "explotar"}, func(context.Context, *mcp.CallToolRequest, tools.NoInput) (*mcp.CallToolResult, any, error) {
+		panic(e.panicValue.Load().(string))
+	})
 	reg := prometheus.NewRegistry()
 	m := httpserver.NewMetrics(reg)
 	pub := httpserver.NewPublic(httpserver.Config{
@@ -69,9 +81,9 @@ func newEnv(t *testing.T) *env {
 		Issuer:         oauthtest.Issuer,
 		Scopes:         []string{"openid", "email", "multica-mcp"},
 		SessionTimeout: time.Minute,
-	}, v.Verify, tools.NewServer("test"), log, m)
-	e := &env{signer: s, logs: logs,
-		public: httptest.NewServer(pub), intern: httptest.NewServer(httpserver.NewInternal(reg))}
+	}, v.Verify, server, log, m)
+	e.public = httptest.NewServer(pub)
+	e.intern = httptest.NewServer(httpserver.NewInternal(reg))
 	t.Cleanup(e.public.Close)
 	t.Cleanup(e.intern.Close)
 	return e

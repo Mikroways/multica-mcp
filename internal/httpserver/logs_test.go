@@ -61,10 +61,24 @@ func TestLogsNeverContainTokens(t *testing.T) {
 	}
 	// A tool name with a token: the name must not reach the logs.
 	_, _ = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: valid})
+	// A panic with the token inside a tool handler (SDK goroutine).
+	e.panicValue.Store("leaked " + valid)
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "explotar"})
+	if err == nil && (res == nil || !res.IsError) {
+		t.Fatalf("panicking tool did not return an error: %+v", res)
+	}
+	if err != nil && strings.Contains(err.Error(), valid) {
+		t.Fatalf("error to the client contains the token")
+	}
+	// The server survived the panic.
+	if _, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "estado_cuenta"}); err != nil {
+		t.Fatalf("server did not survive the panic: %v", err)
+	}
 	cs.Close()
 
 	logs := e.logs.String()
-	for _, want := range []string{`"tool":"estado_cuenta"`, `"tool":"probar_confirmacion"`, `"status":401`, `"status":403`} {
+	for _, want := range []string{`"tool":"estado_cuenta"`, `"tool":"probar_confirmacion"`, `"status":401`, `"status":403`,
+		`"msg":"tool panic recovered"`, `"tool":"explotar"`, `"result":"panic"`} {
 		if !strings.Contains(logs, want) {
 			t.Fatalf("logs do not contain %s (the test needs real log lines):\n%s", want, logs)
 		}

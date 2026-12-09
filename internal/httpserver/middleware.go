@@ -142,28 +142,53 @@ func countingVerifier(verify auth.TokenVerifier, m *Metrics) auth.TokenVerifier 
 	}
 }
 
-// instrumentTools logs and counts each tools/call. It logs only names of
-// registered tools: a client can send any text as the tool name.
-// It never logs the arguments.
+// errInternal is the error that the client gets after a recovered panic.
+var errInternal = errors.New("internal error")
+
+// instrumentTools wraps every MCP method handler of s:
+//   - It recovers a panic. The MCP SDK runs each request in its own goroutine,
+//     so the HTTP recoverer does not see these panics. It never logs the panic value.
+//   - It logs and counts each tools/call. It logs only names of registered
+//     tools: a client can send any text as the tool name. It never logs the arguments.
+//
+// NewPublic reads the tool names once: register all tools before NewPublic.
 func instrumentTools(s *mcp.Server, known []string, log *slog.Logger, m *Metrics) {
 	s.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
-		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-			call, ok := req.(*mcp.CallToolRequest)
-			if !ok || method != "tools/call" {
-				return next(ctx, method, req)
-			}
+		return func(ctx context.Context, method string, req mcp.Request) (res mcp.Result, err error) {
+			call, isCall := req.(*mcp.CallToolRequest)
+			isCall = isCall && method == "tools/call"
 			start := time.Now()
-			res, err := next(ctx, method, req)
+			panicked := false
+			func() {
+				defer func() {
+					if v := recover(); v != nil {
+						panicked = true
+						res, err = nil, errInternal
+					}
+				}()
+				res, err = next(ctx, method, req)
+			}()
 
+			if !isCall {
+				if panicked {
+					log.Error("panic recovered", slog.String("method", "mcp"))
+				}
+				return res, err
+			}
 			tool := "unknown"
 			if call.Params != nil && slices.Contains(known, call.Params.Name) {
 				tool = call.Params.Name
 			}
 			result := "ok"
-			if err != nil {
+			switch {
+			case panicked:
+				result = "panic"
+			case err != nil:
 				result = "error"
-			} else if r, ok := res.(*mcp.CallToolResult); ok && r.IsError {
-				result = "tool_error"
+			default:
+				if r, ok := res.(*mcp.CallToolResult); ok && r.IsError {
+					result = "tool_error"
+				}
 			}
 			m.ToolCalls.WithLabelValues(tool, result).Inc()
 
@@ -177,7 +202,11 @@ func instrumentTools(s *mcp.Server, known []string, log *slog.Logger, m *Metrics
 					attrs = append(attrs, slog.String("sub", id.Subject))
 				}
 			}
-			log.Info("tool call", attrs...)
+			if panicked {
+				log.Error("tool panic recovered", attrs...)
+			} else {
+				log.Info("tool call", attrs...)
+			}
 			return res, err
 		}
 	})
