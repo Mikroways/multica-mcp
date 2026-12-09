@@ -157,7 +157,16 @@ Antes de activarla, verificá que el CNI del cluster aplica NetworkPolicy, tambi
 
 ### 3.7 Réplicas
 
-Las sesiones MCP viven en memoria: el chart usa una réplica. Los límites locales de `send-code` (uno por usuario por minuto y cuatro por minuto en total) también son por réplica.
+Las sesiones MCP viven en memoria: el chart usa una réplica.
+
+Los límites locales también son por réplica:
+
+| Llamada a Multica | Por usuario | En total | Límite de Multica (por IP) |
+|---|---|---|---|
+| `send-code` (`vincular_cuenta`) | 1 cada 60 s | 4 por minuto | 5 por minuto |
+| `verify-code` (`confirmar_codigo`) | 3 por minuto | 15 por minuto | 20 por minuto |
+
+Todas las réplicas salen por la misma IP. Con más de una réplica, el límite en total deja de valer: N réplicas permiten N veces ese límite y pueden pasar el límite de Multica.
 
 ## 4. Verificar el despliegue
 
@@ -187,9 +196,22 @@ Las sesiones MCP viven en memoria: el chart usa una réplica. Los límites local
 5. En el log del job, verificá `"msg":"rekey finished"` con `"ok":true`.
 6. Borrá la clave vieja de `encryption_keys` y desplegá otra vez.
 
-Un pod que todavía no tiene la clave nueva no invalida los vínculos. El usuario recibe "No puedo leer tu vinculación ahora. Probá en un rato." y el log tiene `"reason":"unknown_key"` con el `key_id`. Reiniciá el pod.
+Un pod que todavía no tiene la clave nueva no invalida ni borra los vínculos. Esto vale también para `desvincular_cuenta` y para el job de limpieza: la fila queda, para revocar el PAT cuando el pod tenga la clave. El usuario recibe "No puedo leer tu vinculación ahora. Probá en un rato." y el log tiene `"reason":"unknown_key"` con el `key_id`. Reiniciá el pod.
 
 Si `rekey` termina con `"ok":false`, una fila no se pudo descifrar. No borres la clave vieja: revisá el log (tiene el `sub` de la fila).
+
+### 5.1 Cambiar `email_hmac_key`
+
+`email_hmac_key` no tiene rotación: el MCP guarda el HMAC del email con una sola clave. Cambiala sólo si se filtró.
+
+Si cambiás `email_hmac_key`:
+
+1. Todas las vinculaciones pasan a inválidas. En el próximo uso, el HMAC del email del token no coincide con el HMAC guardado. El log tiene `"reason":"email_changed"`.
+2. Cada usuario recibe "Tu vinculación venció. Decí 'vincular cuenta'." y vincula de nuevo.
+3. Al vincular de nuevo, el MCP revoca el PAT anterior en Multica.
+4. El job de limpieza borra las vinculaciones inválidas que nadie vinculó de nuevo, y revoca su PAT.
+
+Antes del cambio, avisá a los usuarios que tienen que vincular su cuenta de nuevo.
 
 ## 6. Procedimiento de incidente (riesgo A1)
 

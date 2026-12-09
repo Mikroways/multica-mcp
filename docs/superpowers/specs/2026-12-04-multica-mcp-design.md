@@ -161,6 +161,8 @@ Propuesta: **A** para el prototipo. Si Claude móvil o web no acepta el client p
 8. Si hay un PAT anterior de este usuario, lo revoca con el JWT nuevo (`DELETE /api/tokens/{id_anterior}`).
 9. Guarda la vinculación cifrada y responde "Cuenta vinculada".
 
+Antes del paso 2, `confirmar_codigo` aplica dos límites locales: 3 intentos por minuto por usuario y 15 por minuto en total. El límite de Multica para `verify-code` es de 20 por minuto por IP, y todos los usuarios del MCP salen por la misma IP. Un código con formato inválido no cuenta (revisión de seguridad B-3).
+
 ### 5.2 Vida del PAT
 
 - El PAT vence a los 90 días.
@@ -177,6 +179,7 @@ Propuesta: **A** para el prototipo. Si Claude móvil o web no acepta el client p
 |---|---|
 | El JWT de Multica no se puede revocar y vale 30 días. | Sólo vive en memoria durante `confirmar_codigo`. No se guarda ni se loguea. |
 | `send-code` tiene un límite de 5 por minuto por IP. Todos los usuarios salen por la misma IP. | Límite local por `sub`. Ante `429`, mensaje claro: "Probá en un minuto". Alcanza para una vinculación por usuario. |
+| `verify-code` tiene un límite de 20 por minuto por IP. Un usuario que manda códigos falsos puede bloquear la vinculación de los demás. | Límite local por `sub` (3 por minuto) y en total (15 por minuto). Un usuario solo no llega al límite en total. |
 | `verify-code` puede crear un usuario si Multica permite el alta. | Paso 6 de `confirmar_codigo`. Además, christian.rodriguez confirma la configuración de alta de producción. |
 | Si Multica no tiene email configurado, el código sale en su log. | christian.rodriguez confirma SMTP o Resend en producción. |
 | **A1.** El PAT tiene todos los permisos del usuario. Un PAT puede crear otros PATs sin vencimiento. Con la base y la clave, un atacante crea PATs que el MCP no conoce. | Protección de la clave (§6.2). Procedimiento de incidente (§10). Pedido a Multica de PATs con scope (lo hace un humano). **El riesgo residual lo acepta christian.rodriguez por escrito.** |

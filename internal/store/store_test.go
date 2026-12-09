@@ -183,7 +183,7 @@ func TestListNotKeyAndRecrypt(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].Subject != "a" {
 		t.Fatalf("got %v %v", got, err)
 	}
-	if err := s.Recrypt(ctx, a.Issuer, a.Subject, "k1", "k2", []byte("p2"), []byte("i2"), t0); err != nil {
+	if err := s.Recrypt(ctx, a, "k2", []byte("p2"), []byte("i2"), t0); err != nil {
 		t.Fatal(err)
 	}
 	l, _ := s.Get(ctx, a.Issuer, a.Subject)
@@ -191,7 +191,7 @@ func TestListNotKeyAndRecrypt(t *testing.T) {
 		t.Fatalf("got %+v", l)
 	}
 	// A second recrypt from the old key ID finds no row: conflict.
-	if err := s.Recrypt(ctx, a.Issuer, a.Subject, "k1", "k3", nil, nil, t0); !errors.Is(err, ErrConflict) {
+	if err := s.Recrypt(ctx, a, "k3", nil, nil, t0); !errors.Is(err, ErrConflict) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -235,5 +235,27 @@ func TestConditionalWritesMatchTheRowVersion(t *testing.T) {
 	}
 	if _, err := s.Get(ctx, old.Issuer, old.Subject); !errors.Is(err, ErrNotFound) {
 		t.Fatal("not deleted")
+	}
+}
+
+// Security review B-2: Recrypt matches the row version, as the other
+// conditional writes do. A link saved after the read (with the same key ID)
+// is not overwritten.
+func TestRecryptMatchesTheRowVersion(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	old := sample("a")
+	_ = s.Put(ctx, old)
+	newer := sample("a")
+	newer.PATCiphertext = []byte("ct-pat-2")
+	newer.PATIDCiphertext = []byte("ct-id-2")
+	_ = s.Put(ctx, newer)
+	err := s.Recrypt(ctx, old, "k2", []byte("p-old"), []byte("i-old"), t0)
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("Recrypt on an old version: %v", err)
+	}
+	l, _ := s.Get(ctx, old.Issuer, old.Subject)
+	if l.KeyID != newer.KeyID || string(l.PATCiphertext) != "ct-pat-2" || string(l.PATIDCiphertext) != "ct-id-2" {
+		t.Fatalf("the newer row changed: %+v", l)
 	}
 }

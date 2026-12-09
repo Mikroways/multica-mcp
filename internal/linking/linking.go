@@ -70,7 +70,11 @@ type Config struct {
 	StaleAfter      time.Duration // Cleanup removes links not used for this time
 	PerUserInterval time.Duration // one send-code per user in this interval
 	GlobalPerMinute int           // send-code calls per minute in total
-	Now             func() time.Time
+	// Limits of verify-code (security review B-3). Multica allows 20 per
+	// minute per IP, and all the users of the MCP share the IP.
+	ConfirmPerUserPerMinute int // verify-code calls per user per minute
+	ConfirmGlobalPerMinute  int // verify-code calls per minute in total
+	Now                     func() time.Time
 }
 
 // DefaultConfig returns the values of the design.
@@ -78,6 +82,7 @@ func DefaultConfig() Config {
 	return Config{
 		PATName: "Multica MCP", PATDays: 90, RenewWindow: 7 * 24 * time.Hour,
 		StaleAfter: 90 * 24 * time.Hour, PerUserInterval: 60 * time.Second, GlobalPerMinute: 4,
+		ConfirmPerUserPerMinute: 3, ConfirmGlobalPerMinute: 15,
 		Now: time.Now,
 	}
 }
@@ -93,7 +98,8 @@ type Service struct {
 	mc    Multica
 	log   *slog.Logger
 	cfg   Config
-	limit *limiter
+	limit *limiter // send-code
+	check *limiter // verify-code
 }
 
 // New returns the service.
@@ -102,7 +108,8 @@ func New(st *store.Store, kr *keyring.Keyring, emailMAC *keyring.MAC, mc Multica
 		cfg.Now = time.Now
 	}
 	return &Service{st: st, kr: kr, mac: emailMAC, mc: mc, log: log, cfg: cfg,
-		limit: newLimiter(cfg.Now, cfg.PerUserInterval, cfg.GlobalPerMinute)}
+		limit: newLimiter(cfg.Now, 1, cfg.PerUserInterval, cfg.GlobalPerMinute),
+		check: newLimiter(cfg.Now, cfg.ConfirmPerUserPerMinute, time.Minute, cfg.ConfirmGlobalPerMinute)}
 }
 
 // State of the link of a user.
@@ -208,6 +215,10 @@ func (s *Service) ConfirmCode(ctx context.Context, id oauth.Identity, code strin
 	}
 	if id.Email == "" {
 		return ErrNoAccess
+	}
+	if wait := s.check.allow(oauth.UserID(id.Issuer, id.Subject)); wait > 0 {
+		s.log.Info("verify code limited", slog.String("sub", id.Subject))
+		return &RateLimitError{RetryAfter: wait}
 	}
 	jwt, err := s.mc.VerifyCode(ctx, id.Email, code)
 	if err != nil {
