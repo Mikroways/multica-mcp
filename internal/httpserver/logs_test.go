@@ -1,7 +1,10 @@
 package httpserver_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"regexp"
 	"strings"
@@ -10,8 +13,10 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/Mikroways/multica-mcp/internal/keyring"
 	"github.com/Mikroways/multica-mcp/internal/multica/multicatest"
 	"github.com/Mikroways/multica-mcp/internal/oauth/oauthtest"
+	"github.com/Mikroways/multica-mcp/internal/tools"
 )
 
 type bearer struct{ token string }
@@ -170,6 +175,79 @@ func TestLinkingLogsNeverContainSecrets(t *testing.T) {
 	for _, c := range []string{code, wrong} {
 		if regexp.MustCompile(`\b` + c + `\b`).MatchString(logs) {
 			t.Fatalf("logs contain a code")
+		}
+	}
+	for _, bad := range []string{"eyJ", "mul_", "Bearer"} {
+		if strings.Contains(logs, bad) {
+			t.Fatalf("logs contain %q", bad)
+		}
+	}
+}
+
+// TestIssueToolsLogsNeverContainSecrets covers the logs of stage 3: no
+// `confirmacion`, PAT, token, email or text of a tool argument, also when
+// Multica fails with the secrets in the body (design §8).
+func TestIssueToolsLogsNeverContainSecrets(t *testing.T) {
+	mac, err := keyring.NewMAC(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{5}, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEnvWith(t, true, tools.Options{Fallback: tools.FallbackSigned, ConfirmationMAC: mac})
+	fake := e.linking.Fake
+	fake.AddUser(oauthtest.Email, multicatest.Workspace{ID: "ws-1", Name: "Mikroways", Slug: "mikroways", IssuePrefix: "MW"})
+	fake.AddAgent("ws-1", "agent-1", "Ingeniero")
+	fake.AddIssue("ws-1", multicatest.Issue{Title: "Título secreto", AssigneeType: "agent", AssigneeID: "agent-1"})
+	token := e.signer.Token("user-a", nil)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(context.Background(),
+		&mcp.StreamableClientTransport{Endpoint: e.public.URL + "/mcp",
+			HTTPClient: &http.Client{Transport: bearer{token}, Timeout: 10 * time.Second}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	callT := func(name string, args map[string]any) map[string]any {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var st map[string]any
+		b, _ := json.Marshal(res.StructuredContent)
+		_ = json.Unmarshal(b, &st)
+		return st
+	}
+	callT("vincular_cuenta", map[string]any{})
+	callT("confirmar_codigo", map[string]any{"codigo": fake.Code(oauthtest.Email)})
+	pat := fake.PATs()[0]
+
+	const comment = "texto-del-comentario-de-prueba"
+	st := callT("comentar_issue", map[string]any{"issue": "MW-1", "texto": comment})
+	confirmation, _ := st["valor_confirmacion"].(string)
+	if confirmation == "" {
+		t.Fatalf("no confirmacion: %v", st)
+	}
+	if st := callT("comentar_issue", map[string]any{"issue": "MW-1", "texto": comment, "confirmacion": confirmation}); st["hecho"] != true {
+		t.Fatalf("comment: %v", st)
+	}
+	// Error paths: a used value, and 500s of Multica with the secrets in the body.
+	callT("comentar_issue", map[string]any{"issue": "MW-1", "texto": comment, "confirmacion": confirmation})
+	fake.FailNext("GET /api/issues", 500, `{"error":"`+pat+` `+confirmation+`"}`)
+	callT("listar_issues", map[string]any{"asignado": "Ingeniero"})
+	fake.FailNext("POST /api/issues", 500, `{"error":"`+pat+`","code":"`+pat+`"}`)
+	callT("crear_issue", map[string]any{"titulo": "titulo-de-prueba"})
+	callT("ver_issue", map[string]any{"issue": "MW-1"})
+	callT("ver_estado", map[string]any{})
+
+	logs := e.logs.String()
+	for _, want := range []string{`"tool":"comentar_issue"`, `"tool":"listar_issues"`, `"tool":"crear_issue"`,
+		`"msg":"tool error"`, `"multica_status":500`, `"multica_route":"/api/issues"`} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("logs do not contain %s (the test needs real log lines):\n%s", want, logs)
+		}
+	}
+	for _, s := range []string{token, pat, confirmation, oauthtest.Email, comment, "titulo-de-prueba", "Título secreto", "Ingeniero"} {
+		if strings.Contains(logs, s) {
+			t.Fatalf("logs contain a test value %q", s)
 		}
 	}
 	for _, bad := range []string{"eyJ", "mul_", "Bearer"} {

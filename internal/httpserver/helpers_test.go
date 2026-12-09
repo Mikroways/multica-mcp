@@ -60,7 +60,10 @@ func newEnv(t *testing.T) *env { t.Helper(); return newEnvLog(t, false) }
 
 // newEnvLog builds the environment. With raw = true, the logger has no
 // redaction barrier and no time: a test of logs then sees every leak.
-func newEnvLog(t *testing.T, raw bool) *env {
+func newEnvLog(t *testing.T, raw bool) *env { t.Helper(); return newEnvWith(t, raw, tools.Options{}) }
+
+// newEnvWith is newEnvLog with tool options. The tools log to the same logger.
+func newEnvWith(t *testing.T, raw bool, opts tools.Options) *env {
 	t.Helper()
 	s := oauthtest.NewSigner()
 	v, err := oauth.NewVerifier(oauth.Config{
@@ -86,7 +89,8 @@ func newEnvLog(t *testing.T, raw bool) *env {
 	e.panicValue.Store("boom")
 	// A test-only tool that panics, to test the recovery inside the MCP SDK goroutines.
 	e.linking = linkingtest.New(t, log)
-	server, err := tools.NewServer("test", e.linking.Service, tools.Options{Log: log})
+	opts.Log = log
+	server, err := tools.NewServer("test", e.linking.Service, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
