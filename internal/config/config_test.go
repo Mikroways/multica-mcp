@@ -9,8 +9,66 @@ import (
 	"github.com/Mikroways/multica-mcp/internal/config"
 )
 
+// base are the values that every test needs, unless the test sets the key.
+var base = map[string]string{
+	"MULTICA_API_URL": "https://api-multica.mikroways.net",
+	"PGSSLMODE":       "verify-full",
+}
+
 func env(m map[string]string) func(string) string {
-	return func(k string) string { return m[k] }
+	return func(k string) string {
+		if v, ok := m[k]; ok {
+			return v
+		}
+		return base[k]
+	}
+}
+
+func TestStageTwoDefaults(t *testing.T) {
+	c, err := config.Load(env(map[string]string{"MCP_RESOURCE_URL": "https://x.example/mcp"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.MulticaURL != "https://api-multica.mikroways.net" || c.KeysDir != "/etc/multica-mcp/keys" ||
+		c.StoreDriver != "postgres" || c.SQLitePath != "" {
+		t.Fatalf("config = %+v", c)
+	}
+}
+
+func TestMulticaURLRequired(t *testing.T) {
+	for name, v := range map[string]string{"empty": "", "http": "http://api.example", "no host": "https://"} {
+		if _, err := config.Load(env(map[string]string{"MCP_RESOURCE_URL": "https://x.example/mcp", "MULTICA_API_URL": v})); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestPostgresRequiresVerifyFull(t *testing.T) {
+	for _, mode := range []string{"", "disable", "require", "verify-ca"} {
+		if _, err := config.Load(env(map[string]string{"MCP_RESOURCE_URL": "https://x.example/mcp", "PGSSLMODE": mode})); err == nil {
+			t.Errorf("PGSSLMODE=%q accepted", mode)
+		}
+	}
+	if _, err := config.Load(env(map[string]string{"MCP_RESOURCE_URL": "http://localhost/mcp", "MCP_ALLOW_INSECURE": "true",
+		"OIDC_ISSUER": "http://localhost:8081/realms/dev", "MULTICA_API_URL": "http://localhost:8082", "PGSSLMODE": "disable"})); err != nil {
+		t.Fatalf("insecure local: %v", err)
+	}
+}
+
+func TestSQLiteNeedsPath(t *testing.T) {
+	m := map[string]string{"MCP_RESOURCE_URL": "https://x.example/mcp", "STORE_DRIVER": "sqlite", "PGSSLMODE": ""}
+	if _, err := config.Load(env(m)); err == nil {
+		t.Fatal("sqlite without SQLITE_PATH accepted")
+	}
+	m["SQLITE_PATH"] = "/data/links.db"
+	c, err := config.Load(env(m))
+	if err != nil || c.StoreDriver != "sqlite" || c.SQLitePath != "/data/links.db" {
+		t.Fatalf("%v %+v", err, c)
+	}
+	m["STORE_DRIVER"] = "mysql"
+	if _, err := config.Load(env(m)); err == nil {
+		t.Fatal("unknown driver accepted")
+	}
 }
 
 func TestDefaults(t *testing.T) {

@@ -28,6 +28,11 @@ type Config struct {
 	InternalListenAddr string   // INTERNAL_LISTEN_ADDR: health and metrics
 	LogLevel           slog.Level
 	SessionTimeout     time.Duration
+
+	MulticaURL  string // MULTICA_API_URL (required): base URL of the Multica API
+	KeysDir     string // MCP_KEYS_DIR: directory with the key files (see keyring.LoadDir)
+	StoreDriver string // STORE_DRIVER: "postgres" (PG* variables of libpq) or "sqlite"
+	SQLitePath  string // SQLITE_PATH: file of the SQLite store
 }
 
 // OAuth returns the token verifier configuration.
@@ -70,6 +75,10 @@ func Load(getenv func(string) string) (Config, error) {
 		InternalListenAddr: get("INTERNAL_LISTEN_ADDR", ":9090"),
 	}
 	c.JWKSURL = get("OIDC_JWKS_URL", c.Issuer+"/protocol/openid-connect/certs")
+	c.MulticaURL = strings.TrimSuffix(get("MULTICA_API_URL", ""), "/")
+	c.KeysDir = get("MCP_KEYS_DIR", "/etc/multica-mcp/keys")
+	c.StoreDriver = get("STORE_DRIVER", "postgres")
+	c.SQLitePath = get("SQLITE_PATH", "")
 	insecure := get("MCP_ALLOW_INSECURE", "false") == "true"
 
 	if err := c.LogLevel.UnmarshalText([]byte(get("LOG_LEVEL", "info"))); err != nil {
@@ -91,8 +100,25 @@ func Load(getenv func(string) string) (Config, error) {
 	if u.Path != "/mcp" || u.RawQuery != "" || u.Fragment != "" {
 		return Config{}, errors.New("MCP_RESOURCE_URL must end in /mcp, without query")
 	}
+	if mu, err := url.Parse(c.MulticaURL); c.MulticaURL == "" || err != nil || mu.Host == "" {
+		return Config{}, errors.New("MULTICA_API_URL is required and must be a valid URL")
+	}
+	switch c.StoreDriver {
+	case "postgres":
+		// Design §6.2: TLS with a verified certificate to Postgres (RDS).
+		if mode := get("PGSSLMODE", ""); mode != "verify-full" && !insecure {
+			return Config{}, errors.New("PGSSLMODE must be verify-full (MCP_ALLOW_INSECURE=true is only for local tests)")
+		}
+	case "sqlite":
+		if c.SQLitePath == "" {
+			return Config{}, errors.New("SQLITE_PATH is required with STORE_DRIVER=sqlite")
+		}
+	default:
+		return Config{}, errors.New("STORE_DRIVER must be postgres or sqlite")
+	}
 	for name, raw := range map[string]string{
 		"MCP_RESOURCE_URL": c.ResourceURL, "OIDC_ISSUER": c.Issuer, "OIDC_JWKS_URL": c.JWKSURL,
+		"MULTICA_API_URL": c.MulticaURL,
 	} {
 		if !strings.HasPrefix(raw, "https://") && !insecure {
 			return Config{}, fmt.Errorf("%s must use https (MCP_ALLOW_INSECURE=true is only for local tests)", name)

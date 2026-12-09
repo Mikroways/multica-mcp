@@ -86,7 +86,7 @@ func newEnv(t *testing.T) *env {
 		SessionTimeout: time.Minute,
 	}, v.Verify, server, log, m)
 	e.public = httptest.NewServer(pub)
-	e.intern = httptest.NewServer(httpserver.NewInternal(reg))
+	e.intern = httptest.NewServer(httpserver.NewInternal(reg, func(context.Context) error { return nil }))
 	t.Cleanup(e.public.Close)
 	t.Cleanup(e.intern.Close)
 	return e

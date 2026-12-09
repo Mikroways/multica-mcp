@@ -185,3 +185,31 @@ func TestErrorBodyIsGeneric(t *testing.T) {
 		t.Fatal("the log does not have the reason")
 	}
 }
+
+func TestReadyz(t *testing.T) {
+	var ready error
+	srv := httptest.NewServer(httpserver.NewInternal(prometheus.NewRegistry(), func(context.Context) error { return ready }))
+	defer srv.Close()
+	get := func() (int, string) {
+		r, err := http.Get(srv.URL + "/readyz")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		return r.StatusCode, readAll(t, r.Body)
+	}
+	if code, _ := get(); code != 200 {
+		t.Fatalf("ready: %d", code)
+	}
+	ready = fmt.Errorf("store: dial tcp 10.0.0.1:5432: password=secret")
+	code, body := get()
+	if code != 503 || strings.Contains(body, "secret") || strings.Contains(body, "10.0.0.1") {
+		t.Fatalf("not ready: %d %q", code, body)
+	}
+	// /healthz does not depend on the dependencies.
+	r, _ := http.Get(srv.URL + "/healthz")
+	r.Body.Close()
+	if r.StatusCode != 200 {
+		t.Fatalf("healthz: %d", r.StatusCode)
+	}
+}
