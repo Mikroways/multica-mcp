@@ -69,6 +69,10 @@ func (h *handlers) confirmCode(ctx context.Context, req *mcp.CallToolRequest, in
 		return nil, Result{}, err
 	}
 	if err := h.links.ConfirmCode(ctx, id, in.Code); err != nil {
+		if errors.Is(err, linking.ErrKeyUnavailable) {
+			// Security review N-d: do not tell which control failed.
+			return &mcp.CallToolResult{IsError: true, Content: text(msgLinkFailed)}, Result{}, nil
+		}
 		return failure(err), Result{}, nil
 	}
 	return done("Cuenta vinculada.")

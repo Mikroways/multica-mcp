@@ -198,6 +198,8 @@ Todas las réplicas salen por la misma IP. Con más de una réplica, el límite 
 
 Un pod que todavía no tiene la clave nueva no invalida ni borra los vínculos. Esto vale también para `desvincular_cuenta` y para el job de limpieza: la fila queda, para revocar el PAT cuando el pod tenga la clave. El usuario recibe "No puedo leer tu vinculación ahora. Probá en un rato." y el log tiene `"reason":"unknown_key"` con el `key_id`. Reiniciá el pod.
 
+Esto vale también para `confirmar_codigo`: si la fila anterior usa una clave que el pod no tiene, el MCP revoca el PAT nuevo y no cambia la fila. El usuario recibe "No pude vincular tu cuenta. Probá en un rato." y el log tiene `"msg":"link rejected"` y `"reason":"key_unavailable"` con el `key_id`.
+
 Si `rekey` termina con `"ok":false`, una fila no se pudo descifrar. No borres la clave vieja: revisá el log (tiene el `sub` de la fila).
 
 ### 5.1 Cambiar `email_hmac_key`

@@ -31,6 +31,7 @@ const (
 	msgUnavailable  = "Multica no responde. Probá en un rato."
 	msgInternal     = "No pude completar el pedido. Probá en un rato."
 	msgKeyMissing   = "No puedo leer tu vinculación ahora. Probá en un rato."
+	msgLinkFailed   = "No pude vincular tu cuenta. Probá en un rato."
 	msgPATNotRevokd = "Desvinculé tu cuenta, pero no pude revocar el token. Revocalo en Multica, en tu lista de tokens."
 )
 
