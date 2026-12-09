@@ -3,12 +3,14 @@ package httpserver_test
 import (
 	"context"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/Mikroways/multica-mcp/internal/multica/multicatest"
 	"github.com/Mikroways/multica-mcp/internal/oauth/oauthtest"
 )
 
@@ -91,6 +93,88 @@ func TestLogsNeverContainTokens(t *testing.T) {
 	for _, bad := range []string{"eyJ", "Bearer", oauthtest.Email, "access_token"} {
 		if strings.Contains(logs, bad) {
 			t.Fatalf("logs contain %q:\n%s", bad, logs)
+		}
+	}
+}
+
+// TestLinkingLogsNeverContainSecrets covers acceptance criterion 3 of stage 2.
+// The logger has no redaction barrier: the test sees every leak. It searches
+// for the exact test values: the Keycloak token, the Multica JWT, the PAT,
+// the PAT ID, the code and the email. It covers the error paths too.
+func TestLinkingLogsNeverContainSecrets(t *testing.T) {
+	e := newEnvLog(t, true)
+	fake := e.linking.Fake
+	fake.AddUser(oauthtest.Email, multicatest.Workspace{ID: "ws-1", Name: "Mikroways", Slug: "mikroways"})
+	token := e.signer.Token("user-a", nil)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(context.Background(),
+		&mcp.StreamableClientTransport{Endpoint: e.public.URL + "/mcp",
+			HTTPClient: &http.Client{Transport: bearer{token}, Timeout: 10 * time.Second}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	callT := func(name string, args map[string]any) string {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return res.Content[0].(*mcp.TextContent).Text
+	}
+
+	callT("vincular_cuenta", map[string]any{})
+	code := fake.Code(oauthtest.Email)
+	wrong := "000000"
+	if code == wrong {
+		wrong = "111111"
+	}
+	callT("confirmar_codigo", map[string]any{"codigo": wrong}) // error path: wrong code
+	if got := callT("confirmar_codigo", map[string]any{"codigo": code}); !strings.Contains(got, "Cuenta vinculada") {
+		t.Fatalf("link: %q", got)
+	}
+	pat := fake.PATs()[0]
+	jwts := fake.JWTs()
+	callT("listar_workspaces", map[string]any{})
+	// Error path: a 500 of Multica with the secrets in the body.
+	fake.FailNext("GET /api/workspaces", 500, `{"error":"`+pat+` `+strings.Join(jwts, " ")+` `+code+`"}`)
+	callT("listar_workspaces", map[string]any{})
+	// Error path: Multica down while unlinking.
+	fake.FailNext("DELETE /api/tokens/{id}", 503, `{"error":"`+pat+`"}`)
+	callT("desvincular_cuenta", map[string]any{})
+	// Error path: the user revokes the PAT in Multica (401 → invalid), then the cleanup job runs.
+	fake.Revoke(pat)
+	if got := callT("listar_workspaces", map[string]any{}); !strings.Contains(got, "venció") {
+		t.Fatalf("after revoke: %q", got)
+	}
+	if n, err := e.linking.Service.Cleanup(context.Background()); err != nil || n != 1 {
+		t.Fatalf("cleanup: %d %v", n, err)
+	}
+
+	logs := e.logs.String()
+	for _, want := range []string{`"tool":"vincular_cuenta"`, `"tool":"confirmar_codigo"`, `"tool":"listar_workspaces"`,
+		`"tool":"desvincular_cuenta"`, `"msg":"account linked"`, `"msg":"link invalidated"`, `"msg":"link removed"`,
+		`"reason":"multica_401"`} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("logs do not contain %s (the test needs real log lines):\n%s", want, logs)
+		}
+	}
+	secrets := append([]string{token, pat, fake.TokenID(pat), oauthtest.Email}, jwts...)
+	for _, s := range secrets {
+		if s == "" {
+			t.Fatal("empty test value")
+		}
+		if strings.Contains(logs, s) {
+			t.Fatalf("logs contain a test secret")
+		}
+	}
+	for _, c := range []string{code, wrong} {
+		if regexp.MustCompile(`\b` + c + `\b`).MatchString(logs) {
+			t.Fatalf("logs contain a code")
+		}
+	}
+	for _, bad := range []string{"eyJ", "mul_", "Bearer"} {
+		if strings.Contains(logs, bad) {
+			t.Fatalf("logs contain %q", bad)
 		}
 	}
 }
