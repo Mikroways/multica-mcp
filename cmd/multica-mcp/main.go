@@ -131,7 +131,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, st *store.S
 		return err
 	}
 	if cfg.ConfirmationFallback == tools.FallbackSigned {
-		log.Warn("signed confirmation enabled (D1-c): clients without elicitation can start agents")
+		log.Warn("signed confirmation enabled: clients without elicitation can start agents")
 	}
 
 	reg := prometheus.NewRegistry()
