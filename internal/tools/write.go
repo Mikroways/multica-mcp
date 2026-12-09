@@ -184,14 +184,13 @@ func (h *handlers) createIssue(ctx context.Context, req *mcp.CallToolRequest, in
 			ni.ProjectID = p.ID
 		}
 
-		var ids []string
-		if ni.AssigneeType == "agent" || ni.AssigneeType == "squad" {
-			var err error
-			ids, err = c.api.PreviewTrigger(ctx, c.pat, c.ws.ID, multica.TriggerPreview{IsCreate: true,
-				AssigneeType: ni.AssigneeType, AssigneeID: ni.AssigneeID, Status: ni.Status, ProjectID: ni.ProjectID})
-			if err != nil {
-				return nil, err
-			}
+		// Always call the preview: with no assignee, the workflow of the
+		// project can hand the new issue to an agent (Multica issue.go
+		// CreateIssue, MUL-7420), and the preview mirrors it.
+		ids, err := c.api.PreviewTrigger(ctx, c.pat, c.ws.ID, multica.TriggerPreview{IsCreate: true,
+			AssigneeType: ni.AssigneeType, AssigneeID: ni.AssigneeID, Status: ni.Status, ProjectID: ni.ProjectID})
+		if err != nil {
+			return nil, err
 		}
 		pv := c.previewOf(ctx, "crear el issue "+strconv.Quote(clean(title)), ids)
 		b := confirm.Binding{UserID: c.user(), Tool: "crear_issue", WorkspaceID: c.ws.ID, TargetID: ni.AssigneeID,

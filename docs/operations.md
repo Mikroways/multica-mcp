@@ -82,6 +82,13 @@ Para cambiar el modo:
 
 Los valores `confirmacion` viven en la memoria del pod. Un reinicio los invalida: el usuario pide la acción otra vez.
 
+La vista previa de `crear_issue` corre siempre, también sin asignado: el workflow de un proyecto puede pasar el issue nuevo a un agente.
+
+Límites conocidos:
+
+- Entre la vista previa y la escritura pasa un instante. Si en ese instante otra persona cambia el issue (por ejemplo, le asigna un agente), un agente puede arrancar sin confirmación. La respuesta lo avisa después.
+- En `comentar_issue`, el MCP detecta los arranques con las tareas activas del issue antes y después del comentario. Una tarea que otra persona arranca en ese instante también aparece en el aviso.
+
 Después de ejecutar, el MCP compara los agentes que arrancaron con la vista previa. Si arrancó uno que la vista previa no mostró, la respuesta lo dice ("también arrancó X, que la vista previa no mostró"). Si un usuario reporta ese mensaje, revisá la versión de Multica: la vista previa y el disparo real deberían coincidir.
 
 ## 5. Una sola réplica

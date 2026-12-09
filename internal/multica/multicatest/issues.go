@@ -42,6 +42,7 @@ type directory struct {
 	tasks    []Task
 	progress map[string][2]int // parent issue id -> total, done
 	working  []map[string]any
+	handoff  map[string]string // project id -> agent id of the start step
 }
 
 func (s *Server) dirLocked(ws string) *directory {
@@ -86,6 +87,28 @@ func (s *Server) AddProject(ws, id, title string) {
 	defer s.mu.Unlock()
 	d := s.dirLocked(ws)
 	d.projects = append(d.projects, [2]string{id, title})
+}
+
+// SetProjectHandoff makes the workflow of a project hand a new issue without
+// assignee, outside backlog, to an agent (Multica issue.go CreateIssue).
+func (s *Server) SetProjectHandoff(ws, projectID, agentID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.dirLocked(ws)
+	if d.handoff == nil {
+		d.handoff = map[string]string{}
+	}
+	d.handoff[projectID] = agentID
+}
+
+// handoffLocked applies the workflow handoff of a new issue.
+func (s *Server) handoffLocked(d *directory, assigneeType, assigneeID, projectID, status string) (string, string) {
+	if assigneeType == "" && status != "backlog" {
+		if a, ok := d.handoff[projectID]; ok && projectID != "" {
+			return "agent", a
+		}
+	}
+	return assigneeType, assigneeID
 }
 
 // AddIssue adds an issue. Empty ID, Identifier and Status get values.
@@ -379,6 +402,11 @@ func (s *Server) createIssue(w http.ResponseWriter, r *http.Request, d *director
 		}
 	}
 	ws := r.Header.Get("X-Workspace-ID")
+	status := in.Status
+	if status == "" {
+		status = "todo"
+	}
+	in.AssigneeType, in.AssigneeID = s.handoffLocked(d, in.AssigneeType, in.AssigneeID, in.ProjectID, status)
 	is := s.addIssueLocked(ws, Issue{Title: in.Title, Description: in.Description, Status: in.Status, Priority: in.Priority,
 		AssigneeType: in.AssigneeType, AssigneeID: in.AssigneeID, ProjectID: in.ProjectID})
 	for _, a := range s.targetsLocked(d, is.AssigneeType, is.AssigneeID, is.Status) {
@@ -426,13 +454,18 @@ func (s *Server) previewTrigger(w http.ResponseWriter, r *http.Request, d *direc
 		AssigneeType string   `json:"assignee_type"`
 		AssigneeID   string   `json:"assignee_id"`
 		Status       string   `json:"status"`
+		ProjectID    string   `json:"project_id"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&in)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	triggers := []map[string]string{}
 	add := func(issueID, status string) {
-		for _, a := range s.targetsLocked(d, in.AssigneeType, in.AssigneeID, status) {
+		typ, id := in.AssigneeType, in.AssigneeID
+		if in.IsCreate {
+			typ, id = s.handoffLocked(d, typ, id, in.ProjectID, status)
+		}
+		for _, a := range s.targetsLocked(d, typ, id, status) {
 			triggers = append(triggers, map[string]string{"issue_id": issueID, "agent_id": a, "source": "assign"})
 		}
 	}

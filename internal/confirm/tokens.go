@@ -70,7 +70,15 @@ const (
 	sigLen     = 32
 	tokenLen   = nonceLen + 8 + sigLen
 	defaultMax = 10000
+	// maxPerUser limits the pending values of one user. A new value drops
+	// the oldest value of the same user, never a value of another user.
+	maxPerUser = 20
 )
+
+type pendingValue struct {
+	exp  time.Time
+	user string
+}
 
 // Tokens issues and redeems `confirmacion` values.
 type Tokens struct {
@@ -79,7 +87,7 @@ type Tokens struct {
 	now func() time.Time
 
 	mu      sync.Mutex
-	pending map[string]time.Time // hex nonce -> expiration
+	pending map[string]pendingValue // hex nonce -> expiration and user
 	max     int
 }
 
@@ -88,7 +96,7 @@ func NewTokens(mac *keyring.MAC, ttl time.Duration, now func() time.Time) *Token
 	if now == nil {
 		now = time.Now
 	}
-	return &Tokens{mac: mac, ttl: ttl, now: now, pending: map[string]time.Time{}, max: defaultMax}
+	return &Tokens{mac: mac, ttl: ttl, now: now, pending: map[string]pendingValue{}, max: defaultMax}
 }
 
 // Issue returns a new value for b.
@@ -107,10 +115,13 @@ func (t *Tokens) Issue(b Binding) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.purgeLocked(now)
-	for len(t.pending) >= t.max {
-		t.dropOldestLocked()
+	for t.countLocked(b.UserID) >= maxPerUser {
+		t.dropOldestLocked(b.UserID)
 	}
-	t.pending[hex.EncodeToString(nonce)] = time.Unix(exp, 0)
+	for len(t.pending) >= t.max {
+		t.dropOldestLocked("")
+	}
+	t.pending[hex.EncodeToString(nonce)] = pendingValue{exp: time.Unix(exp, 0), user: b.UserID}
 	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
@@ -130,8 +141,8 @@ func (t *Tokens) Redeem(token string, b Binding) (string, error) {
 	id := hex.EncodeToString(nonce)
 
 	t.mu.Lock()
-	pendingExp, ok := t.pending[id]
-	if !ok || pendingExp.Unix() != exp {
+	pv, ok := t.pending[id]
+	if !ok || pv.exp.Unix() != exp {
 		t.mu.Unlock()
 		return "", ErrInvalid
 	}
@@ -148,19 +159,33 @@ func (t *Tokens) Redeem(token string, b Binding) (string, error) {
 }
 
 func (t *Tokens) purgeLocked(now time.Time) {
-	for id, exp := range t.pending {
-		if !now.Before(exp) {
+	for id, v := range t.pending {
+		if !now.Before(v.exp) {
 			delete(t.pending, id)
 		}
 	}
 }
 
-func (t *Tokens) dropOldestLocked() {
+func (t *Tokens) countLocked(user string) int {
+	n := 0
+	for _, v := range t.pending {
+		if v.user == user {
+			n++
+		}
+	}
+	return n
+}
+
+// dropOldestLocked removes the oldest pending value of user ("" = any user).
+func (t *Tokens) dropOldestLocked(user string) {
 	var oldest string
 	var at time.Time
-	for id, exp := range t.pending {
-		if oldest == "" || exp.Before(at) {
-			oldest, at = id, exp
+	for id, v := range t.pending {
+		if user != "" && v.user != user {
+			continue
+		}
+		if oldest == "" || v.exp.Before(at) {
+			oldest, at = id, v.exp
 		}
 	}
 	delete(t.pending, oldest)

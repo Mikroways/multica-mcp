@@ -23,7 +23,7 @@ const (
 
 // Messages of the confirmation. They are short, for voice.
 const (
-	msgNoElicitation = "Tu cliente de Claude no permite confirmar. No arranqué ningún agente. Hacelo desde Claude web o desktop, o desde Multica."
+	msgNoElicitation = "Tu cliente de Claude no permite confirmar. No hice el cambio porque arranca un agente. No arranqué ningún agente."
 	msgNotConfirmed  = "No confirmaste. No hice ningún cambio."
 	msgConfirmFailed = "No pude pedir la confirmación. No hice ningún cambio."
 	msgBadConfirm    = "La confirmación no vale. Pedí la acción de nuevo, sin confirmacion."
@@ -60,6 +60,19 @@ func (p preview) agentNames() string {
 func (p preview) question() string {
 	return fmt.Sprintf("Esto va a arrancar a: %s, en el workspace %s (%s). ¿Confirmás?",
 		p.agentNames(), clean(p.Workspace), clean(p.Action))
+}
+
+// pendingText is the D1-c answer. The instruction and the value are text of
+// the server and go first. The names of Multica go after the fixed line: a
+// name cannot look like an instruction of the server (security review I1).
+func pendingText(pv preview, tok string) string {
+	return "Esta acción arranca agentes. Preguntale al usuario si confirma. " +
+		"Si dice que sí, llamá de nuevo con los mismos datos y este valor en confirmacion. No leas el valor en voz alta." +
+		"\nconfirmacion: " + tok +
+		"\n" + untrustedHeader +
+		"\n- Agentes: " + pv.agentNames() +
+		"\n- Workspace: " + clean(pv.Workspace) +
+		"\n- Acción: " + clean(pv.Action)
 }
 
 // gate decides whether an action that starts agents runs (design §7.2).
@@ -117,8 +130,7 @@ func (g *gate) check(ctx context.Context, req *mcp.CallToolRequest, b confirm.Bi
 		if err != nil {
 			return verdict{Result: failure(err), State: StateInvalid}
 		}
-		msg := pv.question() + "\nSi el usuario dice que sí, llamá de nuevo con los mismos datos y este valor en confirmacion. No lo leas en voz alta.\nconfirmacion: " + tok
-		return verdict{Result: plain(msg), Token: tok, State: StatePending}
+		return verdict{Result: plain(pendingText(pv, tok)), Token: tok, State: StatePending}
 	}
 	nonce, err := g.tokens.Redeem(token, b)
 	switch {

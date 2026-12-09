@@ -218,11 +218,14 @@ func (c *call) loadAgents(ctx context.Context) error {
 		return nil
 	}
 	a, err := c.api.Agents(ctx, c.pat, c.ws.ID)
+	if err != nil {
+		return err // not cached: the next lookup tries again
+	}
 	if a == nil {
 		a = []multica.Agent{}
 	}
 	c.agents = a
-	return err
+	return nil
 }
 
 func (c *call) loadMembers(ctx context.Context) error {
@@ -230,11 +233,14 @@ func (c *call) loadMembers(ctx context.Context) error {
 		return nil
 	}
 	m, err := c.api.Members(ctx, c.pat, c.ws.ID)
+	if err != nil {
+		return err // not cached: the next lookup tries again
+	}
 	if m == nil {
 		m = []multica.Member{}
 	}
 	c.members = m
-	return err
+	return nil
 }
 
 func (c *call) loadSquads(ctx context.Context) error {
@@ -242,11 +248,14 @@ func (c *call) loadSquads(ctx context.Context) error {
 		return nil
 	}
 	s, err := c.api.Squads(ctx, c.pat, c.ws.ID)
+	if err != nil {
+		return err // not cached: the next lookup tries again
+	}
 	if s == nil {
 		s = []multica.Squad{}
 	}
 	c.squads = s
-	return err
+	return nil
 }
 
 // agentName returns the name of an agent ID, or "un agente".

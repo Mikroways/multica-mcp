@@ -164,3 +164,28 @@ func TestPendingIsBounded(t *testing.T) {
 		t.Fatalf("oldest token: got %v, want ErrInvalid", err)
 	}
 }
+
+// Security review M4: one user cannot push out the values of other users.
+func TestPendingPerUserIsBounded(t *testing.T) {
+	tk, c := newTokens(t)
+	other := binding()
+	other.UserID = "iss|user-b"
+	kept, _ := tk.Issue(other)
+	var first string
+	for i := range maxPerUser + 1 {
+		tok, err := tk.Issue(binding())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			first = tok
+		}
+		c.t = c.t.Add(time.Second)
+	}
+	if _, err := tk.Redeem(first, binding()); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("oldest value of the user: got %v, want ErrInvalid", err)
+	}
+	if _, err := tk.Redeem(kept, other); err != nil {
+		t.Fatalf("value of the other user: %v", err)
+	}
+}

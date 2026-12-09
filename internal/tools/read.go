@@ -201,25 +201,23 @@ func (h *handlers) listIssues(ctx context.Context, req *mcp.CallToolRequest, in 
 		var b strings.Builder
 		switch list.Total {
 		case 0:
-			fmt.Fprintf(&b, "No hay issues %s", f.label)
+			fmt.Fprintf(&b, "No hay issues %s.", f.label)
 		case 1:
-			fmt.Fprintf(&b, "Hay 1 issue %s", strings.TrimSuffix(f.label, "s"))
+			fmt.Fprintf(&b, "Hay 1 issue %s.", strings.TrimSuffix(f.label, "s"))
 		default:
-			fmt.Fprintf(&b, "Hay %d issues %s", list.Total, f.label)
+			fmt.Fprintf(&b, "Hay %d issues %s.", list.Total, f.label)
 		}
-		b.WriteString(" en " + clean(c.ws.Name))
+		// Names of Multica go after the fixed line (security review I2).
+		b.WriteString("\n" + untrustedHeader + "\nWorkspace: " + clean(c.ws.Name))
 		if len(who) > 0 {
 			b.WriteString(", " + strings.Join(who, ", "))
 		}
 		b.WriteString(".")
-		if len(list.Issues) > 0 {
-			b.WriteString("\n" + untrustedHeader)
-		}
 		for i, is := range list.Issues {
 			if i == maxItems {
 				break
 			}
-			out.Issues = append(out.Issues, IssueItem{ID: is.ID, Identifier: is.Identifier, Title: is.Title, Status: is.Status})
+			out.Issues = append(out.Issues, IssueItem{ID: is.ID, Identifier: is.Identifier, Title: clean(is.Title), Status: is.Status})
 			fmt.Fprintf(&b, "\n- %s: %s (%s)", clean(is.Identifier), clean(is.Title), issueStatus(is))
 		}
 		if rest := list.Total - len(out.Issues); rest > 0 && len(out.Issues) > 0 {
@@ -360,14 +358,14 @@ func (h *handlers) workspaceStatus(ctx context.Context, c *call, out *StatusOutp
 	var b strings.Builder
 	switch len(working) {
 	case 0:
-		fmt.Fprintf(&b, "Ningún agente está trabajando en %s.", clean(c.ws.Name))
-		return plain(b.String()), nil
+		b.WriteString("Ningún agente está trabajando.")
 	case 1:
-		fmt.Fprintf(&b, "Hay 1 agente trabajando en %s.", clean(c.ws.Name))
+		b.WriteString("Hay 1 agente trabajando.")
 	default:
-		fmt.Fprintf(&b, "Hay %d agentes trabajando en %s.", len(working), clean(c.ws.Name))
+		fmt.Fprintf(&b, "Hay %d agentes trabajando.", len(working))
 	}
-	b.WriteString("\n" + untrustedHeader)
+	// The workspace name goes after the fixed line (security review I2).
+	b.WriteString("\n" + untrustedHeader + "\nWorkspace: " + clean(c.ws.Name) + ".")
 	for i, a := range working {
 		if i == maxItems {
 			fmt.Fprintf(&b, "\ny %d más.", len(working)-maxItems)
