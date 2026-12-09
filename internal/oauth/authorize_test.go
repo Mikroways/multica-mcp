@@ -18,7 +18,7 @@ func authorizeChain(t *testing.T, s *oauthtest.Signer, rejected *[]string) http.
 	t.Helper()
 	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok") })
 	onReject := func(_ *http.Request, reason string) { *rejected = append(*rejected, reason) }
-	h := oauth.RequireAuthorized(oauthtest.Group, onReject)(ok)
+	h := oauth.RequireAuthorized(onReject)(ok)
 	return auth.RequireBearerToken(newVerifier(t, s).Verify, nil)(h)
 }
 
@@ -46,15 +46,8 @@ func TestAuthorization(t *testing.T) {
 			403, "Tu email no está verificado en Keycloak.", "email_not_verified"},
 		{"without email", func(c map[string]any) { delete(c, "email") },
 			403, "Tu email no está verificado en Keycloak.", "email_not_verified"},
-		{"without group", func(c map[string]any) { c["groups"] = []string{"otro"} },
-			403, "No estás en el grupo multica-mcp-users.", "missing_group"},
-		{"without groups claim", func(c map[string]any) { delete(c, "groups") },
-			403, "No estás en el grupo multica-mcp-users.", "missing_group"},
-		{"subgroup path", func(c map[string]any) { c["groups"] = []string{"/otro/multica-mcp-users"} },
-			403, "No estás en el grupo multica-mcp-users.", "missing_group"},
-		{"group with leading slash", func(c map[string]any) { c["groups"] = []string{"/multica-mcp-users"} },
-			200, "ok", ""},
-		{"group plain", nil, 200, "ok", ""},
+		{"valid", nil, 200, "ok", ""},
+		{"without groups claim is allowed (D2)", func(c map[string]any) { delete(c, "groups") }, 200, "ok", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -76,7 +69,7 @@ func TestAuthorization(t *testing.T) {
 
 func TestAuthorizationWithoutTokenInfo(t *testing.T) {
 	var rejected []string
-	h := oauth.RequireAuthorized(oauthtest.Group, func(_ *http.Request, r string) { rejected = append(rejected, r) })(
+	h := oauth.RequireAuthorized(func(_ *http.Request, r string) { rejected = append(rejected, r) })(
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Fatal("handler reached") }))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/mcp", nil))

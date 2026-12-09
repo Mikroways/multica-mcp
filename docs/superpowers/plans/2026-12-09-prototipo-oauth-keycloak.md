@@ -16,9 +16,10 @@
 - Audiencia requerida: `multica-mcp`. El client ID permitido (`azp`) es distinto de `multica-mcp`. Valor por defecto: `multica-mcp-claude`.
 - Algoritmos permitidos por defecto: `RS256`. Nunca `none` ni `HS*` (el config rechaza `HS*`).
 - Tolerancia de reloj: 30 s.
-- Grupo obligatorio: `multica-mcp-users` (acepta `multica-mcp-users` y `/multica-mcp-users`).
+- Sin control de grupo (decisión D2 de christian.rodriguez, 2026-12-09): opera cualquier usuario del realm con `email_verified`.
+- Un único client público compartido (D3). Redirect URI: `https://claude.ai/api/mcp/auth_callback`.
 - `TokenInfo.UserID` = `iss + "|" + sub`.
-- Fallas de firma, `alg`, `iss`, `exp`, `typ`, `aud`, `azp` → `401` con `WWW-Authenticate` que incluye `resource_metadata`. Falta de `email`/`email_verified` o de grupo → `403`.
+- Fallas de firma, `alg`, `iss`, `exp`, `typ`, `aud`, `azp` → `401` con `WWW-Authenticate` que incluye `resource_metadata`. Falta de `email`/`email_verified` → `403`.
 - Logs: JSON con `log/slog`. Campos permitidos: `sub`, herramienta, resultado, código HTTP, duración, método y ruta sin query. Nunca headers, cuerpos, tokens, emails ni argumentos de herramientas.
 - Textos para el usuario en español, cortos. Código y claves en inglés.
 - Imagen distroless, usuario no root. El Ingress publica sólo `/mcp` y `/.well-known/oauth-protected-resource`.
@@ -66,11 +67,11 @@
   - `type Config struct { Issuer string; Audience string; AllowedAZP []string; AllowedAlgs []string; ClockSkew time.Duration }`
   - `func NewVerifier(cfg Config, keys KeySet) (*Verifier, error)`
   - `func (v *Verifier) Verify(ctx context.Context, token string, r *http.Request) (*auth.TokenInfo, error)` — firma de `auth.TokenVerifier`.
-  - `type Identity struct { Issuer, Subject, Email, Name string; EmailVerified bool; Groups []string }`
+  - `type Identity struct { Issuer, Subject, Email, Name, PreferredUsername string; EmailVerified bool }`
   - `func IdentityFromTokenInfo(ti *auth.TokenInfo) (Identity, bool)` — lee `ti.Extra["identity"]`.
   - `func UserID(iss, sub string) string` → `iss + "|" + sub`.
 
-- [ ] **Step 1: Tests.** Helper de test que firma tokens RS256 con una clave generada y arma un `oidc.StaticKeySet`. Token base válido: `iss`, `sub`, `aud: ["multica-mcp","account"]`, `azp: "multica-mcp-claude"`, `typ: "Bearer"`, `exp` en 5 min, `email`, `email_verified: true`, `groups`, `name`. Tests de rechazo, cada uno con `errors.Is(err, auth.ErrInvalidToken)`:
+- [ ] **Step 1: Tests.** Helper de test que firma tokens RS256 con una clave generada y arma un `oidc.StaticKeySet`. Token base válido: `iss`, `sub`, `aud: ["multica-mcp","account"]`, `azp: "multica-mcp-claude"`, `typ: "Bearer"`, `exp` en 5 min, `email`, `email_verified: true`, `name`. Tests de rechazo, cada uno con `errors.Is(err, auth.ErrInvalidToken)`:
   - `TestRejectsIDToken` (`typ: "ID"`);
   - `TestRejectsOtherAudience` (`aud: "otro-client"`);
   - `TestRejectsAZPNotAllowed` (`azp: "otro-client"`);
@@ -84,22 +85,20 @@
 - [ ] **Step 3:** Implementar. Orden: `jose.ParseSigned(token, allowedAlgs)` (rechaza `alg`), `keys.VerifySignature`, `json.Unmarshal` de los claims, `iss`, `exp`/`nbf` con skew, `typ == "Bearer"`, `aud` contiene `Audience`, `azp` en la lista, `sub` no vacío. Los mensajes de error son fijos (`"invalid token: <motivo>"`), nunca incluyen el token ni el error interno de JOSE. `NewVerifier` rechaza `none` y `HS*` en `AllowedAlgs`, `Audience` vacío, `AllowedAZP` vacío o con `Audience` adentro.
 - [ ] **Step 4:** `go test ./internal/oauth/` → PASS. Commit.
 
-### Task 4: Autorización (pasos 7 y 8 de §4.1, `403`)
+### Task 4: Autorización (paso 7 de §4.1, `403`)
 
 **Files:**
 - Create: `internal/oauth/authorize.go`, `internal/oauth/authorize_test.go`
 
 **Interfaces:**
 - Consumes: `IdentityFromTokenInfo`.
-- Produces: `func RequireAuthorized(requiredGroup string, onReject func(r *http.Request, reason string)) func(http.Handler) http.Handler`. Razones: `email_not_verified`, `missing_group`, `no_identity`.
+- Produces: `func RequireAuthorized(onReject func(r *http.Request, reason string)) func(http.Handler) http.Handler`. Razones: `email_not_verified`, `no_identity`.
 
 - [ ] **Step 1: Tests** (request con `auth.TokenInfo` en el contexto vía `auth.RequireBearerToken` y un verificador falso):
   - `TestForbiddenWithoutEmailVerified` → `403`, cuerpo "Tu email no está verificado en Keycloak." ;
   - `TestForbiddenWithEmailVerifiedAsString` (`"true"` string) → `403`;
   - `TestForbiddenWithoutEmail` → `403`;
-  - `TestForbiddenWithoutGroup` → `403`, cuerpo "No estás en el grupo multica-mcp-users.";
-  - `TestForbiddenWithSubgroupPath` (`/otro/multica-mcp-users`) → `403`;
-  - `TestAllowsGroupWithLeadingSlash` y `TestAllowsGroupPlain` → `200`.
+  - token válido sin claim `groups` → `200` (D2).
 - [ ] **Step 2:** FAIL. **Step 3:** Implementar. El claim `email_verified` se decodifica como `any` en Task 3 y sólo `bool(true)` vale. **Step 4:** PASS. Commit.
 
 ### Task 5: Herramientas `estado_cuenta` y `probar_confirmacion`
@@ -130,7 +129,7 @@
 **Interfaces:**
 - Consumes: `oauth.Verifier.Verify`, `oauth.RequireAuthorized`, `tools.NewServer`, `logging.New`.
 - Produces:
-  - `type Config struct { ResourceURL string; Issuer string; Scopes []string; RequiredGroup string; SessionTimeout time.Duration }`
+  - `type Config struct { ResourceURL string; Issuer string; Scopes []string; SessionTimeout time.Duration }`
   - `func NewPublic(cfg Config, verify auth.TokenVerifier, mcpServer *mcp.Server, log *slog.Logger, m *Metrics) http.Handler`
   - `func NewInternal(reg *prometheus.Registry) http.Handler`
   - `func NewMetrics(reg prometheus.Registerer) *Metrics`
@@ -139,7 +138,7 @@
 - [ ] **Step 1: Tests de comportamiento:**
   - `TestUnauthenticatedGets401WithResourceMetadata`: `POST /mcp` sin token → `401`; `WWW-Authenticate` contiene `resource_metadata="https://mcp.example/.well-known/oauth-protected-resource/mcp"`.
   - `TestProtectedResourceMetadata`: `GET /.well-known/oauth-protected-resource/mcp` y `GET /.well-known/oauth-protected-resource` → `200`, `resource`, `authorization_servers=[issuer]`, `scopes_supported=["openid","email","multica-mcp"]`, `bearer_methods_supported=["header"]`.
-  - `TestRejectionsHTTP`: tabla con los 8 rechazos del criterio 1 contra `/mcp` (ID token, `aud`, `azp`, `alg`, vencido → `401`; sin `email_verified`, sin grupo → `403`).
+  - `TestRejectionsHTTP`: tabla con los rechazos del criterio 1 contra `/mcp` (ID token, `aud`, `azp`, `alg`, vencido → `401`; sin `email_verified` → `403`).
   - `TestSessionOfOtherUser`: `initialize` con el token de A → `Mcp-Session-Id`; `tools/list` con el token de B y esa sesión → `403`.
   - `TestInternalNotOnPublic`: `GET /healthz` y `/metrics` en el handler público → `404`; en el interno → `200`.
   - `TestPanicIsRecovered`: handler que hace `panic(token)` → `500` sin el token en el cuerpo.
@@ -152,7 +151,7 @@
 - Create: `internal/config/config.go`, `internal/config/config_test.go`, `cmd/multica-mcp/main.go`
 
 **Interfaces:**
-- Produces: `func Load(getenv func(string) string) (Config, error)`. Variables: `MCP_RESOURCE_URL` (obligatoria, `https://` salvo `MCP_ALLOW_INSECURE=true`), `OIDC_ISSUER` (por defecto el issuer de Mikroways), `OIDC_JWKS_URL`, `OIDC_AUDIENCE` (`multica-mcp`), `OIDC_ALLOWED_AZP` (`multica-mcp-claude`, separado por comas), `OIDC_ALLOWED_ALGS` (`RS256`), `OIDC_REQUIRED_GROUP` (`multica-mcp-users`), `LISTEN_ADDR` (`:8080`), `INTERNAL_LISTEN_ADDR` (`:9090`), `LOG_LEVEL` (`info`), `MCP_SESSION_TIMEOUT` (`30m`).
+- Produces: `func Load(getenv func(string) string) (Config, error)`. Variables: `MCP_RESOURCE_URL` (obligatoria, `https://` salvo `MCP_ALLOW_INSECURE=true`), `OIDC_ISSUER` (por defecto el issuer de Mikroways), `OIDC_JWKS_URL`, `OIDC_AUDIENCE` (`multica-mcp`), `OIDC_ALLOWED_AZP` (`multica-mcp-claude`, separado por comas), `OIDC_ALLOWED_ALGS` (`RS256`), `LISTEN_ADDR` (`:8080`), `INTERNAL_LISTEN_ADDR` (`:9090`), `LOG_LEVEL` (`info`), `MCP_SESSION_TIMEOUT` (`30m`).
 
 - [ ] **Step 1: Tests:** defaults; falta `MCP_RESOURCE_URL` → error; `http://` sin `MCP_ALLOW_INSECURE` → error; `OIDC_ALLOWED_ALGS=HS256` → error; `OIDC_ALLOWED_AZP=multica-mcp` → error.
 - [ ] **Step 2:** FAIL. **Step 3:** Implementar `Load` y `main` (dos `http.Server` con timeouts, `ErrorLog` del logger, apagado con `SIGTERM`). `main` también acepta `-version`. **Step 4:** PASS, `go vet ./...`. Commit.
@@ -172,7 +171,7 @@
 **Files:**
 - Create: `docs/keycloak.md`. Modify: `README.md`.
 
-- [ ] **Step 1:** `docs/keycloak.md` en español, STE100, un paso por acción, para el realm `mikroways`: grupo `multica-mcp-users`; client scope `multica-mcp` (mappers Audience `multica-mcp`, `email`, `email_verified`, Group Membership `groups` sin path completo; sólo en access token donde aplica); client público `multica-mcp-claude` (PKCE `S256`, redirect URI exactos de Claude, sin direct access grants, sin implicit, sin service account, full scope apagado, access token 5 min, sin `offline_access`, sesión del client fija, scope `multica-mcp` como default del client y no del realm); verificación con un token de prueba (qué claims revisar); qué hacer si Claude no encuentra la metadata del IdP. Marcar como inferido lo que no se verificó.
+- [ ] **Step 1:** `docs/keycloak.md` en español, STE100, un paso por acción, para el realm `mikroways`: client scope `multica-mcp` (mappers Audience `multica-mcp`, `email`, `email_verified`; sin grupo, D2); un único client público `multica-mcp-claude` compartido (D3) (PKCE `S256`, redirect URI `https://claude.ai/api/mcp/auth_callback`, sin direct access grants, sin implicit, sin service account, full scope apagado, access token 5 min, sin `offline_access`, sesión del client fija, scope `multica-mcp` como default del client y no del realm); verificación con un token de prueba (qué claims revisar); qué hacer si Claude no encuentra la metadata del IdP; sección para el Owner de la organización de Claude (Organization settings > Connectors, "Your own OAuth client", client ID sin secret; los miembros sólo hacen "Connect"). Marcar como inferido lo que no se verificó.
 - [ ] **Step 2:** README: qué hace la etapa 1, cómo correrlo en local, variables, cómo correr los tests.
 - [ ] **Step 3:** Commit.
 

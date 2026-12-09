@@ -91,7 +91,6 @@ type claims struct {
 	EmailVerified     any      `json:"email_verified"`
 	Name              string   `json:"name"`
 	PreferredUsername string   `json:"preferred_username"`
-	Groups            []string `json:"groups"`
 	Scope             string   `json:"scope"`
 }
 
@@ -180,7 +179,6 @@ func (v *Verifier) Verify(ctx context.Context, token string, _ *http.Request) (*
 		EmailVerified:     verified,
 		Name:              c.Name,
 		PreferredUsername: c.PreferredUsername,
-		Groups:            c.Groups,
 	}
 	// Steps 9 and 10: user key for the MCP session and for the account link.
 	return &auth.TokenInfo{

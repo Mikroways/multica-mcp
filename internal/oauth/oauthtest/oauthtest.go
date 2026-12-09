@@ -17,7 +17,6 @@ const (
 	Issuer   = "https://idp.example/auth/realms/mikroways"
 	Audience = "multica-mcp"
 	ClientID = "multica-mcp-claude"
-	Group    = "multica-mcp-users"
 	Email    = "ana.perez@example.com"
 	Name     = "Ana Pérez"
 )
@@ -53,7 +52,7 @@ func Claims(sub string) map[string]any {
 		"iat":                time.Now().Unix(),
 		"email":              Email,
 		"email_verified":     true,
-		"groups":             []string{Group},
+		"groups":             []string{"otro-grupo"},
 		"name":               Name,
 		"preferred_username": "aperez",
 		"scope":              "openid email multica-mcp",

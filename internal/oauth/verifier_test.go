@@ -52,11 +52,8 @@ func TestAcceptsValidToken(t *testing.T) {
 	want := oauth.Identity{
 		Issuer: oauthtest.Issuer, Subject: "user-a", Email: oauthtest.Email,
 		EmailVerified: true, Name: oauthtest.Name, PreferredUsername: "aperez",
-		Groups: []string{oauthtest.Group},
 	}
-	if id.Issuer != want.Issuer || id.Subject != want.Subject || id.Email != want.Email ||
-		!id.EmailVerified || id.Name != want.Name || id.PreferredUsername != want.PreferredUsername ||
-		len(id.Groups) != 1 || id.Groups[0] != oauthtest.Group {
+	if id != want {
 		t.Errorf("identity = %+v", id)
 	}
 }

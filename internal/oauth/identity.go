@@ -13,7 +13,6 @@ type Identity struct {
 	EmailVerified     bool // true only if the claim is the JSON boolean true
 	Name              string
 	PreferredUsername string
-	Groups            []string
 }
 
 // UserID returns the user key: issuer and subject.
