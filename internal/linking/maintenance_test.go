@@ -203,10 +203,34 @@ func TestUnlinkAlreadyRevoked(t *testing.T) {
 	}
 }
 
+// Security review B-1: a key that this process does not have is a
+// configuration fault. Unlink keeps the row, so the PAT can still be revoked
+// when the key is back.
+func TestUnlinkUnknownKeyKeepsRow(t *testing.T) {
+	e := linked(t)
+	pat := e.lastPAT(t)
+	l, _ := e.st.Get(context.Background(), testIssuer, "ana")
+	l.KeyID = "gone"
+	_ = e.st.Put(context.Background(), l)
+	if err := e.svc.Unlink(context.Background(), ident("ana", anaEmail)); !errors.Is(err, ErrKeyUnavailable) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := e.st.Get(context.Background(), testIssuer, "ana"); err != nil {
+		t.Fatal("row deleted while the key is missing")
+	}
+	if !e.fake.TokenValid(pat) {
+		t.Fatal("the PAT changed")
+	}
+	if !strings.Contains(e.logs.String(), "unknown_key") {
+		t.Fatal("no reason in the log")
+	}
+}
+
+// A row that does not decrypt with a known key is bad: Unlink deletes it.
 func TestUnlinkUndecryptable(t *testing.T) {
 	e := linked(t)
 	l, _ := e.st.Get(context.Background(), testIssuer, "ana")
-	l.KeyID = "gone"
+	l.PATCiphertext[len(l.PATCiphertext)-1] ^= 1
 	_ = e.st.Put(context.Background(), l)
 	if err := e.svc.Unlink(context.Background(), ident("ana", anaEmail)); !errors.Is(err, ErrPATNotRevoked) {
 		t.Fatalf("err = %v", err)
@@ -251,6 +275,36 @@ func TestCleanup(t *testing.T) {
 	}
 	if _, err := e.st.Get(ctx, testIssuer, "new"); err != nil {
 		t.Fatal("row removed while Multica was down")
+	}
+}
+
+// Security review B-1: Cleanup keeps a row with a key that this process
+// does not have, and deletes a row that does not decrypt with a known key.
+func TestCleanupUnknownKeyKeepsRow(t *testing.T) {
+	e := newEnv(t)
+	for _, u := range []string{"nokey", "bad"} {
+		e.fake.AddUser(u+"@example.com", ws1)
+		e.link(t, ident(u, u+"@example.com"))
+	}
+	ctx := context.Background()
+	l, _ := e.st.Get(ctx, testIssuer, "nokey")
+	l.KeyID = "gone"
+	l.Status = store.StatusInvalid
+	_ = e.st.Put(ctx, l)
+	l, _ = e.st.Get(ctx, testIssuer, "bad")
+	l.PATCiphertext[len(l.PATCiphertext)-1] ^= 1
+	l.Status = store.StatusInvalid
+	_ = e.st.Put(ctx, l)
+
+	n, err := e.svc.Cleanup(ctx)
+	if err == nil || n != 1 {
+		t.Fatalf("removed %d, err %v", n, err)
+	}
+	if _, err := e.st.Get(ctx, testIssuer, "nokey"); err != nil {
+		t.Fatal("row deleted while the key is missing")
+	}
+	if _, err := e.st.Get(ctx, testIssuer, "bad"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("undecryptable row not deleted")
 	}
 }
 

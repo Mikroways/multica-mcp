@@ -118,8 +118,9 @@ func (s *Service) recrypt(ctx context.Context, l store.Link) (store.Link, error)
 }
 
 // Unlink revokes the PAT in Multica and deletes the link (design §5.4).
-// If Multica does not answer, the row stays: without it, the PAT would stay
-// valid in Multica with no record in the MCP.
+// If Multica does not answer, or this process does not have the key of the
+// row, the row stays: without it, the PAT would stay valid in Multica with
+// no record in the MCP.
 func (s *Service) Unlink(ctx context.Context, id oauth.Identity) error {
 	l, err := s.st.Get(ctx, id.Issuer, id.Subject)
 	if errors.Is(err, store.ErrNotFound) {
@@ -146,12 +147,20 @@ func (s *Service) Unlink(ctx context.Context, id oauth.Identity) error {
 }
 
 // revokeStored revokes the PAT of l with the PAT itself.
-// It returns revoked = false, and no error, if the row does not decrypt.
+// It returns revoked = false, and no error, if the row does not decrypt with
+// a known key: the row is bad and the caller deletes it.
+// It returns ErrKeyUnavailable if the row uses a key that this process does
+// not have: the caller keeps the row, so the PAT can be revoked later
+// (security review B-1).
 // A 401 means that the PAT is already not valid: that is a success.
 func (s *Service) revokeStored(ctx context.Context, l store.Link) (revoked bool, err error) {
 	pat, err1 := s.open(l, ColumnPAT)
 	patID, err2 := s.open(l, ColumnPATID)
-	if errors.Join(err1, err2) != nil {
+	if err := errors.Join(err1, err2); errors.Is(err, keyring.ErrUnknownKey) {
+		s.log.Error("PAT not revoked", slog.String("sub", l.Subject),
+			slog.String("reason", "unknown_key"), slog.String("key_id", l.KeyID))
+		return false, ErrKeyUnavailable
+	} else if err != nil {
 		s.log.Warn("PAT not revoked", slog.String("sub", l.Subject), slog.String("reason", "undecryptable"))
 		return false, nil
 	}
@@ -165,7 +174,8 @@ func (s *Service) revokeStored(ctx context.Context, l store.Link) (revoked bool,
 
 // Cleanup removes the invalid links and the links not used for StaleAfter,
 // and revokes their PATs (design §5.2). A link whose PAT cannot be revoked
-// because Multica does not answer stays for the next run.
+// because Multica does not answer, or because this process does not have the
+// key of the row, stays for the next run.
 func (s *Service) Cleanup(ctx context.Context) (removed int, err error) {
 	links, err := s.st.ListStale(ctx, s.cfg.Now().Add(-s.cfg.StaleAfter))
 	if err != nil {
