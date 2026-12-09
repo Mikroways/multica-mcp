@@ -180,9 +180,22 @@ Cuando vence la sesión, Claude pide entrar otra vez con Keycloak. La vinculaci�
 
 ## 4. Verificar que el scope no es del realm
 
-1. Abrí **Client scopes**.
-2. Buscá `multica-mcp`.
-3. Verificá que **Assigned type** es `None`. Si dice `Default` u `Optional`, cambialo a `None`. Si no, cualquier client del realm recibe tokens con `aud = multica-mcp`.
+El scope `multica-mcp` tiene que tener el tipo `None` en la lista del realm. Si tiene `Default` u `Optional`, cualquier client del realm recibe tokens con `aud = multica-mcp`.
+
+1. En el menú de la izquierda del realm, abrí **Client scopes**. No uses la pestaña **Client scopes** del client `multica-mcp-claude`.
+2. Buscá la fila `multica-mcp`.
+3. Leé la columna **Assigned type**.
+4. Si dice `None`, no cambies nada. Es lo esperado: el paso 2 crea el scope con **Type** `None`.
+5. Si dice `Default` u `Optional`, abrí el desplegable de esa columna y elegí `None`.
+
+El valor `None` está sólo en el desplegable de la columna **Assigned type**. No está en estos dos lugares:
+
+- El menú de tres puntos de la fila (**Change type to**) ofrece sólo `Default` y `Optional`.
+- En la pestaña **Client scopes** del client, `multica-mcp` tiene que estar como `Default` (sección 3.5). Eso es correcto. Ahí `None` no existe.
+
+Si el desplegable de la columna no muestra `None`, anotá el valor actual y las opciones que ves, y avisá en el issue.
+
+La ubicación de `None` (sólo en el desplegable de la columna) está **[V 2026-12-09]** en el código de la consola de administración de `idp.mikroways.net`. Los textos de pantalla (**Assigned type**, **Change type to**) son **[I]**.
 
 ## 5. Verificar el token sin hacer login
 
