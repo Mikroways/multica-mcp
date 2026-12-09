@@ -6,7 +6,7 @@
 
 **Architecture:** Un binario con dos listeners. El listener público sirve `/mcp` (Streamable HTTP del SDK, detrás de `auth.RequireBearerToken` y de un middleware de autorización que devuelve `403`) y `/.well-known/oauth-protected-resource`. El listener interno sirve `/healthz`, `/readyz` y `/metrics`. El verificador valida el JWT en forma local con el JWKS del realm.
 
-**Tech Stack:** Go 1.27.5, `github.com/modelcontextprotocol/go-sdk` v1.9.1, `github.com/coreos/go-oidc/v3` (sólo `RemoteKeySet`/`StaticKeySet`), `github.com/go-jose/go-jose/v4`, `github.com/prometheus/client_golang`, Helm 4.2.3.
+**Tech Stack:** Go 1.27.5, `github.com/modelcontextprotocol/go-sdk` v1.9.1, `github.com/go-jose/go-jose/v4`, `github.com/prometheus/client_golang`, Helm 4.2.3.
 
 **Spec:** `docs/superpowers/specs/2026-12-04-multica-mcp-design.md` (§2 a §4, §8, §10, §11). Relevamiento: `docs/api-mapping.md`.
 
@@ -63,7 +63,7 @@
 
 **Interfaces:**
 - Produces:
-  - `type KeySet interface { VerifySignature(ctx context.Context, jwt string) ([]byte, error) }` (lo cumple `*oidc.RemoteKeySet`).
+  - `type KeySet interface { VerifySignature(ctx context.Context, jwt string) ([]byte, error) }` (lo cumple `*oauth.RemoteKeySet`, con límite de lecturas del JWKS).
   - `type Config struct { Issuer string; Audience string; AllowedAZP []string; AllowedAlgs []string; ClockSkew time.Duration }`
   - `func NewVerifier(cfg Config, keys KeySet) (*Verifier, error)`
   - `func (v *Verifier) Verify(ctx context.Context, token string, r *http.Request) (*auth.TokenInfo, error)` — firma de `auth.TokenVerifier`.

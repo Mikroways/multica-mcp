@@ -13,7 +13,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/Mikroways/multica-mcp/internal/config"
@@ -49,9 +48,10 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	// The key set reads the JWKS of the realm when it sees a new key ID.
-	keysCtx := oidc.ClientContext(context.Background(), &http.Client{Timeout: 10 * time.Second})
-	verifier, err := oauth.NewVerifier(cfg.OAuth(httpserver.ClockSkew), oidc.NewRemoteKeySet(keysCtx, cfg.JWKSURL))
+	// The key set reads the JWKS of the realm when it sees a new key ID,
+	// at most once every 30 seconds.
+	keys := oauth.NewRemoteKeySet(cfg.JWKSURL, &http.Client{Timeout: 10 * time.Second}, 30*time.Second)
+	verifier, err := oauth.NewVerifier(cfg.OAuth(httpserver.ClockSkew), keys)
 	if err != nil {
 		return err
 	}

@@ -17,7 +17,7 @@ import (
 )
 
 // KeySet verifies the signature of a JWT and returns its payload.
-// *oidc.RemoteKeySet implements it.
+// *RemoteKeySet implements it.
 type KeySet interface {
 	VerifySignature(ctx context.Context, jwt string) ([]byte, error)
 }
@@ -145,6 +145,10 @@ func (v *Verifier) Verify(ctx context.Context, token string, _ *http.Request) (*
 		return nil, reject("malformed token or algorithm not allowed")
 	}
 	payload, err := v.keys.VerifySignature(ctx, token)
+	if errors.Is(err, ErrKeySetUnavailable) {
+		// An IdP outage is not a bad token: the client must not log in again.
+		return nil, fmt.Errorf("oauth: %w", ErrKeySetUnavailable)
+	}
 	if err != nil {
 		return nil, reject("signature not valid")
 	}

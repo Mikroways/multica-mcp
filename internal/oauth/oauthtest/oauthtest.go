@@ -3,13 +3,13 @@
 package oauthtest
 
 import (
-	"crypto"
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"time"
 
-	"github.com/coreos/go-oidc/v3/oidc"
 	jose "github.com/go-jose/go-jose/v4"
 )
 
@@ -21,9 +21,10 @@ const (
 	Name     = "Ana Pérez"
 )
 
-// Signer signs tokens with one RSA key.
+// Signer signs tokens with one RSA key. KID is the "kid" header of the tokens.
 type Signer struct {
 	Key *rsa.PrivateKey
+	KID string
 }
 
 // NewSigner generates a new RSA key.
@@ -32,12 +33,36 @@ func NewSigner() *Signer {
 	if err != nil {
 		panic(err)
 	}
-	return &Signer{Key: k}
+	return &Signer{Key: k, KID: "test"}
+}
+
+// JWK returns the public key of s as a JWKS entry with use "sig".
+func (s *Signer) JWK() jose.JSONWebKey {
+	return jose.JSONWebKey{Key: &s.Key.PublicKey, KeyID: s.KID, Algorithm: "RS256", Use: "sig"}
+}
+
+// StaticKeySet verifies signatures with fixed public keys.
+type StaticKeySet struct {
+	Keys []*rsa.PublicKey
+}
+
+// VerifySignature implements oauth.KeySet.
+func (k *StaticKeySet) VerifySignature(_ context.Context, jwt string) ([]byte, error) {
+	jws, err := jose.ParseSigned(jwt, []jose.SignatureAlgorithm{jose.RS256, jose.RS384, jose.RS512})
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range k.Keys {
+		if payload, err := jws.Verify(key); err == nil {
+			return payload, nil
+		}
+	}
+	return nil, errors.New("no key verifies the signature")
 }
 
 // KeySet returns a key set that trusts the public key of s.
-func (s *Signer) KeySet() *oidc.StaticKeySet {
-	return &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&s.Key.PublicKey}}
+func (s *Signer) KeySet() *StaticKeySet {
+	return &StaticKeySet{Keys: []*rsa.PublicKey{&s.Key.PublicKey}}
 }
 
 // Claims returns the claims of a valid access token for subject sub.
@@ -66,7 +91,7 @@ func (s *Signer) Sign(alg jose.SignatureAlgorithm, claims map[string]any) string
 		key = []byte("0123456789abcdef0123456789abcdef")
 	}
 	sig, err := jose.NewSigner(jose.SigningKey{Algorithm: alg, Key: key},
-		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", "test"))
+		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", s.KID))
 	if err != nil {
 		panic(err)
 	}
