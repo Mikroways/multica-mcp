@@ -1,0 +1,57 @@
+{{- if .Values.cleanup.enabled }}
+# Removes invalid links and links not used for 90 days, and revokes their PATs.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "multica-mcp.fullname" . }}-cleanup
+  labels:
+    {{- include "multica-mcp.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.cleanup.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            # Not the selector labels of the Service: the Service must not route to this pod.
+            app.kubernetes.io/name: {{ include "multica-mcp.name" . }}-cleanup
+            app.kubernetes.io/instance: {{ .Release.Name }}
+            app.kubernetes.io/component: cleanup
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "multica-mcp.serviceAccountName" . }}
+          automountServiceAccountToken: false
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- toYaml .Values.podSecurityContext | nindent 12 }}
+          containers:
+            - name: cleanup
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              args: ["cleanup"]
+              securityContext:
+                {{- toYaml .Values.securityContext | nindent 16 }}
+              env:
+                {{- include "multica-mcp.env" . | nindent 16 }}
+              volumeMounts:
+                {{- include "multica-mcp.volumeMounts" . | nindent 16 }}
+              resources:
+                {{- toYaml .Values.cleanup.resources | nindent 16 }}
+          volumes:
+            {{- include "multica-mcp.volumes" . | nindent 12 }}
+          {{- with .Values.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+{{- end }}

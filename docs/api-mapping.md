@@ -281,3 +281,20 @@ Todas las rutas de §6.2 a §6.8 llevan `Authorization: Bearer <PAT>` y `X-Works
 | Forma de `GET /api/issues/child-progress` | **I** |
 
 No hice ninguna escritura en Multica. No llamé a `send-code` ni a `verify-code` contra la instancia real, para no enviar códigos a usuarios.
+
+## 10. Validación contra Multica `v0.14.3` (etapa 2)
+
+Producción corre Multica `v0.14.3` (commit `5258ad93a`, verificado en `/health` en LABSMW-183). El test de contrato `internal/linking/contract_test.go` (`./test/contract/run.sh`) levanta esa versión con la imagen `ghcr.io/multica-ai/multica-backend:v0.14.3` fijada por digest y verifica **[V-run]**, el 2026-12-09:
+
+| Endpoint | Resultado |
+|---|---|
+| `GET /health` | Devuelve el commit `5258ad93a`. |
+| `POST /auth/send-code` y `POST /auth/verify-code` | Con el código de desarrollo (`APP_ENV=test`), `verify-code` devuelve un JWT. |
+| `POST /api/tokens` con el JWT | `201` con `id`, `token` (`mul_...`) y `expires_at` a 90 días. |
+| `GET /api/me` con el PAT | Devuelve el email del usuario. |
+| `GET /api/workspaces` con el PAT | Lista vacía para un usuario nuevo; un elemento después de `POST /api/workspaces`. |
+| `POST /api/tokens/current/renew` | Con 90 días por delante: `renewed = false` y el mismo `expires_at`. |
+| `DELETE /api/tokens/{id}` con el JWT o con el mismo PAT | El PAT pasa a dar `401` en `GET /api/me` (sin esperar el cache de 10 min). |
+| Límite de `send-code` por email | Un segundo código para el mismo email necesita esperar 60 s. |
+
+La lectura del código de `v0.14.3` (`server/internal/handler/auth.go`, `personal_access_token.go`) coincide con §3 y §4 para estos endpoints.

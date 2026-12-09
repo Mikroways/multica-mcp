@@ -31,6 +31,94 @@ config:
   logLevel: info
   sessionTimeout: 30m
 
+# Multica API. The server calls it with the PAT of each user.
+multica:
+  apiURL: https://api-multica.mikroways.net
+
+# Keys of the server (design §6.2). They go in a Secret of their own,
+# separate from the database credentials, mounted as files.
+# Generate each key with: openssl rand -base64 32
+# See docs/deploy.md.
+keys:
+  # Name of an existing Secret with the keys encryption_keys,
+  # confirmation_hmac_key and email_hmac_key.
+  existingSecret: ""
+  # Or create the Secret from these values (helmfile + SOPS: never in clear in git).
+  create: false
+  # JSON: {"active":"<id>","keys":{"<id>":"<base64 of 32 bytes>"}}
+  encryptionKeys: ""
+  confirmationHMACKey: ""
+  emailHMACKey: ""
+
+# External Postgres (RDS) with db-operator. The chart has no Postgres of its own.
+database:
+  dbOperator:
+    # Create the Database resource (kinda.rocks/v1beta1) of db-operator.
+    create: false
+    # Name of the DbInstance (RDS) of db-operator. Required with create.
+    instance: ""
+    deletionProtected: true
+    cleanup: false
+  # Secret and ConfigMap with the credentials, in the format of db-operator.
+  # Default with dbOperator.create: <fullname>-db-credentials.
+  secretName: ""
+  configMapName: ""
+  # Keys inside the Secret and the ConfigMap.
+  keys:
+    database: POSTGRES_DB
+    user: POSTGRES_USER
+    password: POSTGRES_PASSWORD
+    host: DB_CONN
+    port: DB_PORT
+  # If set, the host and port are these values, not the ConfigMap.
+  host: ""
+  port: ""
+  # TLS with a verified certificate (sslmode=verify-full).
+  tls:
+    # ConfigMap with the CA bundle of RDS (for example global-bundle.pem from
+    # https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem). Required.
+    caConfigMap: ""
+    caKey: global-bundle.pem
+
+# Job that removes invalid links and links not used for 90 days,
+# and revokes their PATs in Multica (design §5.2).
+cleanup:
+  enabled: true
+  schedule: "17 3 * * *"
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 64Mi
+
+# NetworkPolicy (review B2). Check that the CNI of the cluster applies
+# NetworkPolicy, also for egress, before you enable it.
+networkPolicy:
+  enabled: false
+  # Namespaces that can reach the public port (8080): the ingress controller.
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+  # Namespaces that can reach the internal port (9090): monitoring.
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+  # DNS is always allowed (kube-system, port 53).
+  # Other egress: Keycloak (443), Multica (443) and RDS (5432).
+  # Use the CIDRs of your network when you know them.
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - port: 443
+          protocol: TCP
+        - port: 5432
+          protocol: TCP
+
 serviceAccount:
   create: true
   name: ""
