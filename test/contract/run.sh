@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the contract tests of the linking flow against Multica v0.14.3.
+# Runs the contract tests (linking flow and issue endpoints) against Multica v0.14.3.
 # It needs Docker with Compose, Go and curl. It generates the development
 # code, the JWT secret and the database password of each run, and never
 # writes them to a file.
@@ -28,4 +28,4 @@ curl -fsS "$url/health" >/dev/null
 
 cd "$root"
 MULTICA_CONTRACT_URL="$url" MULTICA_CONTRACT_DEV_CODE="$MULTICA_DEV_VERIFICATION_CODE" \
-  go test -count=1 -tags contract -run Contract -v ./internal/linking/
+  go test -count=1 -tags contract -run Contract -v ./internal/linking/ ./internal/multica/

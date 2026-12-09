@@ -333,12 +333,12 @@ func TestCommentWithMentionAndIdempotencyKey(t *testing.T) {
 
 func TestDuplicateIssue(t *testing.T) {
 	e := newIssueEnv(t, mode{})
-	text, _, st := e.tool(t, "crear_issue", map[string]any{"titulo": "Login"})
+	text, _, st := e.tool(t, "crear_issue", map[string]any{"titulo": "login", "proyecto": "MCP"})
 	contains(t, text, "Ya hay un issue activo con ese título")
 	if st["hecho"] == true {
 		t.Fatal("created a duplicate")
 	}
-	_, _, st = e.tool(t, "crear_issue", map[string]any{"titulo": "Login", "permitir_duplicado": true})
+	_, _, st = e.tool(t, "crear_issue", map[string]any{"titulo": "login", "proyecto": "MCP", "permitir_duplicado": true})
 	if st["hecho"] != true {
 		t.Fatalf("permitir_duplicado: %v", st)
 	}

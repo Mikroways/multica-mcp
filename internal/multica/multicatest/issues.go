@@ -370,7 +370,9 @@ func (s *Server) createIssue(w http.ResponseWriter, r *http.Request, d *director
 	defer s.mu.Unlock()
 	if !in.AllowDuplicate {
 		for _, is := range d.issues {
-			if is.Title == in.Title && is.Status != "done" && is.Status != "cancelled" {
+			// Like Multica: same title (normalized) in the same project.
+			same := strings.EqualFold(strings.Join(strings.Fields(is.Title), " "), strings.Join(strings.Fields(in.Title), " "))
+			if same && is.ProjectID == in.ProjectID && is.Status != "done" && is.Status != "cancelled" {
 				writeJSON(w, http.StatusConflict, map[string]any{"code": "active_duplicate_issue", "error": "duplicate", "issue": issueJSON(is)})
 				return
 			}
