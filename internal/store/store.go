@@ -305,12 +305,14 @@ func (s *Store) ListNotKey(ctx context.Context, keyID string) ([]Link, error) {
 	return s.list(ctx, "list by key", `key_id <> ?`, keyID)
 }
 
-// Recrypt replaces both ciphertexts and the key ID, only if the row still has oldKeyID.
-func (s *Store) Recrypt(ctx context.Context, iss, sub, oldKeyID, newKeyID string, patCT, patIDCT []byte, at time.Time) error {
+// Recrypt replaces both ciphertexts and the key ID, only if the row is still
+// the version old (same key ID and same pat_id_ciphertext). Otherwise it
+// returns ErrConflict (security review B-2).
+func (s *Store) Recrypt(ctx context.Context, old Link, newKeyID string, patCT, patIDCT []byte, at time.Time) error {
 	err := s.exec(ctx, "recrypt", `UPDATE account_links
 		SET key_id = ?, pat_ciphertext = ?, pat_id_ciphertext = ?, updated_at = ?
-		WHERE keycloak_iss = ? AND keycloak_sub = ? AND key_id = ?`,
-		newKeyID, patCT, patIDCT, s.t(at), iss, sub, oldKeyID)
+		WHERE keycloak_iss = ? AND keycloak_sub = ? AND key_id = ? AND pat_id_ciphertext = ?`,
+		newKeyID, patCT, patIDCT, s.t(at), old.Issuer, old.Subject, old.KeyID, old.PATIDCiphertext)
 	if errors.Is(err, ErrNotFound) {
 		return ErrConflict
 	}

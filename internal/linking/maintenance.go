@@ -106,7 +106,7 @@ func (s *Service) recrypt(ctx context.Context, l store.Link) (store.Link, error)
 	if err := s.seal(&n, pat, patID); err != nil {
 		return l, err
 	}
-	err := s.st.Recrypt(ctx, l.Issuer, l.Subject, l.KeyID, n.KeyID, n.PATCiphertext, n.PATIDCiphertext, s.cfg.Now())
+	err := s.st.Recrypt(ctx, l, n.KeyID, n.PATCiphertext, n.PATIDCiphertext, s.cfg.Now())
 	if errors.Is(err, store.ErrConflict) {
 		return l, err
 	}
