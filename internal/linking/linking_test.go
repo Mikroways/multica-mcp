@@ -292,4 +292,4 @@ func TestLogsHaveNoSecrets(t *testing.T) {
 }
 
 // methodsWithIdentity are the methods that take an oauth.Identity.
-var methodsWithIdentity = []string{"StartLink", "ConfirmCode", "Status"}
+var methodsWithIdentity = []string{"StartLink", "ConfirmCode", "Status", "Unlink", "WithPAT"}

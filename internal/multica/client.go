@@ -65,7 +65,11 @@ type Client struct {
 }
 
 // New returns a client for the API at baseURL (for example https://api-multica.mikroways.net).
+// With hc nil, it uses a client with a timeout of 15 s.
 func New(baseURL string, hc *http.Client, version string) *Client {
+	if hc == nil {
+		hc = &http.Client{Timeout: 15 * time.Second}
+	}
 	return &Client{base: strings.TrimSuffix(baseURL, "/"), hc: hc, version: version}
 }
 
