@@ -1,0 +1,35 @@
+{{- include "multica-mcp.validateContainerConfigs" . -}}
+{{- $cronjobContainers := dict -}}
+{{- range $cronjobName, $cronjobValues := .Values.cronjobs }}
+{{- range $i, $container := $cronjobValues.containers }}
+  {{- $_ := set $cronjobContainers $i (deepCopy $container) -}}
+{{- end -}}
+{{- end -}}
+{{- $jobContainers := dict -}}
+{{- range $jobName, $jobValues := .Values.jobs }}
+{{- range $i, $container := $jobValues.containers }}
+  {{- $_ := set $jobContainers $i (deepCopy $container) -}}
+{{- end -}}
+{{- end -}}
+{{- $extraDeploymentContainers := dict -}}
+{{- range $deploymentName, $deploymentValues := .Values.extraDeployments }}
+{{- range $i, $container := $deploymentValues.containers }}
+  {{- $_ := set $extraDeploymentContainers $i (deepCopy $container) -}}
+{{- end -}}
+{{- end -}}
+{{- range $i, $container := (merge $jobContainers $cronjobContainers $extraDeploymentContainers .Values.containers ) }}
+{{- if and $container.config $container.config.env }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "multica-mcp.containerObjectName" (dict "root" $ "container" $i) }}
+  labels:
+    {{- include "multica-mcp.labels" $ | nindent 4 }}
+  {{- with $container.config.envAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}    
+data: {{- tpl (( default dict $container.config.env ) | toYaml) . | nindent 2 }}
+{{- end }}
+{{- end }}

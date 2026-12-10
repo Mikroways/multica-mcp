@@ -1,0 +1,75 @@
+{{- $configSHA := include (print $.Template.BasePath "/configmap.yaml") . | sha256sum  -}}
+{{- $secretSHA := include (print $.Template.BasePath "/secret.yaml") . | sha256sum -}}
+{{ range $deploymentName, $deploymentValues := .Values.extraDeployments }}
+{{- $volumesHolder := dict }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "multica-mcp.deploymentName" (dict "root" $ "deployment" $deploymentName) }}
+  labels:
+    {{- include "multica-mcp.labels" $ | nindent 4 }}
+spec:
+  {{- if not ( and $deploymentValues.autoscaling $deploymentValues.autoscaling.enabled ) }}
+  replicas: {{ default 1 $deploymentValues.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "multica-mcp.extraDeploymentSelectorLabels" (dict "root" $ "deployment" $deploymentName) | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ $configSHA }}
+        checksum/secret: {{ $secretSHA }}
+      {{- with $deploymentValues.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "multica-mcp.extraDeploymentSelectorLabels" (dict "root" $ "deployment" $deploymentName) | nindent 8 }}
+    spec:
+      {{- with (default $.Values.imagePullSecrets $deploymentValues.imagePullSecrets) }}
+      imagePullSecrets:
+        {{- tpl (toYaml .) $ | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "multica-mcp.serviceAccountName" $ }}
+      automountServiceAccountToken: {{ $.Values.serviceAccount.automount }}
+      securityContext:
+        {{- include "multica-mcp.overrideKeys" (dict "base" $.Values.podSecurityContext "override" $deploymentValues.podSecurityContext) | nindent 8 }}
+      {{- with $deploymentValues.initContainers }}
+      initContainers:
+        {{- include "multica-mcp.initContainers" (dict "root" $ "initContainers" .) | nindent 8 }}
+      {{- end }}
+      containers:
+      {{- range $i, $container := $deploymentValues.containers }}
+      - {{- include "multica-mcp.containerManifest" (dict "root" $ "containerName" $i "container" $container "objectDescription" "Extra Deployment" "objectName"  (include "multica-mcp.deploymentName" (dict "root" $ "deployment" $deploymentName)) "volumesHolder" $volumesHolder ) | nindent  10 }}
+      {{- end }}
+      {{- with $deploymentValues.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $deploymentValues.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $deploymentValues.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- $podMountsTmp := include "multica-mcp.podMountsTmp" (dict "root" $ "containers" $deploymentValues.containers "initContainers" $deploymentValues.initContainers) }}
+      {{- if or $volumesHolder $podMountsTmp $deploymentValues.extraVolumes }}
+      volumes:
+        {{- range $containers, $persistence := $volumesHolder }}
+        {{- range $volName, $volSpec := $persistence }}
+        - name: {{ $volName }}
+          persistentVolumeClaim:
+            claimName: {{ include "multica-mcp.pvcName" (dict "root" $ "volumeName" $volName "volumeSpec" $volSpec) }}
+        {{- end }}
+        {{- end }}
+        {{- if $podMountsTmp }}
+        {{- include "multica-mcp.tmpVolume" (dict "root" $ "volumesHolder" $volumesHolder "extraVolumes" $deploymentValues.extraVolumes "objectDescription" "Deployment" "objectName" (include "multica-mcp.deploymentName" (dict "root" $ "deployment" $deploymentName))) | nindent 8 }}
+        {{- end }}
+        {{- range $deploymentValues.extraVolumes }}
+        - {{ toYaml . | nindent 10 }}
+        {{- end }}
+      {{- end }}
+{{- end }}

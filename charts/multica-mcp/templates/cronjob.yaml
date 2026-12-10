@@ -1,0 +1,88 @@
+{{ range $cronjobName, $cronjobValues := .Values.cronjobs }}
+{{- $volumesHolder := dict }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "multica-mcp.cronjobName" (dict "root" $ "cronjob" $cronjobName) }}
+  labels:
+    {{- include "multica-mcp.labels" $ | nindent 4 }}
+  {{- with $cronjobValues.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  schedule: {{ required (printf "cronjob %s requires schedule to be defined" $cronjobName) $cronjobValues.schedule | quote}}
+  suspend: {{ default "false" $cronjobValues.suspend }}
+  {{- with $cronjobValues.startingDeadlineSeconds }}
+  startingDeadlineSeconds: {{ . }}
+  {{- end }}
+  {{- with $cronjobValues.concurrencyPolicy }}
+  concurrencyPolicy: {{ . }}
+  {{- end }}
+  {{- with $cronjobValues.successfulJobsHistoryLimit }}
+  successfulJobsHistoryLimit: {{ . }}
+  {{- end }}
+  {{- with $cronjobValues.failedJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ . }}
+  {{- end }}
+  {{- with $cronjobValues.timeZone }}
+  timeZone: {{ . }}
+  {{- end }}
+  jobTemplate:
+    spec:
+      {{- with $cronjobValues.backoffLimit }}
+      backoffLimit: {{ . }}
+      {{- end }}
+      {{- with $cronjobValues.ttlSecondsAfterFinished }}
+      ttlSecondsAfterFinished: {{ . }}
+      {{- end }}
+      template:
+        spec:
+          restartPolicy: {{ default "Never" $cronjobValues.restartPolicy }}
+          {{- with (default $.Values.imagePullSecrets $cronjobValues.imagePullSecrets) }}
+          imagePullSecrets:
+            {{- tpl (toYaml .) $ | nindent 12 }}
+          {{- end }}
+          serviceAccountName: {{ include "multica-mcp.serviceAccountName" $ }}
+          automountServiceAccountToken: {{ $.Values.serviceAccount.automount }}
+          securityContext:
+            {{- include "multica-mcp.overrideKeys" (dict "base" $.Values.podSecurityContext "override" $cronjobValues.podSecurityContext) | nindent 12 }}
+          {{- with $cronjobValues.initContainers }}
+          initContainers:
+            {{- include "multica-mcp.initContainers" (dict "root" $ "initContainers" .) | nindent 12 }}
+          {{- end }}
+          containers:
+          {{- range $i, $container := (required (printf "cronjob %s must define .containers dictionary" $cronjobName) $cronjobValues.containers) }}
+            - {{- include "multica-mcp.containerManifest" (dict "root" $ "containerName" $i "container" $container "objectDescription" "Cronjob" "objectName" (include "multica-mcp.cronjobName" (dict "root" $ "cronjob" $cronjobName)) "volumesHolder" $volumesHolder ) | nindent  14 }}
+          {{- end }}
+          {{- with $cronjobValues.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $cronjobValues.affinity }}
+          affinity:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $cronjobValues.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- $podMountsTmp := include "multica-mcp.podMountsTmp" (dict "root" $ "containers" $cronjobValues.containers "initContainers" $cronjobValues.initContainers) }}
+          {{- if or $volumesHolder $podMountsTmp $cronjobValues.extraVolumes }}
+          volumes:
+            {{- range $containers, $persistence := $volumesHolder }}
+            {{- range $volName, $volSpec := $persistence }}
+            - name: {{ $volName }}
+              persistentVolumeClaim:
+                claimName: {{ include "multica-mcp.pvcName" (dict "root" $ "volumeName" $volName "volumeSpec" $volSpec) }}
+            {{- end }}
+            {{- end }}
+            {{- if $podMountsTmp }}
+            {{- include "multica-mcp.tmpVolume" (dict "root" $ "volumesHolder" $volumesHolder "extraVolumes" $cronjobValues.extraVolumes "objectDescription" "CronJob" "objectName" (include "multica-mcp.cronjobName" (dict "root" $ "cronjob" $cronjobName))) | nindent 12 }}
+            {{- end }}
+            {{- range $cronjobValues.extraVolumes }}
+            - {{ toYaml . | nindent 14 }}
+            {{- end }}
+          {{- end }}
+{{- end }}

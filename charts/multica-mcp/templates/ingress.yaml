@@ -1,12 +1,21 @@
-{{- if .Values.ingress.enabled }}
-{{- $host := required "ingress.host is required when ingress.enabled is true" .Values.ingress.host }}
-{{- $fullname := include "multica-mcp.fullname" . }}
-# The Ingress publishes only /mcp and /.well-known/oauth-protected-resource.
-# /healthz, /readyz and /metrics stay inside the cluster (port "internal").
+{{- if .Values.ingress.enabled -}}
+{{- $fullName := include "multica-mcp.fullname" . -}}
+{{- $svcPort := include "multica-mcp.servicePort" . -}}
+{{- if and .Values.ingress.className (not (semverCompare ">=1.18-0" .Capabilities.KubeVersion.GitVersion)) }}
+  {{- if not (hasKey .Values.ingress.annotations "kubernetes.io/ingress.class") }}
+  {{- $_ := set .Values.ingress.annotations "kubernetes.io/ingress.class" .Values.ingress.className}}
+  {{- end }}
+{{- end }}
+{{- if semverCompare ">=1.19-0" .Capabilities.KubeVersion.GitVersion -}}
 apiVersion: networking.k8s.io/v1
+{{- else if semverCompare ">=1.14-0" .Capabilities.KubeVersion.GitVersion -}}
+apiVersion: networking.k8s.io/v1beta1
+{{- else -}}
+apiVersion: extensions/v1beta1
+{{- end }}
 kind: Ingress
 metadata:
-  name: {{ $fullname }}
+  name: {{ $fullName }}
   labels:
     {{- include "multica-mcp.labels" . | nindent 4 }}
   {{- with .Values.ingress.annotations }}
@@ -14,31 +23,39 @@ metadata:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:
-  {{- with .Values.ingress.className }}
-  ingressClassName: {{ . }}
+  {{- if and .Values.ingress.className (semverCompare ">=1.18-0" .Capabilities.KubeVersion.GitVersion) }}
+  ingressClassName: {{ .Values.ingress.className }}
   {{- end }}
-  {{- if .Values.ingress.tls.enabled }}
+  {{- if .Values.ingress.tls }}
   tls:
+    {{- range .Values.ingress.tls }}
     - hosts:
-        - {{ $host | quote }}
-      secretName: {{ .Values.ingress.tls.secretName | default (printf "%s-tls" $fullname) }}
+        {{- range .hosts }}
+        - {{ ( tpl . $) | quote }}
+        {{- end }}
+      secretName: {{ tpl .secretName $ }}
+    {{- end }}
   {{- end }}
   rules:
-    - host: {{ $host | quote }}
+    {{- range .Values.ingress.hosts }}
+    - host: {{ tpl .host $ | quote }}
       http:
         paths:
-          - path: /mcp
-            pathType: Exact
+          {{- range .paths }}
+          - path: {{ tpl .path $ | quote }}
+            {{- if and .pathType (semverCompare ">=1.18-0" $.Capabilities.KubeVersion.GitVersion) }}
+            pathType: {{ tpl .pathType $ | quote }}
+            {{- end }}
             backend:
+              {{- if semverCompare ">=1.19-0" $.Capabilities.KubeVersion.GitVersion }}
               service:
-                name: {{ $fullname }}
+                name: {{ $fullName }}
                 port:
-                  name: http
-          - path: /.well-known/oauth-protected-resource
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ $fullname }}
-                port:
-                  name: http
+                  number: {{ $svcPort }}
+              {{- else }}
+              serviceName: {{ $fullName }}
+              servicePort: {{ $svcPort }}
+              {{- end }}
+          {{- end }}
+    {{- end }}
 {{- end }}
