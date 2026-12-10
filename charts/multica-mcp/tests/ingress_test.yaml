@@ -102,6 +102,55 @@ tests:
       - failedTemplate:
           errorPattern: ingress.tls has no entry for the host mcp.example.com
 
+  - it: fails when a TLS entry has no secretName (the controller would use its default certificate)
+    template: templates/validate.yaml
+    set:
+      ingress.enabled: true
+      ingress.hosts:
+        - host: mcp.example.com
+          paths:
+            - path: /mcp
+              pathType: Exact
+      ingress.tls:
+        - hosts:
+            - mcp.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: ingress.tls\[0\].secretName is required
+
+  - it: fails when a TLS entry has an empty secretName
+    template: templates/validate.yaml
+    set:
+      ingress.enabled: true
+      ingress.hosts:
+        - host: mcp.example.com
+          paths:
+            - path: /mcp
+              pathType: Exact
+      ingress.tls:
+        - secretName: ""
+          hosts:
+            - mcp.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: ingress.tls\[0\].secretName is required
+
+  - it: passes with a TLS entry with secretName for every host
+    template: templates/validate.yaml
+    set:
+      ingress.enabled: true
+      ingress.hosts:
+        - host: mcp.example.com
+          paths:
+            - path: /mcp
+              pathType: Exact
+      ingress.tls:
+        - secretName: mcp-tls
+          hosts:
+            - mcp.example.com
+    asserts:
+      - notFailedTemplate: {}
+
   - it: without ingress, TLS is not required
     template: templates/validate.yaml
     set:

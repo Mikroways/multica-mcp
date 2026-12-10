@@ -30,6 +30,10 @@ tests:
       - equal:
           path: spec.jobTemplate.spec.backoffLimit
           value: 1
+      # A hung Job must not block the next runs (concurrencyPolicy: Forbid).
+      - equal:
+          path: spec.jobTemplate.spec.activeDeadlineSeconds
+          value: 1800
       - equal:
           path: spec.jobTemplate.spec.template.spec.restartPolicy
           value: Never
@@ -77,6 +81,14 @@ tests:
           path: spec.jobTemplate.spec.template.spec.containers[0].resources.requests.memory
       - exists:
           path: spec.jobTemplate.spec.template.spec.containers[0].resources.limits.memory
+
+  - it: activeDeadlineSeconds can be changed
+    set:
+      cronjobs.cleanup.activeDeadlineSeconds: 600
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.activeDeadlineSeconds
+          value: 600
 
   - it: can be suspended
     set:

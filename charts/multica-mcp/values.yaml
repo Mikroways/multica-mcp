@@ -89,7 +89,8 @@ containers:
       # requires to be quoted** when is not a string.
       # @default -- See values.yaml
       env:
-        # Public URL of the MCP endpoint. Required. It must end in /mcp.
+        # Public URL of the MCP endpoint. Required. It must start with
+        # https:// and end in /mcp.
         MCP_RESOURCE_URL: ""
         OIDC_ISSUER: https://idp.mikroways.net/auth/realms/mikroways
         # Default: <issuer>/protocol/openid-connect/certs
@@ -314,8 +315,10 @@ ingress:
 
   # -- Array of objects, specifying `secretName:` and `hosts:`. The last is
   # an array of domains. Allows gotpl expressions. Required with
-  # `ingress.enabled`: every host of `ingress.hosts` needs an entry, or the
-  # chart fails. The MCP is published only with TLS.
+  # `ingress.enabled`: every host of `ingress.hosts` needs an entry with a
+  # `secretName`, or the chart fails. The MCP is published only with TLS.
+  # Write the exact host, also with a wildcard certificate: the chart compares
+  # the hosts as text and does not accept `*.domain`.
   tls: []
   #  - secretName: multica-mcp-tls
   #    hosts:
@@ -436,6 +439,11 @@ cronjobs:
     successfulJobsHistoryLimit: 1
     failedJobsHistoryLimit: 3
     backoffLimit: 1
+    # Maximum duration of each Job, in seconds (change made to the starter).
+    # With concurrencyPolicy Forbid, a hung Job blocks the next runs, and the
+    # PATs of unused links are not revoked. Each call to Multica has a timeout
+    # of 15 s.
+    activeDeadlineSeconds: 1800
     containers:
       cleanup:
         # Image of the server (main image).

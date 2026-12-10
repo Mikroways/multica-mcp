@@ -413,7 +413,7 @@ El chart `0.3.0` sale del starter `multiple-containers` de mw-helm-starter. Camb
 
 | Clave en `0.2.0` | Clave en `0.3.0` |
 |---|---|
-| `config.resourceURL` | `containers.app.config.env.MCP_RESOURCE_URL` |
+| `config.resourceURL` | `containers.app.config.env.MCP_RESOURCE_URL`. Tiene que empezar con `https://`: si no, el chart falla. |
 | `config.oidc.issuer` | `containers.app.config.env.OIDC_ISSUER` |
 | `config.oidc.jwksURL` | `containers.app.config.env.OIDC_JWKS_URL` |
 | `config.oidc.audience` | `containers.app.config.env.OIDC_AUDIENCE` |
@@ -432,10 +432,11 @@ El chart `0.3.0` sale del starter `multiple-containers` de mw-helm-starter. Camb
 | `service.port` | `service.ports[0].port` y `service.servicePort` |
 | `service.internalPort` | `service.ports[1].port` |
 | `ingress.host` | `ingress.hosts[0].host` |
-| `ingress.tls.enabled`, `ingress.tls.secretName` | `ingress.tls` (lista con `secretName` y `hosts`). En `0.2.0` el TLS estaba activo por defecto, con el Secret `<release>-multica-mcp-tls`. En `0.3.0` la lista está vacía por defecto: escribila. Con `ingress.enabled: true` y sin una entrada para cada host, el chart falla. |
+| `ingress.tls.enabled`, `ingress.tls.secretName` | `ingress.tls` (lista con `secretName` y `hosts`). En `0.2.0` el TLS estaba activo por defecto, con el Secret `<release>-multica-mcp-tls`. En `0.3.0` la lista está vacía por defecto: escribila. Con `ingress.enabled: true`, el chart falla sin una entrada con `secretName` para cada host. |
 | `cleanup.enabled: false` | `cronjobs.cleanup.suspend: true` |
 | `cleanup.schedule` | `cronjobs.cleanup.schedule` |
 | `cleanup.resources` | `cronjobs.cleanup.containers.cleanup.resources` |
+| No existía | `cronjobs.cleanup.activeDeadlineSeconds` (por defecto `1800`): duración máxima de cada Job de limpieza. |
 | `keys.*` | Sin cambio |
 | `database.*` | Sin cambio |
 | `networkPolicy.*` | Sin cambio |

@@ -37,6 +37,10 @@ spec:
       {{- with $cronjobValues.ttlSecondsAfterFinished }}
       ttlSecondsAfterFinished: {{ . }}
       {{- end }}
+      {{- /* multica-mcp: maximum duration of each Job. */}}
+      {{- with $cronjobValues.activeDeadlineSeconds }}
+      activeDeadlineSeconds: {{ . }}
+      {{- end }}
       template:
         metadata:
           # multica-mcp: labels for the NetworkPolicy. Not the selector of the

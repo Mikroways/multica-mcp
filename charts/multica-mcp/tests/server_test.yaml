@@ -173,6 +173,48 @@ tests:
       - failedTemplate:
           errorPattern: containers.app.config.env.MCP_RESOURCE_URL is required
 
+  - it: fails when MCP_RESOURCE_URL does not use https, without Ingress
+    template: templates/validate.yaml
+    set:
+      containers.app.config.env.MCP_RESOURCE_URL: http://mcp.example.com/mcp
+    asserts:
+      - failedTemplate:
+          errorPattern: containers.app.config.env.MCP_RESOURCE_URL must start with https://
+
+  - it: fails when MCP_RESOURCE_URL does not use https, with an Ingress with TLS
+    template: templates/validate.yaml
+    set:
+      containers.app.config.env.MCP_RESOURCE_URL: http://mcp.example.com/mcp
+      ingress.enabled: true
+      ingress.hosts:
+        - host: mcp.example.com
+          paths:
+            - path: /mcp
+              pathType: Exact
+      ingress.tls:
+        - secretName: mcp-tls
+          hosts:
+            - mcp.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: containers.app.config.env.MCP_RESOURCE_URL must start with https://
+
+  - it: fails when MCP_RESOURCE_URL does not use https, with httpRoute
+    template: templates/validate.yaml
+    set:
+      containers.app.config.env.MCP_RESOURCE_URL: http://mcp.example.com/mcp
+      httpRoute.enabled: true
+      httpRoute.hostnames:
+        - mcp.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: containers.app.config.env.MCP_RESOURCE_URL must start with https://
+
+  - it: passes with an https MCP_RESOURCE_URL
+    template: templates/validate.yaml
+    asserts:
+      - notFailedTemplate: {}
+
   - it: fails without MULTICA_API_URL
     template: templates/validate.yaml
     set:

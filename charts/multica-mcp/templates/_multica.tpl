@@ -84,6 +84,11 @@ Checks of the values. They run from templates/validate.yaml, before any object.
 {{- if not (get $env "MCP_RESOURCE_URL") }}
 {{- fail "containers.app.config.env.MCP_RESOURCE_URL is required (public URL ending in /mcp)" }}
 {{- end }}
+{{- /* With or without Ingress: with a Gateway (httpRoute), the TLS is in the
+listener and the chart does not see it. */}}
+{{- if not (hasPrefix "https://" (toString (get $env "MCP_RESOURCE_URL"))) }}
+{{- fail "containers.app.config.env.MCP_RESOURCE_URL must start with https://: the MCP is published only with TLS" }}
+{{- end }}
 {{- if not (get $env "MULTICA_API_URL") }}
 {{- fail "containers.app.config.env.MULTICA_API_URL is required" }}
 {{- end }}
@@ -107,8 +112,11 @@ Checks of the values. They run from templates/validate.yaml, before any object.
 {{- fail "ingress.tls is required when ingress.enabled is true: the MCP is published only with TLS" }}
 {{- end }}
 {{- $tlsHosts := list }}
-{{- range .Values.ingress.tls }}
-{{- range .hosts }}
+{{- range $i, $tls := .Values.ingress.tls }}
+{{- if not $tls.secretName }}
+{{- fail (printf "ingress.tls[%d].secretName is required: without it, the controller uses its default certificate" $i) }}
+{{- end }}
+{{- range $tls.hosts }}
 {{- $tlsHosts = append $tlsHosts (tpl (toString .) $) }}
 {{- end }}
 {{- end }}
