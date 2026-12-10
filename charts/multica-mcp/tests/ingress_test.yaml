@@ -1,26 +1,91 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/helm-unittest/helm-unittest/main/schema/helm-testsuite.json
-suite: Test Ingress service port
-templates:
-  - ingress.yaml
+suite: Ingress
+release:
+  name: mcp
 values:
-  - values/ingress.yaml
+  - values/required.yaml
+templates:
+  - templates/ingress.yaml
+  - templates/validate.yaml
 tests:
-  - it: Should target servicePort when it is one of service.ports
-    set:
-      service.servicePort: 8080
+  - it: is disabled by default
+    template: templates/ingress.yaml
     asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: publishes only /mcp and the protected resource metadata, on the public port
+    set:
+      ingress.enabled: true
+      ingress.className: nginx
+      # A list replaces the default list: write the paths again.
+      ingress.hosts:
+        - host: mcp.example.com
+          paths:
+            - path: /mcp
+              pathType: Exact
+            - path: /.well-known/oauth-protected-resource
+              pathType: Prefix
+      ingress.tls:
+        - secretName: mcp-tls
+          hosts:
+            - mcp.example.com
+    template: templates/ingress.yaml
+    asserts:
+      - isKind:
+          of: Ingress
       - equal:
-          path: spec.rules[0].http.paths[0].backend.service.port.number
-          value: 8080
-  - it: Should fail when servicePort is not one of service.ports
+          path: spec.ingressClassName
+          value: nginx
+      - equal:
+          path: spec.rules
+          value:
+            - host: mcp.example.com
+              http:
+                paths:
+                  - path: /mcp
+                    pathType: Exact
+                    backend:
+                      service:
+                        name: mcp-multica-mcp
+                        port:
+                          number: 8080
+                  - path: /.well-known/oauth-protected-resource
+                    pathType: Prefix
+                    backend:
+                      service:
+                        name: mcp-multica-mcp
+                        port:
+                          number: 8080
+      - equal:
+          path: spec.tls
+          value:
+            - hosts:
+                - mcp.example.com
+              secretName: mcp-tls
+
+  - it: fails without a host (an empty host accepts every host)
+    template: templates/validate.yaml
     set:
-      service.servicePort: 9090
+      ingress.enabled: true
     asserts:
       - failedTemplate:
-          errorPattern: "service.servicePort \\(9090\\) must be one of the ports in service.ports \\(8080, 4430\\)"
-  - it: Should fail when there is no Service
+          errorPattern: ingress.hosts\[0\].host is required
+
+  - it: fails without paths (--set ingress.hosts[0].host replaces the whole element)
+    template: templates/validate.yaml
     set:
-      service.ports: []
+      ingress.enabled: true
+      ingress.hosts:
+        - host: mcp.example.com
     asserts:
       - failedTemplate:
-          errorPattern: "service.ports is empty"
+          errorPattern: ingress.hosts\[0\].paths is required
+
+  - it: fails without hosts
+    template: templates/validate.yaml
+    set:
+      ingress.enabled: true
+      ingress.hosts: []
+    asserts:
+      - failedTemplate:
+          errorPattern: ingress.hosts is required

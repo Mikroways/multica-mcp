@@ -1,0 +1,43 @@
+{{- if .Values.networkPolicy.enabled }}
+# Review B2: only the ingress controller reaches the public port, only
+# monitoring reaches the internal port, and the egress is limited.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "multica-mcp.fullname" . }}
+  labels:
+    {{- include "multica-mcp.labels" . | nindent 4 }}
+spec:
+  # Selects the server and the cleanup job: both pods have these labels.
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "multica-mcp.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        {{- toYaml .Values.networkPolicy.ingressFrom | nindent 8 }}
+      ports:
+        - port: 8080
+          protocol: TCP
+    - from:
+        {{- toYaml .Values.networkPolicy.metricsFrom | nindent 8 }}
+      ports:
+        - port: 9090
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    {{- with .Values.networkPolicy.egress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}

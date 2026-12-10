@@ -1,0 +1,106 @@
+{{/*
+Helpers of multica-mcp. They are not part of mw-helm-starter: _helpers.tpl
+keeps the starter helpers only.
+*/}}
+
+{{/* Name of the Secret with the keys of the server. */}}
+{{- define "multica-mcp.keysSecretName" -}}
+{{- if .Values.keys.create -}}
+{{- printf "%s-keys" (include "multica-mcp.fullname" .) -}}
+{{- else -}}
+{{- required "keys.existingSecret is required (or keys.create=true)" .Values.keys.existingSecret -}}
+{{- end -}}
+{{- end }}
+
+{{/* Name of the Secret with the database credentials. */}}
+{{- define "multica-mcp.dbSecretName" -}}
+{{- if .Values.database.secretName -}}
+{{- .Values.database.secretName -}}
+{{- else if .Values.database.dbOperator.create -}}
+{{- printf "%s-db-credentials" (include "multica-mcp.fullname" .) -}}
+{{- else -}}
+{{- required "database.secretName is required (or database.dbOperator.create=true)" "" -}}
+{{- end -}}
+{{- end }}
+
+{{/* Name of the ConfigMap with the database host and port. */}}
+{{- define "multica-mcp.dbConfigMapName" -}}
+{{- .Values.database.configMapName | default (include "multica-mcp.dbSecretName" .) -}}
+{{- end }}
+
+{{/* Name of the ConfigMap with the CA bundle of RDS. */}}
+{{- define "multica-mcp.dbCAConfigMapName" -}}
+{{- required "database.tls.caConfigMap is required (CA bundle of RDS, for sslmode=verify-full)" .Values.database.tls.caConfigMap -}}
+{{- end }}
+
+{{/*
+Database connection of the server and of the cleanup job: a YAML list of
+environment variables, from the Secret and the ConfigMap of db-operator.
+The password is never in a value of the chart.
+*/}}
+{{- define "multica-mcp.databaseEnv" -}}
+{{- if .Values.database.host }}
+- name: PGHOST
+  value: {{ .Values.database.host | quote }}
+{{- else }}
+- name: PGHOST
+  valueFrom:
+    configMapKeyRef:
+      name: {{ include "multica-mcp.dbConfigMapName" . }}
+      key: {{ .Values.database.keys.host }}
+{{- end }}
+{{- if .Values.database.port }}
+- name: PGPORT
+  value: {{ .Values.database.port | quote }}
+{{- else }}
+- name: PGPORT
+  valueFrom:
+    configMapKeyRef:
+      name: {{ include "multica-mcp.dbConfigMapName" . }}
+      key: {{ .Values.database.keys.port }}
+{{- end }}
+- name: PGDATABASE
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "multica-mcp.dbSecretName" . }}
+      key: {{ .Values.database.keys.database }}
+- name: PGUSER
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "multica-mcp.dbSecretName" . }}
+      key: {{ .Values.database.keys.user }}
+- name: PGPASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "multica-mcp.dbSecretName" . }}
+      key: {{ .Values.database.keys.password }}
+{{- end }}
+
+{{/*
+Checks of the values. They run from templates/validate.yaml, before any object.
+*/}}
+{{- define "multica-mcp.validate" -}}
+{{- $env := dig "app" "config" "env" dict (default dict .Values.containers) -}}
+{{- if not (get $env "MCP_RESOURCE_URL") }}
+{{- fail "containers.app.config.env.MCP_RESOURCE_URL is required (public URL ending in /mcp)" }}
+{{- end }}
+{{- if not (get $env "MULTICA_API_URL") }}
+{{- fail "containers.app.config.env.MULTICA_API_URL is required" }}
+{{- end }}
+{{- if .Values.autoscaling.enabled }}
+{{- fail "autoscaling.enabled is not supported: the MCP sessions live in memory, keep one replica" }}
+{{- end }}
+{{- if .Values.ingress.enabled }}
+{{- if not .Values.ingress.hosts }}
+{{- fail "ingress.hosts is required when ingress.enabled is true" }}
+{{- end }}
+{{- range $i, $host := .Values.ingress.hosts }}
+{{- if not (tpl (toString $host.host) $) }}
+{{- fail (printf "ingress.hosts[%d].host is required: an empty host accepts every host" $i) }}
+{{- end }}
+{{- if not $host.paths }}
+{{- fail (printf "ingress.hosts[%d].paths is required: write /mcp and /.well-known/oauth-protected-resource (see docs/deploy.md section 3.8)" $i) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

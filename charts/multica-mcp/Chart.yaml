@@ -1,6 +1,12 @@
 apiVersion: v2
-appVersion: 0.1.0
-description: A Helm chart for Kubernetes
 name: multica-mcp
+description: Servidor MCP remoto para Multica, con OAuth de Keycloak.
+# Created with mw-helm-starter/multiple-containers, commit
+# 916cc8ebe2e53d16765bec968f6320848c43ccd6. The changes to the starter
+# templates are listed in charts/multica-mcp/README.md.
 type: application
-version: 0.1.0
+version: 0.3.0
+appVersion: "0.3.0"
+home: https://github.com/Mikroways/multica-mcp
+sources:
+  - https://github.com/Mikroways/multica-mcp

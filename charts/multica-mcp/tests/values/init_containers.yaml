@@ -1,8 +1,0 @@
-initContainers:
-  - name: init-myservice
-    image: busybox:1.37
-    imagePullPolicy: IfNotPresent
-    env:
-      - name: SERVICE
-        value: myservice
-    command: ['sh', '-c', 'echo Initializing $SERVICE']

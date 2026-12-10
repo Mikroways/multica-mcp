@@ -7,11 +7,15 @@ securityContext:
 {{- include "multica-mcp.overrideKeys" (dict "base" .root.Values.containerSecurityContext "override" .container.securityContext) | nindent 2 }}
 image: "{{ (.container.image | default dict).repository | default (.root.Values.image.repository) }}:{{ (.container.image| default dict).tag | default (.root.Values.image.tag | default .root.Chart.AppVersion) }}"
 imagePullPolicy: {{ (.container.image | default dict).pullPolicy | default (.root.Values.image.pullPolicy)  }}
-{{- if .container.env }}
+{{- if or .container.env .container.extraEnv }}
 env:
 {{- range $key, $val := .container.env }}
   - name: {{ $key }}
     value: {{ tpl $val $.root | quote }}
+{{- end }}
+{{- /* multica-mcp: extraEnv, a YAML list rendered with tpl (valueFrom). */}}
+{{- with .container.extraEnv }}
+{{- tpl . $.root | nindent 2 }}
 {{- end }}
 {{- end }}
 {{- if or (and .container.config (or .container.config.env .container.config.secretEnv)) .container.extraEnvFrom }}

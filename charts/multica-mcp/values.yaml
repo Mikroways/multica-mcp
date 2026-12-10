@@ -1,43 +1,35 @@
 # Default values for multica-mcp.
-# This is a YAML-formatted file.
-# Declare variables to be passed into your templates.
+# Created with mw-helm-starter/multiple-containers. The keys of the starter keep
+# their meaning; the keys of multica-mcp are at the end of this file.
+# Migration from the chart 0.2.0: docs/deploy.md, section 8.
 
-# -- Fixed scale used when autoscaling is disabled
+# -- Fixed scale used when autoscaling is disabled.
+# Sessions of MCP Streamable HTTP live in memory. Keep one replica.
+# The local limits are per replica (security review N-a):
+#   - send-code: 1 per user every 60 s, and 4 per minute in total;
+#   - verify-code (confirmar_codigo): 3 per user per minute, and 15 per minute in total.
+# Multica limits send-code to 5 and verify-code to 20 per minute per IP, and
+# all the replicas share the IP. With more than one replica, the global
+# limits stop working: N replicas allow N times the global limit.
 replicaCount: 1
 
 image:
   # -- Main image pullPolicy defined as default value when a container dont set
   # this value
   pullPolicy: IfNotPresent
-  # -- Main image repository defined as default values when container dont set
-  # this value. The default image is an example: it only waits, as a non-root
-  # user and without ports, so the chart starts with the default values next to
-  # the nginx sidecar on 8080. Replace it with the application image, and
-  # change `tag` too.
-  repository: registry.k8s.io/pause
-  # -- Main image tag defined as default values when container dont set
-  # this value. The default is the tag of the example image. When you change
-  # `repository`, change the tag too, or set it to "" to use the chart
-  # appVersion.
-  tag: "3.10.2"
+  # -- Image of the server. The server and the cleanup job use it.
+  repository: ghcr.io/mikroways/multica-mcp
+  # -- Image tag. Empty: the chart appVersion. The publish workflow sets
+  # appVersion to the version of the tag, so the chart uses the image of the
+  # same version.
+  tag: ""
 
 # -- Array of initContainers. Each element can use fields as explained by
 # `kubectl explain pod.spec.initContainers[]`
 initContainers: []
-  # The chart copies each element as is: use the Kubernetes format, with `image`
-  # as a string and `env` as a list. It does not create ConfigMaps, Secrets or
-  # volumes for them.
-  # - name: init-myservice
-  #   image: busybox:1.37
-  #   imagePullPolicy: IfNotPresent
-  #   env:
-  #     - name: SERVICE
-  #       value: myservice
-  #   command: ['sh', '-c', 'echo Initializing $SERVICE']
 
 containers:
-  # -- Key will be used as name of containers and other resources like
-  # configmaps, secrets or persistentVolumes. In this case **app** is used
+  # -- Server container (`multica-mcp`, without arguments).
   # @default -- Application container fields
   app:
     image:
@@ -46,19 +38,25 @@ containers:
       # -- Image pullPolicy
       pullPolicy: IfNotPresent
       # -- Overrides the image tag whose default is main image:tag or chart appVersion.
-      # The main image.tag is the tag of the example image: when you set
-      # `repository` here, set the tag too, or set the main image.tag to "".
       tag: ""
 
     # @schema
     # additionalProperties: true
     # @schema
-    # -- Container resources. Empty on purpose: set the CPU and memory requests
-    # and the memory limit of the application, and write down where the values
-    # come from. A CPU limit is optional: it throttles the container even when
-    # the node has free CPU. A LimitRange in the namespace can set default
-    # values.
-    resources: {}
+    # -- Container resources.
+    # Origin of the values: local measurement of multica-mcp at commit 2ad5500
+    # (go build, STORE_DRIVER=sqlite): 20 MiB RSS at rest and 23 MiB after 400 requests
+    # without a token. There is no load test with open MCP sessions yet. The
+    # memory limit leaves room for the sessions in memory (MCP_SESSION_TIMEOUT)
+    # and the JWKS cache. Check the values with `kubectl top pod` after the first
+    # deployment. No CPU limit: it throttles the server even when the node has
+    # free CPU.
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 128Mi
 
     # @schema
     # additionalProperties: true
@@ -69,9 +67,7 @@ containers:
     env: {}
 
     # -- Container configuration using Configmap and / or Secret
-    # @default -- { "env": {}, "envAnnotations": {}, "secretEnv": {} }
     config:
-
       # @schema
       # additionalProperties: true
       # @schema
@@ -87,223 +83,86 @@ containers:
       # @schema
       # additionalProperties: true
       # @schema
-      # -- Key value pairs created using a ConfigMap and rendered as environment
-      # variables inside container. Allows gotpl expressions, for example:
-      # `MY_AWESOME_TPL_ENV_VAR: "{{ .Values.global.myAwesomeEnvVar }}"`
-      # **Values requires to be quoted** when is not a string (Numbers and booleans)
+      # -- Configuration of the server, in a ConfigMap. The variables are in
+      # the README (section "Configuración"). The cleanup job reads the same
+      # ConfigMap. An empty value means the default of the server. **Values
+      # requires to be quoted** when is not a string.
       # @default -- See values.yaml
-      env: {}
-        # MY_AWESOME_ENV_VAR: "my awesome var"
-        # MY_AWESOME_TPL_ENV_VAR: "{{ .Values.global.myAwesomeEnvVar }}"
+      env:
+        # Public URL of the MCP endpoint. Required. It must end in /mcp.
+        MCP_RESOURCE_URL: ""
+        OIDC_ISSUER: https://idp.mikroways.net/auth/realms/mikroways
+        # Default: <issuer>/protocol/openid-connect/certs
+        OIDC_JWKS_URL: ""
+        OIDC_AUDIENCE: multica-mcp
+        # Client IDs (azp) allowed, separated by commas. Must be different
+        # from the audience.
+        OIDC_ALLOWED_AZP: multica-mcp-claude
+        OIDC_ALLOWED_ALGS: RS256
+        MCP_SCOPES_SUPPORTED: openid,email,multica-mcp
+        LOG_LEVEL: info
+        MCP_SESSION_TIMEOUT: 30m
+        # Multica API. The server calls it with the PAT of each user. Required.
+        MULTICA_API_URL: https://api-multica.mikroways.net
+        # Do not change: the chart mounts the keys (keys) and the CA bundle of
+        # RDS (database.tls) in these paths. config.env does not allow gotpl
+        # expressions with .Values: the starter renders them with the
+        # container as context.
+        MCP_KEYS_DIR: /etc/multica-mcp/keys
+        STORE_DRIVER: postgres
+        PGSSLMODE: verify-full
+        PGSSLROOTCERT: /etc/multica-mcp/db-ca/rds-ca.pem
 
       # @schema
       # additionalProperties: true
       # @schema
-      # -- Sensitive Key value pairs created using a Secret and rendered as
-      # environment variables inside container. Allows gotpl expressions, for
-      # example: `MY_AWESOME_TPL_ENV_VAR: "{{ .Values.global.myAwesomeEnvVar }}"`
-      # **Values requires to be quoted** when is not a string (Numbers and booleans)
-      # @default -- See values.yaml
+      # -- Sensitive key value pairs, in a Secret, as environment variables.
+      # Not used: the keys of the server are files (see `keys`), and the
+      # database credentials come from db-operator (see `database`).
       secretEnv: {}
-        # MY_SECRET_ENV_VAR: "supersecret"
-        # MY_SECRET_TPL_ENV_VAR: "{{ .Values.global.superSecret }}"
 
     # -- String with a YAML list of extra sources of environment variables, as
     # explained by `kubectl explain pod.spec.containers.envFrom`. It is rendered
-    # with tpl, so it allows gotpl expressions. See the jobs example below.
+    # with tpl, so it allows gotpl expressions.
     extraEnvFrom: ""
-      # - secretRef:
-      #     name: "{{ .Values.global.extraSecret }}"
 
-    # -- Array of container ports. Each element can use fields as explained by
-    # `kubectl explain pod.spec.containers[].ports`
-    ports: []
-    # - name: http
-    #   containerPort: 8080
-    #   protocol: TCP
-
-    # @schema
-    # additionalProperties: true
-    # @schema
-    # -- Enable persistence using a PersistentVolumeClaims. Dictionary keys are
-    # used as volume names, and values is the configuration of each volume.
-    persistence: {}
-      # data:
-      #   accessModes:
-      #     - ReadWriteOnce
-      #   # -- Annotations to be added to the PersistentVolumeClaim
-      #   annotations: {}
-      #   # -- provide an existing PersistentVolumeClaim
-      #   existingClaim: ""
-      #   # -- Name of the StorageClass required by the claim.
-      #   storageClassName: ""
-      #   # -- represents the minimum and maximum resources the volume should have.
-      #   resources: {}
-      #     # requests:
-      #     #   storage: 1Gi
-      #   # -- where volume should be mounted on. Required. For example: `/data`
-      #   mountPath: ""
-
-    # -- Array of extra volume mounts to be added to the container. Each element can use
-    # fields as explained by `kubectl explain pod.spec.containers[].volumeMounts`
-    extraVolumeMounts: []
-      # - name: my-extra-volume
-      #   mountPath: /my/extra/path
-      #   readOnly: true
-
-    # @schema
-    # additionalProperties: true
-    # @schema
-    # -- Overrides the first-level keys of `containerSecurityContext`, for
-    # example `readOnlyRootFilesystem: false`. A nested key, like
-    # `capabilities`, replaces the default as a whole.
-    securityContext: {}
-
-    # @schema
-    # additionalProperties: true
-    # @schema
-    # -- Define a custom
-    # [livenessProbe](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
-    livenessProbe: {}
-      # exec:
-      #   command:
-      #     - php-fpm-healthcheck
-      # initialDelaySeconds: 0
-      # periodSeconds: 10
-
-    # @schema
-    # additionalProperties: true
-    # @schema
-    # -- Define a custom
-    # [readinessProbe](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
-    readinessProbe: {}
-      # exec:
-      #   command:
-      #     - php-fpm-healthcheck
-      # initialDelaySeconds: 1
-      # periodSeconds: 5
-
-    # @schema
-    # additionalProperties: true
-    # @schema
-    # -- Define a custom
-    # [startupProbe](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
-    startupProbe: {}
-    # httpGet:
-    #   path: /
-    #   port: http
-
-  # -- NGINX container configuration
-  nginx:
-    image:
-      # -- Image to use for deploying
-      repository: nginxinc/nginx-unprivileged
-      # -- Image pullPolicy
-      pullPolicy: IfNotPresent
-      # -- Overrides the image tag whose default is the main image tag or chart
-      # appVersion. Set it for third party images: their tag is not the appVersion.
-      tag: "1.30.6-alpine"
-
-    # @schema
-    # additionalProperties: true
-    # @schema
-    # -- Container resources of the nginx sidecar. Empty on purpose: its CPU
-    # and memory depend on the traffic of the application. Set the CPU and
-    # memory requests and the memory limit. A CPU limit is optional. If you set
-    # one, set `worker_processes` in the nginx configuration to match it: with
-    # `auto`, nginx starts one worker per CPU of the node, not of the limit, and
-    # the limit slows down every request of the pod. A LimitRange in the
-    # namespace can set default values.
-    resources: {}
-
-    # @schema
-    # additionalProperties: true
-    # @schema
-    # -- Key value pairs created as environment of container pod. This key has a
-    # higher precedence than `config.env` and `config.secretEnv`. It allows gotpl
-    # expressions.
-    env: {}
-
-    # -- Container configuration using Configmap and / or Secret
-    # @default -- { "env": {}, "envAnnotations": {}, "secretEnv": {} }
-    config:
-
-      # @schema
-      # additionalProperties: true
-      # @schema
-      # -- Configmap annotations. Useful for helm hooks / ArgoCD waves
-      envAnnotations: {}
-
-      # @schema
-      # additionalProperties: true
-      # @schema
-      # -- Secret annotations. Useful for helm hooks / ArgoCD waves
-      secretEnvAnnotations: {}
-
-      # @schema
-      # additionalProperties: true
-      # @schema
-      # -- Key value pairs created using a ConfigMap and rendered as environment
-      # variables inside container. Allows gotpl expressions, for example:
-      # `MY_AWESOME_TPL_ENV_VAR: "{{ .Values.global.myAwesomeEnvVar }}"`
-      # **Values requires to be quoted** when is not a string (Numbers and booleans)
-      env: {}
-        # MY_AWESOME_ENV_VAR: "my awesome var"
-        # MY_AWESOME_TPL_ENV_VAR: "{{ .Values.global.myAwesomeEnvVar }}"
-
-      # @schema
-      # additionalProperties: true
-      # @schema
-      # -- Sensitive Key value pairs created using a Secret and rendered as
-      # environment variables inside container. Allows gotpl expressions, for
-      # example: `MY_AWESOME_TPL_ENV_VAR: "{{ .Values.global.myAwesomeEnvVar }}"`
-      # **Values requires to be quoted** when is not a string (Numbers and booleans)
-      secretEnv: {}
-        # MY_SECRET_ENV_VAR: "supersecret"
-        # MY_SECRET_TPL_ENV_VAR: "{{ .Values.global.superSecret }}"
-
-    # -- String with a YAML list of extra sources of environment variables, as
-    # explained by `kubectl explain pod.spec.containers.envFrom`. It is rendered
-    # with tpl, so it allows gotpl expressions. See the jobs example below.
-    extraEnvFrom: ""
-      # - secretRef:
-      #     name: "{{ .Values.global.extraSecret }}"
+    # -- String with a YAML list of extra environment variables, as explained by
+    # `kubectl explain pod.spec.containers.env`. It is rendered with tpl.
+    # Change made to the starter: the starter has no way to use `valueFrom`.
+    # Default: the database connection, from the Secret and the ConfigMap of
+    # db-operator (see `database`).
+    extraEnv: |
+      {{- include "multica-mcp.databaseEnv" . }}
 
     # -- Array of container ports. Each element can use fields as explained by
     # `kubectl explain pod.spec.containers[].ports`
     ports:
+      # /mcp and /.well-known/oauth-protected-resource (public).
       - name: http
         containerPort: 8080
+        protocol: TCP
+      # /healthz, /readyz and /metrics (inside the cluster only).
+      - name: internal
+        containerPort: 9090
         protocol: TCP
 
     # @schema
     # additionalProperties: true
     # @schema
-    # -- Enable persistence using a PersistentVolumeClaims. Dictionary keys are
-    # used as volume names, and values is the configuration of each volume.
+    # -- Enable persistence using a PersistentVolumeClaims. Not used: the
+    # server keeps its data in Postgres.
     persistence: {}
-      # data:
-      #   accessModes:
-      #     - ReadWriteOnce
-      #   # -- Annotations to be added to the PersistentVolumeClaim
-      #   annotations: {}
-      #   # -- provide an existing PersistentVolumeClaim
-      #   existingClaim: ""
-      #   # -- Name of the StorageClass required by the claim.
-      #   storageClassName: ""
-      #   # -- represents the minimum and maximum resources the volume should have.
-      #   resources: {}
-      #     # requests:
-      #     #   storage: 1Gi
-      #   # -- where volume should be mounted on. Required. For example: `/data`
-      #   mountPath: ""
 
     # -- Array of extra volume mounts to be added to the container. Each element can use
-    # fields as explained by `kubectl explain pod.spec.containers[].volumeMounts`
-    extraVolumeMounts: []
-      # - name: my-extra-volume
-      #   mountPath: /my/extra/path
-      #   readOnly: true
+    # fields as explained by `kubectl explain pod.spec.containers[].volumeMounts`.
+    # Default: the keys of the server and the CA bundle of RDS, read-only.
+    extraVolumeMounts: &volumeMounts
+      - name: keys
+        mountPath: /etc/multica-mcp/keys
+        readOnly: true
+      - name: db-ca
+        mountPath: /etc/multica-mcp/db-ca
+        readOnly: true
 
     # @schema
     # additionalProperties: true
@@ -316,22 +175,21 @@ containers:
     # @schema
     # additionalProperties: true
     # @schema
-    # -- Define a custom
-    # [livenessProbe](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
-    livenessProbe: {}
-      # httpGet:
-      #   path: /ngx-health
-      #   port: http
+    # -- livenessProbe of the server, on the internal port.
+    livenessProbe:
+      httpGet:
+        path: /healthz
+        port: internal
 
     # @schema
     # additionalProperties: true
     # @schema
-    # -- Define a custom
-    # [readinessProbe](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
-    readinessProbe: {}
-      # httpGet:
-      #   path: /ngx-health
-      #   port: http
+    # -- readinessProbe of the server: 200 only when the JWKS of Keycloak is
+    # loaded and Postgres answers.
+    readinessProbe:
+      httpGet:
+        path: /readyz
+        port: internal
 
     # @schema
     # additionalProperties: true
@@ -339,9 +197,6 @@ containers:
     # -- Define a custom
     # [startupProbe](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
     startupProbe: {}
-    # httpGet:
-    #   path: /
-    #   port: http
 
 # -- Array of objects, each one having key `name:` and value is a secretName.
 # Allows gotpl expressions
@@ -366,8 +221,8 @@ serviceAccount:
   # The name of the service account to use.
   # If not set and create is true, a name is generated using the fullname template
   name: ""
-  # Mount the service account token in the pods. Enable it only if the
-  # application calls the Kubernetes API.
+  # Mount the service account token in the pods. The server does not call the
+  # Kubernetes API: keep it false.
   automount: false
 
 # @schema
@@ -380,13 +235,12 @@ podAnnotations: {}
 # additionalProperties: true
 # @schema
 # -- Pod securityContext of the Deployment, jobs, cronjobs and extraDeployments.
-# The defaults meet the PodSecurity `restricted` profile. The images must run as
-# a non-root numeric user: set `runAsUser` only when their `USER` is a name.
+# The defaults meet the PodSecurity `restricted` profile. The image sets
+# `USER 65532:65532`: do not set `runAsUser`.
 podSecurityContext:
   runAsNonRoot: true
   seccompProfile:
     type: RuntimeDefault
-  # fsGroup: 2000
 
 # @schema
 # additionalProperties: true
@@ -413,22 +267,26 @@ tmpVolume:
   # -- emptyDir fields, for example `sizeLimit` or `medium`
   emptyDir: {}
 
-
 service:
   # -- Service type (ClusterIP, NodePort, LoadBalancer)
   type: ClusterIP
 
-  # -- Which service port will be used when multiple containers and ports can be
-  # defined. Each element can use fields as explained by
+  # -- Port of the Service used by the Ingress and the HTTPRoute: the public
+  # port. Never the internal port.
   servicePort: 8080
 
   # -- Array of service ports. Each element can use fields as explained by
   # `kubectl explain service.spec.ports`
-  ports: []
-  #   - name: http
-  #     protocol: TCP
-  #     targetPort: http
-  #     port: 8080
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+    # Health and metrics. The Ingress never routes to this port.
+    - name: internal
+      port: 9090
+      targetPort: internal
+      protocol: TCP
 
 ingress:
   # -- Enable ingress or not
@@ -439,33 +297,27 @@ ingress:
   # @schema
   # additionalProperties: true
   # @schema
-  # -- key value pairs for ingress annotations
+  # -- key value pairs for ingress annotations. For ingress-nginx, see
+  # docs/deploy.md section 3.8 (timeouts and buffering).
   annotations: {}
-    # kubernetes.io/ingress.class: nginx
-    # kubernetes.io/tls-acme: "true"
 
-  # Allows gotpl expressions. See example below
-  # -- Array of objects, specifying `host:` and `paths:`. The last is an array
-  # of key `path:` and value is the URI path
-  hosts: []
-      #    - host: "{{ .Values.global.ingress.host }}"
-      #      paths:
-      #        - path: "{{ default / .Values.global.ingress.path }}"
-      #        - path: "{{ with (index .Values.global.paths 0) }}{{.}}{{- end -}}
-      #          pathType: "{{ .Values.global.ingress.pathType }}"
-      #    - host: chart-example.local
-      #      paths:
-      #        - path: /
-      #          pathType: ImplementationSpecific
+  # -- Array of objects, specifying `host:` and `paths:`. Allows gotpl
+  # expressions. Set the host: an empty host accepts every host, and the chart
+  # fails. Publish only /mcp and /.well-known/oauth-protected-resource.
+  hosts:
+    - host: ""
+      paths:
+        - path: /mcp
+          pathType: Exact
+        - path: /.well-known/oauth-protected-resource
+          pathType: Prefix
 
   # -- Array of objects, specifying `secretName:` and `hosts:`. The last is
   # an array of domains. Allows gotpl expressions
   tls: []
-  #  - secretName: "{{ .Values.global.tls.secretName }}"
-  #  - secretName: chart-example-tls
+  #  - secretName: multica-mcp-tls
   #    hosts:
-  #      - chart-example.local
-  #      - "{{ .Values.global.tls.domain }}"
+  #      - multica-mcp.example.com
 
 httpRoute:
   # -- Enable HTTPRoute or not
@@ -481,27 +333,22 @@ httpRoute:
   # `namespace:`, `sectionName:` and `port:`, which are all strings except
   # for `port:` which is an integer
   parentRefs: []
-      #    - name: "{{ .Values.gateway.name }}"
-      #    - sectionName: http
 
-  # Allows gotpl expressions. See example below
+  # Allows gotpl expressions.
   # -- Array of strings, specifying hostnames
   hostnames: []
-      #    - "{{ .Values.global.ingress.host }}"
-      #    - chart-example.local
 
   # -- Array of objects, specifying `matches:` and `filters:`. Each one is an
-  # array of objects.
+  # array of objects. Publish only /mcp and /.well-known/oauth-protected-resource.
   rules:
     - matches:
-      - path:
-          type: PathPrefix
-          value: /
+        - path:
+            type: Exact
+            value: /mcp
+        - path:
+            type: PathPrefix
+            value: /.well-known/oauth-protected-resource
       filters: []
-      # - type: RequestRedirect
-      #   requestRedirect:
-      #     scheme: https
-      #     statusCode: 301
 
   # @schema
   # additionalProperties: true
@@ -510,10 +357,11 @@ httpRoute:
   labels: {}
 
 autoscaling:
-  # -- Manage if HPA will be used for autoscaling
+  # -- Not supported: the MCP sessions live in memory. The chart fails if it is
+  # true.
   enabled: false
   minReplicas: 1
-  maxReplicas: 100
+  maxReplicas: 1
   targetCPUUtilizationPercentage: 80
   targetMemoryUtilizationPercentage: 80
 
@@ -527,179 +375,169 @@ tolerations: []
 affinity: {}
 
 # -- Array of extra volumes to be added to the pod. Each element can use fields
-# as explained by `kubectl explain pod.spec.volumes`
-extraVolumes: []
-  # - name: my-extra-volume
-  #   emptyDir: {}
-
+# as explained by `kubectl explain pod.spec.volumes`. It is rendered with tpl
+# (change made to the starter).
+# Default: the Secret of the keys and the ConfigMap with the CA bundle of RDS.
+# If you change this list, change `cronjobs.cleanup.extraVolumes` too.
+extraVolumes: &volumes
+  # The keys are files, never environment variables (design §6.2).
+  # Mode 0444: without fsGroup the files belong to root:root, and the image
+  # runs as the user 65532. The container has only this user.
+  - name: keys
+    secret:
+      secretName: '{{ include "multica-mcp.keysSecretName" . }}'
+      defaultMode: 0444
+      items:
+        - key: encryption_keys
+          path: encryption_keys
+        - key: confirmation_hmac_key
+          path: confirmation_hmac_key
+        - key: email_hmac_key
+          path: email_hmac_key
+  - name: db-ca
+    configMap:
+      name: '{{ include "multica-mcp.dbCAConfigMapName" . }}'
+      items:
+        - key: '{{ .Values.database.tls.caKey }}'
+          # Fixed name: PGSSLROOTCERT in containers.app.config.env uses it.
+          path: rds-ca.pem
 
 # @schema
 # additionalProperties: true
 # @schema
 # -- Dictionary of jobs. Key is the job name and value repeats a deployment
 # podTemplate adding custom job fields.
-# @default -- No jobs. See values.yaml for a commented migration job
+# @default -- No jobs.
 jobs: {}
-  # ## -- Database migrations job example
-  # db-migrations:
-  #   # @schema
-  #   # additionalProperties: true
-  #   # @schema
-  #   # -- Job annotations
-  #   annotations: {}
-  #   backoffLimit: 1
-  #   ttlSecondsAfterFinished: 500
-  #   restartPolicy: Never
-
-  #   # @schema
-  #   # additionalProperties: true
-  #   # @schema
-  #   containers:
-  #     migrate:
-  #       # @schema
-  #       # additionalProperties: true
-  #       # @schema
-  #       # -- Dictionary allows to define repository, tag and imagePullPolicy. If
-  #       # not defined main Value is used.
-  #       image: {}
-
-  #       # -- Command to override the container ENTRYPOINT
-  #       command: []
-
-  #       # -- Arguments passed to the command or default ENTRYPOINT
-  #       args:
-  #         - php
-  #         - artisan
-  #         - migrate
-  #         - --force
-
-  #       # @schema
-  #       # additionalProperties: true
-  #       # @schema
-  #       resources: {}
-
-  #       # @schema
-  #       # additionalProperties: true
-  #       # @schema
-  #       env: {}
-
-  #       extraEnvFrom: |
-  #         - configMapRef:
-  #             name: |-
-  #               {{ include "multica-mcp.containerObjectName" (dict "root" $ "container" "app") }}
-  #         - secretRef:
-  #             name: |-
-  #               {{ include "multica-mcp.containerObjectName" (dict "root" $ "container" "app") }}
-  #           {{- if .Values.containers.app.extraEnvFrom }}
-  #           {{- .Values.containers.app.extraEnvFrom | nindent 0 }}
-  #           {{- end }}
-
-  #       extraVolumeMounts: []
-
-  #       # @schema
-  #       # additionalProperties: true
-  #       # @schema
-  #       securityContext: {}
 
 # @schema
 # additionalProperties: true
 # @schema
 # -- Dictionary of extra deployments. Key is the deployment name and value
-# repeats a deployment podTemplate adding custom deployments fields. Please see values.yaml for commented examples.
-# @default -- See values.yaml for examples
+# repeats a deployment podTemplate adding custom deployments fields.
+# @default -- No extra deployments.
 extraDeployments: {}
-  # # @schema
-  # # additionalProperties: true
-  # # @schema
-  # # -- Queue worker deployment
-  # queue:
-  #   containers:
-  #     queue:
-  #       # @schema
-  #       # additionalProperties: true
-  #       # @schema
-  #       # -- Dictionary allows to define repository, tag and imagePullPolicy. If
-  #       # not defined main Value is used.
-  #       image: {}
-  #       # -- Command to run queue processing
-  #       command:
-  #         - php
-  #         - artisan
-  #         - queue:work
-  #         - --tries=3
-
-  #       # @schema
-  #       # additionalProperties: true
-  #       # @schema
-  #       resources: {}
-
-  #       # @schema
-  #       # additionalProperties: true
-  #       # @schema
-  #       env: {}
-
-  #       extraEnvFrom: |
-  #         - configMapRef:
-  #             name: |-
-  #               {{ include "multica-mcp.containerObjectName" (dict "root" $ "container" "app") }}
-  #         - secretRef:
-  #             name: |-
-  #               {{ include "multica-mcp.containerObjectName" (dict "root" $ "container" "app") }}
-  #           {{- if .Values.containers.app.extraEnvFrom }}
-  #           {{- .Values.containers.app.extraEnvFrom | nindent 0 }}
-  #           {{- end }}
-
-  #       # @schema
-  #       # additionalProperties: true
-  #       # @schema
-  #       persistence: {}
-
-  #       extraVolumeMounts: []
-
-  #       # @schema
-  #       # additionalProperties: true
-  #       # @schema
-  #       securityContext: {}
-
-  #       # @schema
-  #       # additionalProperties: true
-  #       # @schema
-  #       # -- Define a custom
-  #       # [livenessProbe](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
-  #       livenessProbe:
-  #         exec:
-  #           command:
-  #             - /bin/sh
-  #             - -c
-  #             - pgrep -f "queue:work" || exit 1
-  #         initialDelaySeconds: 1
-  #         periodSeconds: 10
-
-  #       # @schema
-  #       # additionalProperties: true
-  #       # @schema
-  #       # -- Define a custom
-  #       # [readinessProbe](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
-  #       readinessProbe:
-  #         exec:
-  #           command:
-  #           - /bin/sh
-  #           - -c
-  #           - pgrep -f "queue:work" || exit 1
-  #         initialDelaySeconds: 5
-  #         periodSeconds: 10
-
-  #       # @schema
-  #       # additionalProperties: true
-  #       # @schema
-  #       # -- Define a custom
-  #       # [startupProbe](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
-  #       startupProbe: {}
 
 # @schema
 # additionalProperties: true
 # @schema
 # -- Dictionary of cronjobs. Key is the cronjob name and value repeats a
 # deployment podTemplate adding custom cronjob fields.
-# @default -- See values.yaml for examples
-cronjobs: {}
+# @default -- The cleanup job.
+cronjobs:
+  # -- Removes invalid links and links not used for 90 days, and revokes their
+  # PATs in Multica (design §5.2). Use `suspend: true` to stop it.
+  cleanup:
+    schedule: "17 3 * * *"
+    suspend: false
+    concurrencyPolicy: Forbid
+    successfulJobsHistoryLimit: 1
+    failedJobsHistoryLimit: 3
+    backoffLimit: 1
+    containers:
+      cleanup:
+        # Image of the server (main image).
+        image: {}
+        args:
+          - cleanup
+        # Origin of the values: local measurement of `multica-mcp cleanup` at
+        # commit 2ad5500 (STORE_DRIVER=sqlite, without links): 17 MiB peak RSS and
+        # 0.06 s of CPU. With Postgres and many links to revoke it uses more
+        # memory: the limit leaves room for that. Check the values in the log
+        # of the first runs (`kubectl top pod` while it runs).
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            memory: 64Mi
+        # Same configuration as the server: its ConfigMap and the database.
+        extraEnvFrom: |
+          - configMapRef:
+              name: {{ include "multica-mcp.containerObjectName" (dict "root" $ "container" "app") }}
+        extraEnv: |
+          {{- include "multica-mcp.databaseEnv" . }}
+        extraVolumeMounts: *volumeMounts
+    extraVolumes: *volumes
+
+# ---------------------------------------------------------------------------
+# Keys of multica-mcp. They are not part of the starter.
+# ---------------------------------------------------------------------------
+
+# Keys of the server (design §6.2). They go in a Secret of their own,
+# separate from the database credentials, mounted as files.
+# Generate each key with: openssl rand -base64 32
+# See docs/deploy.md.
+keys:
+  # -- Name of an existing Secret with the keys encryption_keys,
+  # confirmation_hmac_key and email_hmac_key.
+  existingSecret: ""
+  # -- Or create the Secret from these values (helmfile + SOPS: never in clear in git).
+  create: false
+  # -- JSON: {"active":"<id>","keys":{"<id>":"<base64 of 32 bytes>"}}
+  encryptionKeys: ""
+  confirmationHMACKey: ""
+  emailHMACKey: ""
+
+# External Postgres (RDS) with db-operator. The chart has no Postgres of its own.
+database:
+  dbOperator:
+    # -- Create the Database resource (kinda.rocks/v1beta1) of db-operator.
+    create: false
+    # -- Name of the DbInstance (RDS) of db-operator. Required with create.
+    instance: ""
+    deletionProtected: true
+    cleanup: false
+  # -- Secret and ConfigMap with the credentials, in the format of db-operator.
+  # Default with dbOperator.create: <fullname>-db-credentials.
+  secretName: ""
+  configMapName: ""
+  # -- Keys inside the Secret and the ConfigMap.
+  keys:
+    database: POSTGRES_DB
+    user: POSTGRES_USER
+    password: POSTGRES_PASSWORD
+    host: DB_CONN
+    port: DB_PORT
+  # -- If set, the host and port are these values, not the ConfigMap.
+  host: ""
+  port: ""
+  # TLS with a verified certificate (sslmode=verify-full).
+  tls:
+    # -- ConfigMap with the CA bundle of RDS (for example global-bundle.pem from
+    # https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem). Required.
+    caConfigMap: ""
+    caKey: global-bundle.pem
+
+# NetworkPolicy (review B2). Check that the CNI of the cluster applies
+# NetworkPolicy, also for egress, before you enable it.
+networkPolicy:
+  enabled: false
+  # -- Namespaces that can reach the public port (8080): the ingress controller.
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+  # -- Namespaces that can reach the internal port (9090): monitoring.
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+  # -- Other egress: Keycloak (443), Multica (443) and RDS (5432).
+  # DNS is always allowed (kube-system, port 53).
+  # Use the CIDRs of your network when you know them.
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - port: 443
+          protocol: TCP
+        - port: 5432
+          protocol: TCP
+
+metrics:
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}

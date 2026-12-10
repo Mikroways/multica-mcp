@@ -1,0 +1,206 @@
+suite: Deployment, Service and configuration of the server
+release:
+  name: mcp
+values:
+  - values/required.yaml
+tests:
+  - it: the ConfigMap of the app has the configuration of the server
+    template: templates/configmap.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata.name
+          value: app-mcp-multica-mcp
+      - equal:
+          path: data
+          value:
+            MCP_RESOURCE_URL: https://mcp.example.com/mcp
+            OIDC_ISSUER: https://idp.mikroways.net/auth/realms/mikroways
+            OIDC_JWKS_URL: ""
+            OIDC_AUDIENCE: multica-mcp
+            OIDC_ALLOWED_AZP: multica-mcp-claude
+            OIDC_ALLOWED_ALGS: RS256
+            MCP_SCOPES_SUPPORTED: openid,email,multica-mcp
+            LOG_LEVEL: info
+            MCP_SESSION_TIMEOUT: 30m
+            MULTICA_API_URL: https://api-multica.mikroways.net
+            MCP_KEYS_DIR: /etc/multica-mcp/keys
+            STORE_DRIVER: postgres
+            PGSSLMODE: verify-full
+            PGSSLROOTCERT: /etc/multica-mcp/db-ca/rds-ca.pem
+
+  - it: the server reads the ConfigMap and the database credentials of db-operator
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].envFrom
+          value:
+            - configMapRef:
+                name: app-mcp-multica-mcp
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: PGHOST
+              valueFrom:
+                configMapKeyRef:
+                  name: multica-mcp-db
+                  key: DB_CONN
+            - name: PGPORT
+              valueFrom:
+                configMapKeyRef:
+                  name: multica-mcp-db
+                  key: DB_PORT
+            - name: PGDATABASE
+              valueFrom:
+                secretKeyRef:
+                  name: multica-mcp-db
+                  key: POSTGRES_DB
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: multica-mcp-db
+                  key: POSTGRES_USER
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: multica-mcp-db
+                  key: POSTGRES_PASSWORD
+
+  - it: database.host and database.port replace the ConfigMap of db-operator
+    template: templates/deployment.yaml
+    set:
+      database.host: db.example.com
+      database.port: "5432"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PGHOST
+            value: db.example.com
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PGPORT
+            value: "5432"
+
+  - it: a change of the configuration restarts the pod
+    template: templates/deployment.yaml
+    asserts:
+      - exists:
+          path: spec.template.metadata.annotations["checksum/config"]
+
+  - it: mounts the CA bundle of RDS
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: db-ca
+            configMap:
+              name: rds-ca
+              items:
+                - key: global-bundle.pem
+                  path: rds-ca.pem
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: db-ca
+            mountPath: /etc/multica-mcp/db-ca
+            readOnly: true
+
+  - it: uses the image of the chart version, with the probes on the internal port
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/mikroways/multica-mcp:0.3.0
+      - equal:
+          path: spec.template.spec.containers[0].ports
+          value:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: internal
+              containerPort: 9090
+              protocol: TCP
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value:
+            path: /healthz
+            port: internal
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+          value:
+            path: /readyz
+            port: internal
+
+  - it: has requests and a memory limit, without a CPU limit
+    template: templates/deployment.yaml
+    asserts:
+      - exists:
+          path: spec.template.spec.containers[0].resources.requests.cpu
+      - exists:
+          path: spec.template.spec.containers[0].resources.requests.memory
+      - exists:
+          path: spec.template.spec.containers[0].resources.limits.memory
+      - notExists:
+          path: spec.template.spec.containers[0].resources.limits.cpu
+
+  - it: the Service exposes the public and the internal ports
+    template: templates/service.yaml
+    asserts:
+      - equal:
+          path: spec.ports
+          value:
+            - name: http
+              port: 8080
+              targetPort: http
+              protocol: TCP
+            - name: internal
+              port: 9090
+              targetPort: internal
+              protocol: TCP
+
+  - it: fails without MCP_RESOURCE_URL
+    template: templates/validate.yaml
+    set:
+      containers.app.config.env.MCP_RESOURCE_URL: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: containers.app.config.env.MCP_RESOURCE_URL is required
+
+  - it: fails without MULTICA_API_URL
+    template: templates/validate.yaml
+    set:
+      containers.app.config.env.MULTICA_API_URL: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: containers.app.config.env.MULTICA_API_URL is required
+
+  - it: fails without the CA bundle of RDS
+    template: templates/deployment.yaml
+    set:
+      database.tls.caConfigMap: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: database.tls.caConfigMap is required
+
+  - it: fails without the database Secret
+    template: templates/deployment.yaml
+    set:
+      database.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: database.secretName is required
+
+  - it: fails with autoscaling (the MCP sessions live in memory)
+    template: templates/validate.yaml
+    set:
+      autoscaling.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: keep one replica

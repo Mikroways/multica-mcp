@@ -1,1 +1,47 @@
-Please run [helm-docs](https://github.com/norwoodj/helm-docs) inside this directory to overryde this file.
+# Chart `multica-mcp`
+
+Chart de Helm del servidor MCP remoto para Multica. La configuración, las claves, la base de datos y el Ingress están en [`docs/deploy.md`](../../docs/deploy.md). La migración desde el chart `0.2.0` está en [`docs/deploy.md`, sección 8](../../docs/deploy.md#8-migrar-desde-el-chart-020).
+
+## Origen
+
+El chart sale del starter `multiple-containers` de [Mikroways/mw-helm-starter](https://github.com/Mikroways/mw-helm-starter), commit `916cc8ebe2e53d16765bec968f6320848c43ccd6`:
+
+```bash
+git clone https://github.com/Mikroways/mw-helm-starter.git
+git -C mw-helm-starter checkout 916cc8ebe2e53d16765bec968f6320848c43ccd6
+helm create multica-mcp -p "$PWD/mw-helm-starter/multiple-containers"
+```
+
+| Workload | Clave de `values.yaml` |
+|---|---|
+| Servidor (`Deployment`) | `containers.app` |
+| Job de limpieza (`CronJob`) | `cronjobs.cleanup` |
+
+## Cambios sobre el starter
+
+Para actualizar el chart con una versión nueva del starter, aplicá estos cambios otra vez.
+
+| Archivo | Cambio | Motivo |
+|---|---|---|
+| `templates/_container.tpl` | Clave `extraEnv`: lista YAML de variables, con `tpl`. | El starter no tiene `valueFrom`. Las credenciales de db-operator llegan con `secretKeyRef` y `configMapKeyRef`. |
+| `templates/deployment.yaml`, `cronjob.yaml`, `job.yaml`, `extra_deployment.yaml` | `extraVolumes` pasa por `tpl`. | El nombre del Secret de claves y del ConfigMap del CA de RDS sale de los values. |
+| `templates/cronjob.yaml`, `job.yaml` | Labels `name`, `instance` y `component` en el pod. | La NetworkPolicy selecciona el pod del job de limpieza. El `component` es distinto del selector del Service. |
+| `templates/deployment.yaml` | Anotación `checksum/keys` con `keys.create: true`. | Un cambio de las claves reinicia el servidor. |
+| `templates/tests/test-connection.yaml` | Borrado. | Pide `GET /` al puerto `8080`. El servidor no responde `200` en esa ruta. |
+| `tests/` | Reemplazado por los tests de este chart. | Los tests del starter usan sus propios values (sidecar nginx). |
+| `README.md` | Reemplazado por este archivo. | — |
+
+Templates propios (no son del starter): `_multica.tpl`, `validate.yaml`, `database.yaml`, `secret-keys.yaml`, `networkpolicy.yaml` y `servicemonitor.yaml`.
+
+### Límite conocido del starter
+
+`config.env` y `config.secretEnv` no aceptan expresiones con `.Values`. `templates/configmap.yaml` y `templates/secret.yaml` llaman a `tpl` con el contenedor como contexto, no con la raíz del chart. Por eso `PGSSLROOTCERT` usa una ruta fija (`/etc/multica-mcp/db-ca/rds-ca.pem`).
+
+## Tests
+
+```bash
+helm plugin install https://github.com/helm-unittest/helm-unittest.git --version v1.3.0
+helm unittest charts/multica-mcp
+```
+
+Los tests están en `tests/`. `.helmignore` los deja fuera del paquete.

@@ -38,6 +38,13 @@ spec:
       ttlSecondsAfterFinished: {{ . }}
       {{- end }}
       template:
+        metadata:
+          # multica-mcp: labels for the NetworkPolicy. Not the selector of the
+          # Service: the component is the name of the CronJob.
+          labels:
+            app.kubernetes.io/name: {{ include "multica-mcp.name" $ }}
+            app.kubernetes.io/instance: {{ $.Release.Name }}
+            app.kubernetes.io/component: {{ include "multica-mcp.cronjobName" (dict "root" $ "cronjob" $cronjobName) }}
         spec:
           restartPolicy: {{ default "Never" $cronjobValues.restartPolicy }}
           {{- with (default $.Values.imagePullSecrets $cronjobValues.imagePullSecrets) }}
@@ -82,7 +89,7 @@ spec:
             {{- include "multica-mcp.tmpVolume" (dict "root" $ "volumesHolder" $volumesHolder "extraVolumes" $cronjobValues.extraVolumes "objectDescription" "CronJob" "objectName" (include "multica-mcp.cronjobName" (dict "root" $ "cronjob" $cronjobName))) | nindent 12 }}
             {{- end }}
             {{- range $cronjobValues.extraVolumes }}
-            - {{ toYaml . | nindent 14 }}
+            - {{ tpl (toYaml .) $ | nindent 14 }}
             {{- end }}
           {{- end }}
 {{- end }}
