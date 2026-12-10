@@ -193,6 +193,8 @@ Publicá sólo dos rutas: `/mcp` (`Exact`) y `/.well-known/oauth-protected-resou
 
 `ingress.hosts` es una lista. Una lista de los values reemplaza la lista por defecto entera: escribí las dos rutas con el host. `--set ingress.hosts[0].host=...` borra las rutas. El chart falla si un host no tiene host o rutas.
 
+El MCP se publica sólo con TLS. Con `ingress.enabled: true`, cada host de `ingress.hosts` tiene que estar en `ingress.tls`. Si no está, el chart falla.
+
 ```yaml
 containers:
   app:
@@ -252,6 +254,8 @@ El detalle y el riesgo están en [docs/operations.md, sección 4](operations.md#
 1. `kubectl get pods`: el pod está `Ready`. `/readyz` responde `200` sólo cuando el JWKS de Keycloak está cargado y Postgres responde.
 2. En los logs, buscá `"msg":"server started"`.
 3. Desde Claude, corré `estado_cuenta` y después `vincular_cuenta`.
+
+Si el despliegue falla, volvé a la versión anterior ([sección 9](#9-volver-a-una-versión-anterior-rollback)).
 
 ## 5. Rotar la clave de cifrado
 
@@ -428,7 +432,7 @@ El chart `0.3.0` sale del starter `multiple-containers` de mw-helm-starter. Camb
 | `service.port` | `service.ports[0].port` y `service.servicePort` |
 | `service.internalPort` | `service.ports[1].port` |
 | `ingress.host` | `ingress.hosts[0].host` |
-| `ingress.tls.enabled`, `ingress.tls.secretName` | `ingress.tls` (lista con `secretName` y `hosts`). En `0.2.0` el TLS estaba activo por defecto, con el Secret `<release>-multica-mcp-tls`. En `0.3.0` la lista está vacía por defecto: escribila. |
+| `ingress.tls.enabled`, `ingress.tls.secretName` | `ingress.tls` (lista con `secretName` y `hosts`). En `0.2.0` el TLS estaba activo por defecto, con el Secret `<release>-multica-mcp-tls`. En `0.3.0` la lista está vacía por defecto: escribila. Con `ingress.enabled: true` y sin una entrada para cada host, el chart falla. |
 | `cleanup.enabled: false` | `cronjobs.cleanup.suspend: true` |
 | `cleanup.schedule` | `cronjobs.cleanup.schedule` |
 | `cleanup.resources` | `cronjobs.cleanup.containers.cleanup.resources` |
@@ -464,3 +468,59 @@ El `Database` de db-operator conserva el nombre: la actualización no crea otra 
    El MCP queda sin pods hasta el paso 4. Las sesiones MCP viven en memoria y se pierden, igual que en cualquier reinicio del pod. Las vinculaciones están en Postgres y no se pierden.
 4. Aplicá con `helmfile apply`.
 5. Verificá el despliegue (§4).
+
+## 9. Volver a una versión anterior (rollback)
+
+La versión del chart fija también la versión de la imagen (`appVersion`, §7.1). Volver a un chart anterior vuelve también a la imagen anterior.
+
+El servidor aplica las migraciones de la base al arrancar y nunca las deshace (`internal/store/migrations.go`). Una versión anterior no aplica las migraciones que no conoce. Antes de volver atrás, revisá si la versión nueva agregó migraciones. Hasta `0.3.0` hay una sola migración.
+
+### 9.1 Entre versiones con las mismas claves (por ejemplo, de `0.3.1` a `0.3.0`)
+
+Con helmfile (GitOps, el camino normal):
+
+1. En el helmfile, volvé `version` del release a la versión anterior. Si cambiaste los values en la misma versión, volvé también ese cambio en git.
+2. Compará con `helmfile diff`.
+3. Aplicá con `helmfile apply`.
+4. Verificá el despliegue (§4).
+
+Con Helm, en una emergencia:
+
+1. Buscá la revisión anterior:
+
+   ```bash
+   helm history <release> -n <namespace>
+   ```
+
+2. Volvé a esa revisión. Helm usa el chart y los values de esa revisión:
+
+   ```bash
+   helm rollback <release> <revisión> -n <namespace>
+   ```
+
+3. Verificá el despliegue (§4).
+4. Volvé `version` en el helmfile a la misma versión. Si no lo hacés, el próximo `helmfile apply` instala otra vez la versión nueva.
+
+### 9.2 De `0.3.0` a `0.2.0`
+
+El chart `0.2.0` tiene otro selector en el Deployment: no tiene la label `app.kubernetes.io/component`. Kubernetes no permite cambiar el selector de un Deployment. Por eso hay que borrar el Deployment antes de volver atrás, igual que en la migración (§8.3).
+
+1. Borrá el Deployment:
+
+   ```bash
+   kubectl delete deployment <release>-multica-mcp -n <namespace>
+   ```
+
+   El MCP queda sin pods hasta el paso 2. Las sesiones MCP se pierden. Las vinculaciones están en Postgres y no se pierden.
+2. Volvé a `0.2.0` con una de estas opciones:
+   - Helm: `helm history` y `helm rollback <release> <revisión de 0.2.0> -n <namespace>`. Helm usa los values de esa revisión, con las claves de `0.2.0`.
+   - helmfile: poné `version: 0.2.0` y volvé los values a las claves de `0.2.0` (la tabla de §8.1, de derecha a izquierda). Lo más simple es revertir en git el commit de la migración. Después corré `helmfile diff` y `helmfile apply`.
+3. Verificá el despliegue (§4).
+
+Qué cambia al volver a `0.2.0`:
+
+- Helm borra el ConfigMap `app-<release>-multica-mcp` y el CronJob `cleanup-<release>-multica-mcp`, y crea el CronJob `<release>-multica-mcp-cleanup`.
+- El `Database` de db-operator y el Secret de claves tienen el mismo nombre en las dos versiones. Helm no los borra.
+- `0.2.0` monta las claves con modo `0440` y `fsGroup: 65532`.
+
+Si te olvidás del paso 1, `helm rollback` o `helmfile apply` fallan con un error de campo inmutable (`field is immutable`) en el selector del Deployment **[I]**. Borrá el Deployment y repetí el paso 2.
