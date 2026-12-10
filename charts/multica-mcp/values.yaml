@@ -84,9 +84,9 @@ containers:
       # additionalProperties: true
       # @schema
       # -- Configuration of the server, in a ConfigMap. The variables are in
-      # the README (section "Configuración"). The cleanup job reads the same
-      # ConfigMap. An empty value means the default of the server. **Values
-      # requires to be quoted** when is not a string.
+      # the `README.md` at the repository root (section "Configuración"). The
+      # cleanup job reads the same ConfigMap. An empty value means the default
+      # of the server. **Values requires to be quoted** when is not a string.
       # @default -- See values.yaml
       env:
         # Public URL of the MCP endpoint. Required. It must start with

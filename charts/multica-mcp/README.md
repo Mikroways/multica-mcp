@@ -1,16 +1,19 @@
 # Chart `multica-mcp`
 
-Chart de Helm del servidor MCP remoto para Multica. La configuración, las claves, la base de datos y el Ingress están en [`docs/deploy.md`](../../docs/deploy.md). La migración desde el chart `0.2.0` está en [`docs/deploy.md`, sección 8](../../docs/deploy.md#8-migrar-desde-el-chart-020).
+Chart de Helm del servidor MCP remoto para Multica. La configuración, las claves, la base de datos y el Ingress están en [`docs/deploy.md`](../../docs/deploy.md). La migración desde el chart `0.2.0` está en [`docs/deploy.md`, sección 8](../../docs/deploy.md#8-migrar-desde-el-chart-020). El rollback está en la [sección 9](../../docs/deploy.md#9-volver-a-una-versión-anterior-rollback). El Ingress exige TLS: ver la [sección 3.8](../../docs/deploy.md#38-ingress-ingress-nginx).
 
 ## Origen
 
 El chart sale del starter `multiple-containers` de [Mikroways/mw-helm-starter](https://github.com/Mikroways/mw-helm-starter), commit `916cc8ebe2e53d16765bec968f6320848c43ccd6`:
 
 ```bash
+cd "$(mktemp -d)"
 git clone https://github.com/Mikroways/mw-helm-starter.git
 git -C mw-helm-starter checkout 916cc8ebe2e53d16765bec968f6320848c43ccd6
 helm create multica-mcp -p "$PWD/mw-helm-starter/multiple-containers"
 ```
+
+Compará `multica-mcp/` con `charts/multica-mcp/` y aplicá los cambios de la tabla siguiente.
 
 | Workload | Clave de `values.yaml` |
 |---|---|
