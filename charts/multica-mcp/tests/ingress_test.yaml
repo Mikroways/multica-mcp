@@ -71,6 +71,45 @@ tests:
       - failedTemplate:
           errorPattern: ingress.hosts\[0\].host is required
 
+  - it: fails without TLS (the MCP is published only with TLS)
+    template: templates/validate.yaml
+    set:
+      ingress.enabled: true
+      ingress.hosts:
+        - host: mcp.example.com
+          paths:
+            - path: /mcp
+              pathType: Exact
+      ingress.tls: []
+    asserts:
+      - failedTemplate:
+          errorPattern: ingress.tls is required
+
+  - it: fails when the TLS hosts do not include an Ingress host
+    template: templates/validate.yaml
+    set:
+      ingress.enabled: true
+      ingress.hosts:
+        - host: mcp.example.com
+          paths:
+            - path: /mcp
+              pathType: Exact
+      ingress.tls:
+        - secretName: other-tls
+          hosts:
+            - other.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: ingress.tls has no entry for the host mcp.example.com
+
+  - it: without ingress, TLS is not required
+    template: templates/validate.yaml
+    set:
+      ingress.enabled: false
+      ingress.tls: []
+    asserts:
+      - notFailedTemplate: {}
+
   - it: fails without paths (--set ingress.hosts[0].host replaces the whole element)
     template: templates/validate.yaml
     set:

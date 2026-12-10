@@ -313,7 +313,9 @@ ingress:
           pathType: Prefix
 
   # -- Array of objects, specifying `secretName:` and `hosts:`. The last is
-  # an array of domains. Allows gotpl expressions
+  # an array of domains. Allows gotpl expressions. Required with
+  # `ingress.enabled`: every host of `ingress.hosts` needs an entry, or the
+  # chart fails. The MCP is published only with TLS.
   tls: []
   #  - secretName: multica-mcp-tls
   #    hosts:

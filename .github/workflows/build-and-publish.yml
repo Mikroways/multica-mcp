@@ -66,6 +66,7 @@ jobs:
             -f charts/multica-mcp/tests/values/required.yaml \
             --set ingress.enabled=true \
             --set-json 'ingress.hosts=[{"host":"mcp.example.com","paths":[{"path":"/mcp","pathType":"Exact"},{"path":"/.well-known/oauth-protected-resource","pathType":"Prefix"}]}]' \
+            --set-json 'ingress.tls=[{"secretName":"mcp-tls","hosts":["mcp.example.com"]}]' \
             > /dev/null
       - name: Install helm-unittest
         run: |

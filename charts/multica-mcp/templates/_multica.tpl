@@ -102,5 +102,21 @@ Checks of the values. They run from templates/validate.yaml, before any object.
 {{- fail (printf "ingress.hosts[%d].paths is required: write /mcp and /.well-known/oauth-protected-resource (see docs/deploy.md section 3.8)" $i) }}
 {{- end }}
 {{- end }}
+{{- /* The MCP is published only with TLS: every host needs a TLS entry. */}}
+{{- if not .Values.ingress.tls }}
+{{- fail "ingress.tls is required when ingress.enabled is true: the MCP is published only with TLS" }}
+{{- end }}
+{{- $tlsHosts := list }}
+{{- range .Values.ingress.tls }}
+{{- range .hosts }}
+{{- $tlsHosts = append $tlsHosts (tpl (toString .) $) }}
+{{- end }}
+{{- end }}
+{{- range .Values.ingress.hosts }}
+{{- $name := tpl (toString .host) $ }}
+{{- if not (has $name $tlsHosts) }}
+{{- fail (printf "ingress.tls has no entry for the host %s: the MCP is published only with TLS" $name) }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
