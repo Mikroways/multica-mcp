@@ -87,6 +87,9 @@ containers:
       # the `README.md` at the repository root (section "Configuración"). The
       # cleanup job reads the same ConfigMap. An empty value means the default
       # of the server. **Values requires to be quoted** when is not a string.
+      # MCP_ALLOW_INSECURE is only for local tests: the chart fails if it is
+      # not "false" here, in `config.secretEnv` or in `env`. The chart does not
+      # check `extraEnv` and `extraEnvFrom`.
       # @default -- See values.yaml
       env:
         # Public URL of the MCP endpoint. Required. It must start with
@@ -124,14 +127,16 @@ containers:
 
     # -- String with a YAML list of extra sources of environment variables, as
     # explained by `kubectl explain pod.spec.containers.envFrom`. It is rendered
-    # with tpl, so it allows gotpl expressions.
+    # with tpl, so it allows gotpl expressions. Not checked for
+    # MCP_ALLOW_INSECURE: do not set it here.
     extraEnvFrom: ""
 
     # -- String with a YAML list of extra environment variables, as explained by
     # `kubectl explain pod.spec.containers.env`. It is rendered with tpl.
     # Change made to the starter: the starter has no way to use `valueFrom`.
     # Default: the database connection, from the Secret and the ConfigMap of
-    # db-operator (see `database`).
+    # db-operator (see `database`). Not checked for MCP_ALLOW_INSECURE: do not
+    # set it here.
     extraEnv: |
       {{- include "multica-mcp.databaseEnv" . }}
 

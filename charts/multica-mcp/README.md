@@ -32,6 +32,10 @@ Para actualizar el chart con una versión nueva del starter, aplicá estos cambi
 | `templates/deployment.yaml` | Anotación `checksum/keys` con `keys.create: true`. | Un cambio de las claves reinicia el servidor. |
 | `templates/cronjob.yaml` | Clave `activeDeadlineSeconds` en el Job. | Con `concurrencyPolicy: Forbid`, un Job colgado bloquea las corridas siguientes. |
 | `templates/tests/test-connection.yaml` | Borrado. | Pide `GET /` al puerto `8080`. El servidor no responde `200` en esa ruta. |
+| `templates/NOTES.txt` | Reescrito. | Dice dónde está el endpoint MCP y qué rutas quedan en el puerto interno. |
+| `Chart.yaml` | `name`, `description`, `version`, `appVersion`, `home`, `sources` y el comentario con el commit del starter. | Datos de multica-mcp. |
+| `.helmignore` | Agrega `tests/`. | Los tests de `helm-unittest` no van en el paquete. |
+| `values.yaml` | Valores de multica-mcp en las claves del starter: `containers.app` (imagen, `config.env`, `extraEnv`, puertos, probes, `extraVolumeMounts`, `resources`), `cronjobs.cleanup`, `extraVolumes`, `service.ports`, `ingress.hosts`, `httpRoute.rules`. Se quita el sidecar `nginx`. Claves propias: `keys`, `database`, `networkPolicy` y `metrics`. | El starter trae valores de ejemplo. |
 | `tests/` | Reemplazado por los tests de este chart. | Los tests del starter usan sus propios values (sidecar nginx). |
 | `README.md` | Reemplazado por este archivo. | — |
 

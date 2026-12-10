@@ -92,6 +92,33 @@ listener and the chart does not see it. */}}
 {{- if not (get $env "MULTICA_API_URL") }}
 {{- fail "containers.app.config.env.MULTICA_API_URL is required" }}
 {{- end }}
+{{- /*
+MCP_ALLOW_INSECURE=true lets the server use http:// for Keycloak, the JWKS and
+Multica, and another PGSSLMODE. It is only for local tests. The chart 0.2.0
+did not allow it. Checked: env, config.env and config.secretEnv of every
+container of containers, jobs, cronjobs and extraDeployments. Not checked:
+extraEnv and extraEnvFrom (free text).
+*/}}
+{{- $sources := list (dict "owner" "containers" "containers" .Values.containers) }}
+{{- range $kind := list "jobs" "cronjobs" "extraDeployments" }}
+{{- range $name, $spec := (get $.Values $kind) }}
+{{- $sources = append $sources (dict "owner" (printf "%s.%s.containers" $kind $name) "containers" (default dict $spec).containers) }}
+{{- end }}
+{{- end }}
+{{- range $source := $sources }}
+{{- range $container, $spec := (default dict $source.containers) }}
+{{- $spec = default dict $spec }}
+{{- $places := dict "env" (default dict $spec.env) "config.env" (dig "config" "env" dict $spec) "config.secretEnv" (dig "config" "secretEnv" dict $spec) }}
+{{- range $place := list "env" "config.env" "config.secretEnv" }}
+{{- $vars := default dict (get $places $place) }}
+{{- if hasKey $vars "MCP_ALLOW_INSECURE" }}
+{{- if ne (toString (get $vars "MCP_ALLOW_INSECURE")) "false" }}
+{{- fail (printf "MCP_ALLOW_INSECURE must be \"false\" in %s.%s.%s: it allows http:// and another PGSSLMODE, only for local tests" $source.owner $container $place) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- if .Values.autoscaling.enabled }}
 {{- fail "autoscaling.enabled is not supported: the MCP sessions live in memory, keep one replica" }}
 {{- end }}
