@@ -29,7 +29,7 @@ const ClockSkew = 30 * time.Second
 
 // Config holds the public values of the protected resource.
 type Config struct {
-	ResourceURL    string   // public URL of /mcp, for example https://multica-mcp.mikroways.net/mcp
+	ResourceURL    string   // public URL of /mcp, for example https://multica-mcp.example.com/mcp
 	Issuer         string   // Keycloak realm URL
 	Scopes         []string // scopes_supported in the metadata
 	SessionTimeout time.Duration

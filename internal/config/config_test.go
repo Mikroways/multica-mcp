@@ -72,12 +72,12 @@ func TestSQLiteNeedsPath(t *testing.T) {
 }
 
 func TestDefaults(t *testing.T) {
-	c, err := config.Load(env(map[string]string{"MCP_RESOURCE_URL": "https://multica-mcp.mikroways.net/mcp"}))
+	c, err := config.Load(env(map[string]string{"MCP_RESOURCE_URL": "https://multica-mcp.example.com/mcp"}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	const iss = "https://idp.mikroways.net/auth/realms/mikroways"
-	if c.ResourceURL != "https://multica-mcp.mikroways.net/mcp" ||
+	if c.ResourceURL != "https://multica-mcp.example.com/mcp" ||
 		c.Issuer != iss ||
 		c.JWKSURL != iss+"/protocol/openid-connect/certs" ||
 		c.Audience != "multica-mcp" ||

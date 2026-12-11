@@ -18,7 +18,7 @@ La configuración tiene dos reglas:
 | Audiencia (recurso) | `multica-mcp`. Es distinta del client ID a propósito. |
 | Client scope | `multica-mcp` |
 | Redirect URI | `https://claude.ai/api/mcp/auth_callback` |
-| URL del conector | `https://<host-del-mcp>/mcp`, por ejemplo `https://multica-mcp.mikroways.net/mcp` |
+| URL del conector | La de tu despliegue (`config.resourceURL`). En esta guía: `https://multica-mcp.example.com/mcp` (ejemplo). |
 
 El servidor rechaza un token si falla uno de estos controles:
 
@@ -215,7 +215,7 @@ Los pasos del Owner de la organización de Claude y de cada miembro están en el
 
 ## 7. Descubrimiento del servidor de autorización
 
-Claude lee `https://<host-del-mcp>/.well-known/oauth-protected-resource/mcp`. Ahí encuentra el issuer. Después busca la metadata del issuer. Un cliente MCP prueba estas URL:
+Claude lee `https://multica-mcp.example.com/.well-known/oauth-protected-resource/mcp` (con el host de tu despliegue). Ahí encuentra el issuer. Después busca la metadata del issuer. Un cliente MCP prueba estas URL:
 
 | URL | Resultado |
 |---|---|
@@ -273,7 +273,7 @@ Esta configuración no usa DCR. El realm publica un `registration_endpoint`, per
 
 | Valor del chart | Valor |
 |---|---|
-| `config.resourceURL` | `https://<host-del-mcp>/mcp` |
+| `config.resourceURL` | La URL de tu despliegue, por ejemplo `https://multica-mcp.example.com/mcp` |
 | `config.oidc.issuer` | `https://idp.mikroways.net/auth/realms/mikroways` |
 | `config.oidc.audience` | `multica-mcp` |
 | `config.oidc.allowedAZP` | `[multica-mcp-claude]` |
@@ -287,7 +287,7 @@ Los valores de Multica, las claves, la base y la NetworkPolicy están en [docs/d
 2. En una conversación, decí "¿mi cuenta de Multica está vinculada?". Resultado esperado: Claude usa `estado_cuenta` y dice que la cuenta no está vinculada.
 3. Conectate con un usuario que no tiene el email verificado. Resultado esperado: el MCP responde `403` y Claude no puede usar las herramientas.
 4. Si el paso 2 falla antes de la pantalla de Keycloak, aplicá la [sección 7](#7-descubrimiento-del-servidor-de-autorización): primero las IP de Anthropic y después la ruta de la metadata.
-5. Si el paso 2 falla en Keycloak con `invalid_scope`, no cambies nada todavía. Claude pide `offline_access` porque el realm lo publica en `scopes_supported`, y el client no tiene ese scope (sección 3.5). Hay dos opciones. Decide quien es responsable del proyecto, no la persona que sigue esta guía:
+5. Si el paso 2 falla en Keycloak con `invalid_scope`, no cambies nada todavía. Avisá a quien es responsable del proyecto y esperá su decisión. Claude pide `offline_access` porque el realm lo publica en `scopes_supported`, y el client no tiene ese scope (sección 3.5). Hay dos opciones. Decide quien es responsable del proyecto, no la persona que sigue esta guía:
    - **Opción A.** Agregar `offline_access` al client `multica-mcp-claude` como **Optional**. Claude recibe un refresh token de larga duración (offline). Ese token sigue válido después de que vence la sesión de Keycloak, hasta que alguien lo revoca o vence la sesión offline del realm.
    - **Opción B.** Sacar `offline_access` de `scopes_supported` del realm. En **Client scopes** > `offline_access` > **Settings**, poné **Include in OpenID Provider Metadata** en `Off`. El cambio vale para todo el realm: otros clients que leen la metadata dejan de ver `offline_access`, pero lo pueden pedir igual. Verificá el resultado:
 

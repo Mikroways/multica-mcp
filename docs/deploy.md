@@ -175,12 +175,12 @@ El Ingress del chart publica sólo dos rutas: `/mcp` (`Exact`) y `/.well-known/o
 ```yaml
 config:
   # Tiene que ser el host del Ingress, terminado en /mcp.
-  resourceURL: https://multica-mcp.mikroways.net/mcp
+  resourceURL: https://multica-mcp.example.com/mcp
 
 ingress:
   enabled: true
   className: nginx
-  host: multica-mcp.mikroways.net
+  host: multica-mcp.example.com
   annotations:
     # Cada confirmación espera la respuesta del usuario hasta 2 minutos.
     nginx.ingress.kubernetes.io/proxy-read-timeout: "180"

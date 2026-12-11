@@ -26,7 +26,7 @@ import (
 	"github.com/Mikroways/multica-mcp/internal/tools"
 )
 
-const resourceURL = "https://mcp.example/mcp"
+const resourceURL = "https://multica-mcp.example.com/mcp"
 
 // syncBuffer is a bytes.Buffer safe for concurrent writes.
 type syncBuffer struct {

@@ -23,7 +23,7 @@ Antes, quien administra Keycloak aplica [docs/keycloak.md](docs/keycloak.md).
 2. Hacé clic en **Add custom connector**.
 3. Completá:
    - **Name**: `Multica`.
-   - **URL**: `https://<host-del-mcp>/mcp`.
+   - **URL**: la URL pública de `/mcp` de tu despliegue, por ejemplo `https://multica-mcp.example.com/mcp`. Es el valor `config.resourceURL` del chart ([docs/deploy.md](docs/deploy.md#38-ingress-ingress-nginx)).
 4. Abrí **Advanced settings**.
 5. Completá:
    - **OAuth Client ID**: `multica-mcp-claude`.
@@ -186,7 +186,7 @@ Las versiones publicadas están en `ghcr.io/mikroways/multica-mcp` y el chart en
 
 ```bash
 helm lint charts/multica-mcp \
-  --set config.resourceURL=https://multica-mcp.example/mcp \
+  --set config.resourceURL=https://multica-mcp.example.com/mcp \
   --set keys.existingSecret=multica-mcp-keys \
   --set database.dbOperator.create=true --set database.dbOperator.instance=rds \
   --set database.tls.caConfigMap=rds-ca

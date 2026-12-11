@@ -171,7 +171,7 @@ ingress:
   enabled: false
   className: ""
   annotations: {}
-  # Public host, for example multica-mcp.mikroways.net
+  # Public host, for example multica-mcp.example.com
   host: ""
   tls:
     enabled: true

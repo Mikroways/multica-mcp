@@ -45,17 +45,17 @@ jobs:
       - name: go test
         run: go test -race ./...
       - name: helm lint
-        run: helm lint charts/multica-mcp --set config.resourceURL=https://mcp.example.com/mcp
+        run: helm lint charts/multica-mcp --set config.resourceURL=https://multica-mcp.example.com/mcp
       - name: helm template
         run: |
           helm template ci charts/multica-mcp \
-            --set config.resourceURL=https://mcp.example.com/mcp \
+            --set config.resourceURL=https://multica-mcp.example.com/mcp \
             --set keys.existingSecret=multica-mcp-keys \
             --set database.secretName=multica-mcp-db \
             --set database.configMapName=multica-mcp-db \
             --set database.tls.caConfigMap=rds-ca \
             --set ingress.enabled=true \
-            --set ingress.host=mcp.example.com \
+            --set ingress.host=multica-mcp.example.com \
             > /dev/null
 
   # Contract tests against Multica v0.14.3 (images pinned by digest). They use
