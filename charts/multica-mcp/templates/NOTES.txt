@@ -1,3 +1,3 @@
-multica-mcp publica el endpoint MCP en {{ .Values.config.resourceURL }}.
+multica-mcp publica el endpoint MCP en {{ .Values.containers.app.config.env.MCP_RESOURCE_URL }}.
 La metadata del recurso protegido está en /.well-known/oauth-protected-resource/mcp.
-/healthz, /readyz y /metrics quedan en el puerto interno {{ .Values.service.internalPort }} y no salen por el Ingress.
+/healthz, /readyz y /metrics quedan en el puerto interno 9090 y no salen por el Ingress.

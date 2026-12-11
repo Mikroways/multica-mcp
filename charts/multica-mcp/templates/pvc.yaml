@@ -1,0 +1,47 @@
+{{- $cronjobContainers := dict -}}
+{{- range $cronjobName, $cronjobValues := .Values.cronjobs }}
+{{- range $i, $container := $cronjobValues.containers }}
+  {{- $_ := set $cronjobContainers $i (deepCopy $container) -}}
+{{- end -}}
+{{- end -}}
+{{- $jobContainers := dict -}}
+{{- range $jobName, $jobValues := .Values.jobs }}
+{{- range $i, $container := $jobValues.containers }}
+  {{- $_ := set $jobContainers $i (deepCopy $container) -}}
+{{- end -}}
+{{- end -}}
+{{- $extraDeploymentContainers := dict -}}
+{{- range $deploymentName, $deploymentValues := .Values.extraDeployments }}
+{{- range $i, $container := $deploymentValues.containers }}
+  {{- $_ := set $extraDeploymentContainers $i (deepCopy $container) -}}
+{{- end -}}
+{{- end -}}
+{{- range $i, $container := (merge $jobContainers $cronjobContainers $extraDeploymentContainers .Values.containers ) }}
+{{- range $volName, $volSpec := $container.persistence }}
+{{- if and $container.persistence (not $volSpec.existingClaim) }}
+---
+kind: PersistentVolumeClaim
+apiVersion: v1
+metadata:
+  {{- if $volSpec.annotations }}
+  annotations:
+    {{- toYaml $volSpec.annotations | nindent 4 }}
+  {{- end }}
+  name: {{ include "multica-mcp.pvcName" (dict "root" $ "container" $i "volumeName" $volName "volumeSpec" $volSpec) }}
+  labels:
+    {{- include "multica-mcp.labels" $ | nindent 4 }}
+spec:
+  accessModes:
+  {{- range (required (printf "Persistence for container %s must define accessModes" $i) $volSpec.accessModes) }}
+    - {{ . | quote }}
+  {{- end }}
+  {{- with $volSpec.resources }}
+  resources:
+  {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- if $volSpec.storageClassName }}
+  storageClassName: {{ $volSpec.storageClassName | quote }}
+  {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

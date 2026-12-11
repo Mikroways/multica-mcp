@@ -1,0 +1,99 @@
+suite: CronJob of the cleanup job
+release:
+  name: mcp
+values:
+  - values/required.yaml
+templates:
+  - templates/cronjob.yaml
+tests:
+  - it: runs "multica-mcp cleanup" every day, one run at a time
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: CronJob
+      - equal:
+          path: metadata.name
+          value: cleanup-mcp-multica-mcp
+      - equal:
+          path: spec.schedule
+          value: "17 3 * * *"
+      - equal:
+          path: spec.concurrencyPolicy
+          value: Forbid
+      - equal:
+          path: spec.successfulJobsHistoryLimit
+          value: 1
+      - equal:
+          path: spec.failedJobsHistoryLimit
+          value: 3
+      - equal:
+          path: spec.jobTemplate.spec.backoffLimit
+          value: 1
+      # A hung Job must not block the next runs (concurrencyPolicy: Forbid).
+      - equal:
+          path: spec.jobTemplate.spec.activeDeadlineSeconds
+          value: 1800
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.restartPolicy
+          value: Never
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].name
+          value: cleanup
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].args
+          value:
+            - cleanup
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].image
+          value: ghcr.io/mikroways/multica-mcp:0.3.0
+
+  - it: reads the same configuration as the server
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].envFrom
+          content:
+            configMapRef:
+              name: app-mcp-multica-mcp
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: PGPASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: multica-mcp-db
+                key: POSTGRES_PASSWORD
+
+  - it: the pod has the labels of the NetworkPolicy, but not the selector of the Service
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.template.metadata.labels
+          value:
+            app.kubernetes.io/name: multica-mcp
+            app.kubernetes.io/instance: mcp
+            app.kubernetes.io/component: cleanup-mcp-multica-mcp
+
+  - it: has requests and a memory limit
+    asserts:
+      - exists:
+          path: spec.jobTemplate.spec.template.spec.containers[0].resources.requests.cpu
+      - exists:
+          path: spec.jobTemplate.spec.template.spec.containers[0].resources.requests.memory
+      - exists:
+          path: spec.jobTemplate.spec.template.spec.containers[0].resources.limits.memory
+
+  - it: activeDeadlineSeconds can be changed
+    set:
+      cronjobs.cleanup.activeDeadlineSeconds: 600
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.activeDeadlineSeconds
+          value: 600
+
+  - it: can be suspended
+    set:
+      cronjobs.cleanup.suspend: true
+    asserts:
+      - equal:
+          path: spec.suspend
+          value: true

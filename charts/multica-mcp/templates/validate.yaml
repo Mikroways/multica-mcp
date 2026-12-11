@@ -1,0 +1,2 @@
+{{- /* Renders nothing. It fails when the values are not valid. */ -}}
+{{- include "multica-mcp.validate" . -}}

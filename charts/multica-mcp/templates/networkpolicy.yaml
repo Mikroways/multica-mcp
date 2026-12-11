@@ -8,16 +8,11 @@ metadata:
   labels:
     {{- include "multica-mcp.labels" . | nindent 4 }}
 spec:
-  # Selects the server and the cleanup job.
+  # Selects the server and the cleanup job: both pods have these labels.
   podSelector:
     matchLabels:
+      app.kubernetes.io/name: {{ include "multica-mcp.name" . }}
       app.kubernetes.io/instance: {{ .Release.Name }}
-    matchExpressions:
-      - key: app.kubernetes.io/name
-        operator: In
-        values:
-          - {{ include "multica-mcp.name" . }}
-          - {{ include "multica-mcp.name" . }}-cleanup
   policyTypes:
     - Ingress
     - Egress

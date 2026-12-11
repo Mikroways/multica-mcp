@@ -1,0 +1,54 @@
+suite: MCP_ALLOW_INSECURE is not allowed
+release:
+  name: mcp
+values:
+  - values/required.yaml
+templates:
+  - templates/validate.yaml
+tests:
+  - it: fails with MCP_ALLOW_INSECURE in containers.app.config.env
+    set:
+      containers.app.config.env.MCP_ALLOW_INSECURE: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: MCP_ALLOW_INSECURE must be "false" in containers.app.config.env
+
+  - it: fails with MCP_ALLOW_INSECURE in containers.app.config.secretEnv
+    set:
+      containers.app.config.secretEnv.MCP_ALLOW_INSECURE: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: MCP_ALLOW_INSECURE must be "false" in containers.app.config.secretEnv
+
+  - it: fails with MCP_ALLOW_INSECURE in containers.app.env
+    set:
+      containers.app.env.MCP_ALLOW_INSECURE: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: MCP_ALLOW_INSECURE must be "false" in containers.app.env
+
+  - it: fails with MCP_ALLOW_INSECURE in the container of the cleanup job
+    set:
+      cronjobs.cleanup.containers.cleanup.env.MCP_ALLOW_INSECURE: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: MCP_ALLOW_INSECURE must be "false" in cronjobs.cleanup.containers.cleanup.env
+
+  - it: fails with an empty value (only "false" is accepted)
+    set:
+      containers.app.config.env.MCP_ALLOW_INSECURE: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: MCP_ALLOW_INSECURE must be "false"
+
+  - it: passes with MCP_ALLOW_INSECURE "false"
+    set:
+      containers.app.config.env.MCP_ALLOW_INSECURE: "false"
+      containers.app.config.secretEnv.MCP_ALLOW_INSECURE: "false"
+      containers.app.env.MCP_ALLOW_INSECURE: "false"
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: passes without MCP_ALLOW_INSECURE
+    asserts:
+      - notFailedTemplate: {}

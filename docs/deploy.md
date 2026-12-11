@@ -2,6 +2,8 @@
 
 Esta guía es para quien despliega el MCP con helmfile y SOPS en Kubernetes.
 
+**[I]** marca un dato inferido, que no se probó. Verificalo cuando apliques el paso.
+
 ## 1. Qué necesita el MCP
 
 | Dependencia | Para qué |
@@ -46,6 +48,20 @@ Cada clave es un valor aleatorio de 32 bytes en base64. Las tres claves son dist
 
 ## 3. Valores del chart
 
+El chart sale del starter `multiple-containers` de [mw-helm-starter](https://github.com/Mikroways/mw-helm-starter) (chart `0.3.0` o posterior). El servidor está en `containers.app` y el job de limpieza en `cronjobs.cleanup`. La configuración del servidor son variables de entorno en `containers.app.config.env`: los nombres están en el README, sección "Configuración". Para migrar desde el chart `0.2.0`, ver la [sección 8](#8-migrar-desde-el-chart-020).
+
+Valores mínimos:
+
+```yaml
+containers:
+  app:
+    config:
+      env:
+        MCP_RESOURCE_URL: https://multica-mcp.mikroways.net/mcp
+```
+
+Además hacen falta las claves (§3.1), la base de datos (§3.2) y el CA de RDS (§3.3).
+
 ### 3.1 Claves
 
 Opción A: el chart crea el Secret con los valores que descifra SOPS.
@@ -65,7 +81,9 @@ keys:
   existingSecret: multica-mcp-keys
 ```
 
-El Secret se monta como archivos en `/etc/multica-mcp/keys`, sólo lectura. Con la opción A, un cambio de las claves reinicia el pod (anotación `checksum/keys`).
+El Secret se monta como archivos en `/etc/multica-mcp/keys`, sólo lectura, en el servidor y en el job de limpieza (`extraVolumes` y `extraVolumeMounts`). Las claves nunca son variables de entorno. Con la opción A, un cambio de las claves reinicia el pod (anotación `checksum/keys`).
+
+Los archivos tienen modo `0444`. El pod no fija `fsGroup`, así que los archivos son de `root:root`. La imagen corre con el usuario `65532`, que es el único usuario del contenedor. Con `0440` el servidor no puede leer las claves.
 
 ### 3.2 Base de datos (db-operator)
 
@@ -131,13 +149,16 @@ La conexión usa `sslmode=verify-full`: el MCP verifica el certificado de RDS y 
 ### 3.4 Multica
 
 ```yaml
-multica:
-  apiURL: https://api-multica.mikroways.net
+containers:
+  app:
+    config:
+      env:
+        MULTICA_API_URL: https://api-multica.mikroways.net
 ```
 
 ### 3.5 Job de limpieza
 
-Un CronJob corre `multica-mcp cleanup` todos los días (`cleanup.schedule`, por defecto `17 3 * * *`). El job:
+Un CronJob (`cleanup-<release>-multica-mcp`) corre `multica-mcp cleanup` todos los días (`cronjobs.cleanup.schedule`, por defecto `17 3 * * *`). Para pausarlo, usá `cronjobs.cleanup.suspend: true`. El job lee el mismo ConfigMap que el servidor (`app-<release>-multica-mcp`), la misma base y las mismas claves. El job:
 
 1. Busca las vinculaciones inválidas y las que no se usan hace más de 90 días.
 2. Revoca el PAT de cada una en Multica.
@@ -157,7 +178,7 @@ Antes de activarla, verificá que el CNI del cluster aplica NetworkPolicy, tambi
 
 ### 3.7 Réplicas
 
-Las sesiones MCP, el último workspace de cada usuario y los valores `confirmacion` viven en memoria: el chart usa una réplica.
+Las sesiones MCP, el último workspace de cada usuario y los valores `confirmacion` viven en memoria: el chart usa una réplica. El chart falla con `autoscaling.enabled: true`.
 
 Los límites locales también son por réplica:
 
@@ -170,17 +191,30 @@ Todas las réplicas salen por la misma IP. Con más de una réplica, el límite 
 
 ### 3.8 Ingress (ingress-nginx)
 
-El Ingress del chart publica sólo dos rutas: `/mcp` (`Exact`) y `/.well-known/oauth-protected-resource` (`Prefix`, incluye `/.well-known/oauth-protected-resource/mcp`). `/healthz`, `/readyz` y `/metrics` quedan dentro del cluster, en el puerto `9090`.
+Publicá sólo dos rutas: `/mcp` (`Exact`) y `/.well-known/oauth-protected-resource` (`Prefix`, incluye `/.well-known/oauth-protected-resource/mcp`). El Ingress va siempre al puerto `8080`. `/healthz`, `/readyz` y `/metrics` quedan dentro del cluster, en el puerto `9090`.
+
+`ingress.hosts` es una lista. Una lista de los values reemplaza la lista por defecto entera: escribí las dos rutas con el host. `--set ingress.hosts[0].host=...` borra las rutas. El chart falla si un host no tiene host o rutas.
+
+El MCP se publica sólo con TLS. Con `ingress.enabled: true`, cada host de `ingress.hosts` tiene que estar en `ingress.tls`. Si no está, el chart falla.
 
 ```yaml
-config:
-  # Tiene que ser el host del Ingress, terminado en /mcp.
-  resourceURL: https://multica-mcp.mikroways.net/mcp
+containers:
+  app:
+    config:
+      env:
+        # Tiene que ser el host del Ingress, terminado en /mcp.
+        MCP_RESOURCE_URL: https://multica-mcp.mikroways.net/mcp
 
 ingress:
   enabled: true
   className: nginx
-  host: multica-mcp.mikroways.net
+  hosts:
+    - host: multica-mcp.mikroways.net
+      paths:
+        - path: /mcp
+          pathType: Exact
+        - path: /.well-known/oauth-protected-resource
+          pathType: Prefix
   annotations:
     # Cada confirmación espera la respuesta del usuario hasta 2 minutos.
     nginx.ingress.kubernetes.io/proxy-read-timeout: "180"
@@ -191,9 +225,9 @@ ingress:
     # Opcional, si el cluster usa cert-manager:
     # cert-manager.io/cluster-issuer: <issuer>
   tls:
-    enabled: true
-    # Por defecto: <release>-multica-mcp-tls
-    secretName: ""
+    - secretName: multica-mcp-tls
+      hosts:
+        - multica-mcp.mikroways.net
 ```
 
 Por qué los timeouts:
@@ -207,8 +241,11 @@ Si el cluster usa otro controller de Ingress, aplicá el mismo criterio: timeout
 ### 3.9 Confirmación antes de arrancar agentes
 
 ```yaml
-confirmation:
-  fallback: "off"
+containers:
+  app:
+    config:
+      env:
+        MCP_CONFIRMATION_FALLBACK: "off"
 ```
 
 Con `off` (por defecto), un cliente de Claude sin elicitación no puede arrancar agentes.
@@ -222,6 +259,8 @@ El detalle y el riesgo están en [docs/operations.md, sección 4](operations.md#
 1. `kubectl get pods`: el pod está `Ready`. `/readyz` responde `200` sólo cuando el JWKS de Keycloak está cargado y Postgres responde.
 2. En los logs, buscá `"msg":"server started"`.
 3. Desde Claude, corré `estado_cuenta` y después `vincular_cuenta`.
+
+Si el despliegue falla, volvé a la versión anterior ([sección 9](#9-volver-a-una-versión-anterior-rollback)).
 
 ## 5. Rotar la clave de cifrado
 
@@ -238,7 +277,7 @@ El detalle y el riesgo están en [docs/operations.md, sección 4](operations.md#
 4. Corré `rekey` una vez, con la misma configuración que el Deployment. Ejemplo con el CronJob (el comando no se probó en un cluster):
 
    ```bash
-   kubectl create job --from=cronjob/<release>-multica-mcp-cleanup rekey-manual \
+   kubectl create job --from=cronjob/cleanup-<release>-multica-mcp rekey-manual \
      --dry-run=client -o yaml | sed 's/- cleanup/- rekey/' | kubectl apply -f -
    ```
 
@@ -274,7 +313,7 @@ El workflow `.github/workflows/build-and-publish.yml` hace esto:
 
 | Evento | Qué hace |
 |---|---|
-| Pull request a `main` | Corre `gofmt`, `go vet`, `go test -race`, `helm lint`, `helm template` y los tests de contrato contra Multica `v0.14.3`. Construye la imagen y empaqueta el chart. **No publica nada.** |
+| Pull request a `main` | Corre `gofmt`, `go vet`, `go test -race`, `hadolint`, `helm lint`, `helm template`, `helm unittest` y los tests de contrato contra Multica `v0.14.3`. Construye la imagen, la analiza con `trivy` (falla con una vulnerabilidad `HIGH` o `CRITICAL` que tiene arreglo) y empaqueta el chart. **No publica nada.** |
 | Tag `v*` en `Mikroways/multica-mcp` | Corre los mismos tests, incluidos los de contrato. Publica la imagen y el chart con la versión del tag. |
 
 Sólo un tag publica. Crear el tag es la confirmación humana de la publicación. Un tag en un fork no publica nada. Un tag sobre un commit que no está en `main` tampoco: el job falla antes de publicar.
@@ -367,6 +406,156 @@ releases:
       - secrets/multica-mcp.sops.yaml  # keys (§2 y §3.1), cifrado con SOPS
 ```
 
-- `values/multica-mcp.yaml` tiene `config`, `multica`, `database` e `ingress` (§3.2 a §3.8). Los valores de Keycloak están en `docs/keycloak.md` §9.
+- `values/multica-mcp.yaml` tiene `containers.app.config.env`, `database` e `ingress` (§3.2 a §3.8). Los valores de Keycloak están en `docs/keycloak.md` §9.
 - `secrets/multica-mcp.sops.yaml` tiene el bloque `keys` con `create: true` (§3.1). helmfile lo descifra con el plugin helm-secrets.
 - Fijá siempre `version`. Para actualizar, cambiá `version` y aplicá con `helmfile diff` y `helmfile apply`.
+
+## 8. Migrar desde el chart `0.2.0`
+
+El chart `0.3.0` sale del starter `multiple-containers` de mw-helm-starter. Cambian las claves de `values.yaml`. El chart no acepta las claves viejas: una clave vieja no tiene efecto.
+
+### 8.1 Tabla de claves
+
+| Clave en `0.2.0` | Clave en `0.3.0` |
+|---|---|
+| `replicaCount`, `nameOverride`, `fullnameOverride` | Sin cambio |
+| `config.resourceURL` | `containers.app.config.env.MCP_RESOURCE_URL`. Tiene que empezar con `https://`: si no, el chart falla. |
+| `config.oidc.issuer` | `containers.app.config.env.OIDC_ISSUER` |
+| `config.oidc.jwksURL` | `containers.app.config.env.OIDC_JWKS_URL` |
+| `config.oidc.audience` | `containers.app.config.env.OIDC_AUDIENCE` |
+| `config.oidc.allowedAZP` (lista) | `containers.app.config.env.OIDC_ALLOWED_AZP` (texto, separado por comas) |
+| `config.oidc.allowedAlgs` (lista) | `containers.app.config.env.OIDC_ALLOWED_ALGS` (texto, separado por comas) |
+| `config.scopesSupported` (lista) | `containers.app.config.env.MCP_SCOPES_SUPPORTED` (texto, separado por comas) |
+| `config.logLevel` | `containers.app.config.env.LOG_LEVEL` |
+| `config.sessionTimeout` | `containers.app.config.env.MCP_SESSION_TIMEOUT` |
+| `multica.apiURL` | `containers.app.config.env.MULTICA_API_URL` |
+| `confirmation.fallback` (agregada en `main` por el PR #8, sin release) | `containers.app.config.env.MCP_CONFIRMATION_FALLBACK`. Valores: `off` (por defecto) o `signed` (§3.9). |
+| `image.repository`, `image.tag`, `image.pullPolicy` | Sin cambio |
+| `resources` | `containers.app.resources` |
+| `securityContext` | `containerSecurityContext` |
+| `podSecurityContext.runAsUser`, `runAsGroup`, `fsGroup` | Se quitan. La imagen define el usuario (`USER 65532:65532`). |
+| `podLabels` | Se quita. El starter no la tiene. |
+| `serviceAccount.create`, `name`, `annotations` | Sin cambio |
+| `service.type` | Sin cambio |
+| `service.port` | `service.ports[0].port` y `service.servicePort` |
+| `service.internalPort` | `service.ports[1].port` |
+| `ingress.enabled`, `ingress.className`, `ingress.annotations` | Sin cambio |
+| `ingress.host` | `ingress.hosts[0].host`. Cada host lleva las dos rutas (§3.8): sin rutas, el chart falla. |
+| `ingress.tls.enabled`, `ingress.tls.secretName` | `ingress.tls` (lista con `secretName` y `hosts`). En `0.2.0` el TLS estaba activo por defecto, con el Secret `<release>-multica-mcp-tls`. En `0.3.0` la lista está vacía por defecto: escribila. Con `ingress.enabled: true`, el chart falla sin una entrada con `secretName` para cada host. Para conservar el certificado de `0.2.0`, usá `secretName: <release>-multica-mcp-tls`. |
+| `cleanup.enabled: false` | `cronjobs.cleanup.suspend: true` |
+| `cleanup.schedule` | `cronjobs.cleanup.schedule` |
+| `cleanup.resources` | `cronjobs.cleanup.containers.cleanup.resources` |
+| No existía | `cronjobs.cleanup.activeDeadlineSeconds` (por defecto `1800`): duración máxima de cada Job de limpieza. |
+| `keys.*` | Sin cambio |
+| `database.*` | Sin cambio |
+| `networkPolicy.*` | Sin cambio |
+| `metrics.serviceMonitor.*` | Sin cambio |
+| `imagePullSecrets`, `nodeSelector`, `tolerations`, `affinity`, `podAnnotations` | Sin cambio |
+
+### 8.2 Nombres de objetos
+
+| Objeto | `0.2.0` | `0.3.0` |
+|---|---|---|
+| Deployment | `<release>-multica-mcp` | Sin cambio |
+| Contenedor del servidor | `multica-mcp` | `app` |
+| CronJob | `<release>-multica-mcp-cleanup` | `cleanup-<release>-multica-mcp` |
+| ConfigMap de la configuración | No existía (variables en el Deployment) | `app-<release>-multica-mcp` |
+| Secret de claves (`keys.create: true`) | `<release>-multica-mcp-keys` | Sin cambio |
+| `Database` de db-operator y su Secret | `<release>-multica-mcp-db`, `<release>-multica-mcp-db-credentials` | Sin cambio |
+
+El `Database` de db-operator conserva el nombre: la actualización no crea otra base.
+
+### 8.3 Pasos
+
+Prepará todo antes del paso 4: desde ese paso el MCP no tiene pods.
+
+1. Cambiá los values del release con la tabla de §8.1. Con el Ingress activo, escribí `ingress.hosts` con las dos rutas e `ingress.tls` con un `secretName` para cada host (§3.8).
+2. Corré `helmfile diff`. Tiene que terminar sin errores: un values inválido hace fallar el render, por ejemplo sin `ingress.tls`.
+3. En la salida del diff, verificá que el `Database` de db-operator y el Secret de claves no se borran.
+4. Borrá el Deployment. El selector del Deployment agrega la label `app.kubernetes.io/component`, y Kubernetes no permite cambiar el selector de un Deployment:
+
+   ```bash
+   kubectl delete deployment <release>-multica-mcp -n <namespace>
+   ```
+
+   El MCP queda sin pods hasta el paso 5. Las sesiones MCP viven en memoria y se pierden, igual que en cualquier reinicio del pod. Las vinculaciones están en Postgres y no se pierden.
+5. Aplicá con `helmfile apply`. helmfile crea el Deployment nuevo **[I]**.
+6. Verificá el despliegue (§4).
+
+Estos pasos no se probaron en un cluster. Los marcados con **[I]** son inferidos.
+
+## 9. Volver a una versión anterior (rollback)
+
+La versión del chart fija también la versión de la imagen (`appVersion`, §7.1). Volver a un chart anterior vuelve también a la imagen anterior.
+
+### 9.0 Antes de volver atrás: migraciones de la base
+
+El servidor aplica las migraciones de la base al arrancar y nunca las deshace. Una versión anterior no aplica las migraciones que no conoce, pero tampoco borra las columnas o tablas que agregó la versión nueva.
+
+1. Abrí `internal/store/migrations.go` en el tag de la versión nueva (por ejemplo, `v0.3.1`) y en el tag de la versión anterior.
+2. Compará el `version` más alto de la lista `migrations` en los dos tags.
+3. Si es el mismo número, seguí con §9.1 o §9.2.
+4. Si la versión nueva tiene una migración más, elegí una opción:
+   - No vuelvas atrás. Corregí el problema con una versión nueva.
+   - Restaurá el backup de la base de antes de la actualización y después volvé atrás. Se pierden las vinculaciones creadas o cambiadas después del backup: esos usuarios vinculan su cuenta otra vez.
+
+Hasta `0.3.0` hay una sola migración (`version: 1`).
+
+### 9.1 Entre versiones con las mismas claves (por ejemplo, de `0.3.1` a `0.3.0`)
+
+Con helmfile (GitOps, el camino normal):
+
+1. En el helmfile, volvé `version` del release a la versión anterior. Si cambiaste los values en la misma versión, volvé también ese cambio en git.
+2. Compará con `helmfile diff`.
+3. Aplicá con `helmfile apply`.
+4. Verificá el despliegue (§4).
+
+Con Helm, en una emergencia:
+
+1. Buscá la revisión anterior:
+
+   ```bash
+   helm history <release> -n <namespace>
+   ```
+
+   Si la revisión no aparece (Helm guarda un número limitado de revisiones), usá la opción con helmfile.
+2. Volvé a esa revisión. Helm usa el chart y los values de esa revisión:
+
+   ```bash
+   helm rollback <release> <revisión> -n <namespace>
+   ```
+
+3. Verificá el despliegue (§4).
+4. Volvé `version` en el helmfile a la misma versión. Si no lo hacés, el próximo `helmfile apply` instala otra vez la versión nueva.
+
+### 9.2 De `0.3.0` a `0.2.0`
+
+El chart `0.2.0` tiene otro selector en el Deployment: no tiene la label `app.kubernetes.io/component`. Kubernetes no permite cambiar el selector de un Deployment. Por eso hay que borrar el Deployment antes de volver atrás, igual que en la migración (§8.3).
+
+Prepará todo antes del paso 3: desde ese paso el MCP no tiene pods.
+
+1. Elegí cómo volver a `0.2.0`:
+   - Helm: corré `helm history <release> -n <namespace>` y anotá el número de la revisión de `0.2.0`. Si no aparece, usá helmfile.
+   - helmfile: poné `version: 0.2.0` y volvé los values a las claves de `0.2.0` (la tabla de §8.1, de derecha a izquierda). Lo más simple es revertir en git el commit de la migración.
+2. Con helmfile, corré `helmfile diff`. Tiene que terminar sin errores.
+3. Borrá el Deployment:
+
+   ```bash
+   kubectl delete deployment <release>-multica-mcp -n <namespace>
+   ```
+
+   El MCP queda sin pods hasta el paso 4. Las sesiones MCP se pierden. Las vinculaciones están en Postgres y no se pierden.
+4. Aplicá la opción del paso 1. Helm o helmfile crean el Deployment de `0.2.0` **[I]**.
+   - Helm: `helm rollback <release> <revisión de 0.2.0> -n <namespace>`. Helm usa los values de esa revisión, con las claves de `0.2.0`.
+   - helmfile: `helmfile apply`.
+5. Verificá el despliegue (§4).
+
+Qué cambia al volver a `0.2.0` **[I]**:
+
+- Helm borra el ConfigMap `app-<release>-multica-mcp` y el CronJob `cleanup-<release>-multica-mcp`, y crea el CronJob `<release>-multica-mcp-cleanup`.
+- El `Database` de db-operator y el Secret de claves tienen el mismo nombre en las dos versiones. Helm no los borra.
+- `0.2.0` monta las claves con modo `0440` y `fsGroup: 65532`.
+
+Si te olvidás del paso 3, `helm rollback` o `helmfile apply` fallan con un error de campo inmutable (`field is immutable`) en el selector del Deployment **[I]**. Borrá el Deployment y repetí el paso 4.
+
+Estos pasos no se probaron en un cluster. Los marcados con **[I]** son inferidos.

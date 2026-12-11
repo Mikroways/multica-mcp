@@ -267,13 +267,15 @@ Esta configuración no usa DCR. El realm publica un `registration_endpoint`, per
 
 ## 9. Valores del Helm chart
 
+Los valores van en `containers.app.config.env` (chart `0.3.0` o posterior).
+
 | Valor del chart | Valor |
 |---|---|
-| `config.resourceURL` | `https://<host-del-mcp>/mcp` |
-| `config.oidc.issuer` | `https://idp.mikroways.net/auth/realms/mikroways` |
-| `config.oidc.audience` | `multica-mcp` |
-| `config.oidc.allowedAZP` | `[multica-mcp-claude]` |
-| `config.oidc.allowedAlgs` | `[RS256]` |
+| `MCP_RESOURCE_URL` | `https://<host-del-mcp>/mcp` |
+| `OIDC_ISSUER` | `https://idp.mikroways.net/auth/realms/mikroways` |
+| `OIDC_AUDIENCE` | `multica-mcp` |
+| `OIDC_ALLOWED_AZP` | `multica-mcp-claude` |
+| `OIDC_ALLOWED_ALGS` | `RS256` |
 
 Los valores de Multica, las claves, la base y la NetworkPolicy están en [docs/deploy.md](deploy.md).
 

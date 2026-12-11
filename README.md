@@ -184,14 +184,15 @@ Las versiones publicadas están en `ghcr.io/mikroways/multica-mcp` y el chart en
 
 ## Helm
 
+El chart sale del starter `multiple-containers` de [mw-helm-starter](https://github.com/Mikroways/mw-helm-starter). El servidor está en `containers.app` y el job de limpieza en `cronjobs.cleanup`. Los cambios sobre el starter están en `charts/multica-mcp/README.md`.
+
 ```bash
-helm lint charts/multica-mcp \
-  --set config.resourceURL=https://multica-mcp.example/mcp \
-  --set keys.existingSecret=multica-mcp-keys \
-  --set database.dbOperator.create=true --set database.dbOperator.instance=rds \
-  --set database.tls.caConfigMap=rds-ca
+helm lint charts/multica-mcp -f charts/multica-mcp/tests/values/required.yaml
+helm unittest charts/multica-mcp
 ```
 
-El detalle de los valores (claves, db-operator, TLS, CronJob, NetworkPolicy y confirmación) está en [docs/deploy.md](docs/deploy.md).
+`helm unittest` necesita el plugin [helm-unittest](https://github.com/helm-unittest/helm-unittest) `v1.3.0`.
+
+El detalle de los valores (claves, db-operator, TLS, CronJob, NetworkPolicy y confirmación) está en [docs/deploy.md](docs/deploy.md). La migración desde el chart `0.2.0` está en [docs/deploy.md](docs/deploy.md#8-migrar-desde-el-chart-020) §8.
 
 El Ingress publica sólo `/mcp` y `/.well-known/oauth-protected-resource`. Las sesiones MCP viven en memoria: el chart usa una réplica.

@@ -1,3 +1,9 @@
+# Default values for multica-mcp.
+# Created with mw-helm-starter/multiple-containers. The keys of the starter keep
+# their meaning; the keys of multica-mcp are at the end of this file.
+# Migration from the chart 0.2.0: docs/deploy.md, section 8.
+
+# -- Fixed scale used when autoscaling is disabled.
 # Sessions of MCP Streamable HTTP live in memory. Keep one replica.
 # The local limits are per replica (security review N-a):
 #   - send-code: 1 per user every 60 s, and 4 per minute in total;
@@ -8,63 +14,494 @@
 replicaCount: 1
 
 image:
-  repository: ghcr.io/mikroways/multica-mcp
-  # Default: .Chart.AppVersion
-  tag: ""
+  # -- Main image pullPolicy defined as default value when a container dont set
+  # this value
   pullPolicy: IfNotPresent
+  # -- Image of the server. The server and the cleanup job use it.
+  repository: ghcr.io/mikroways/multica-mcp
+  # -- Image tag. Empty: the chart appVersion. The publish workflow sets
+  # appVersion to the version of the tag, so the chart uses the image of the
+  # same version.
+  tag: ""
 
+# -- Array of initContainers. Each element can use fields as explained by
+# `kubectl explain pod.spec.initContainers[]`
+initContainers: []
+
+containers:
+  # -- Server container (`multica-mcp`, without arguments).
+  # @default -- Application container fields
+  app:
+    image:
+      # -- Image to use for deploying. Use main image.repository when not set
+      repository: ""
+      # -- Image pullPolicy
+      pullPolicy: IfNotPresent
+      # -- Overrides the image tag whose default is main image:tag or chart appVersion.
+      tag: ""
+
+    # @schema
+    # additionalProperties: true
+    # @schema
+    # -- Container resources.
+    # Origin of the values: local measurement of multica-mcp at commit 2ad5500
+    # (go build, STORE_DRIVER=sqlite): 20 MiB RSS at rest and 23 MiB after 400 requests
+    # without a token. There is no load test with open MCP sessions yet. The
+    # memory limit leaves room for the sessions in memory (MCP_SESSION_TIMEOUT)
+    # and the JWKS cache. Check the values with `kubectl top pod` after the first
+    # deployment. No CPU limit: it throttles the server even when the node has
+    # free CPU.
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 128Mi
+
+    # @schema
+    # additionalProperties: true
+    # @schema
+    # -- Key value pairs created as environment of container pod. This key has a
+    # higher precedence than `config.env` and `config.secretEnv`. It allows gotpl
+    # expressions.
+    env: {}
+
+    # -- Container configuration using Configmap and / or Secret
+    config:
+      # @schema
+      # additionalProperties: true
+      # @schema
+      # -- Configmap annotations. Useful for helm hooks / ArgoCD waves
+      envAnnotations: {}
+
+      # @schema
+      # additionalProperties: true
+      # @schema
+      # -- Secret annotations. Useful for helm hooks / ArgoCD waves
+      secretEnvAnnotations: {}
+
+      # @schema
+      # additionalProperties: true
+      # @schema
+      # -- Configuration of the server, in a ConfigMap. The variables are in
+      # the `README.md` at the repository root (section "Configuración"). The
+      # cleanup job reads the same ConfigMap. An empty value means the default
+      # of the server. **Values requires to be quoted** when is not a string.
+      # MCP_ALLOW_INSECURE is only for local tests: the chart fails if it is
+      # not "false" here, in `config.secretEnv` or in `env`. The chart does not
+      # check `extraEnv` and `extraEnvFrom`.
+      # @default -- See values.yaml
+      env:
+        # Public URL of the MCP endpoint. Required. It must start with
+        # https:// and end in /mcp.
+        MCP_RESOURCE_URL: ""
+        OIDC_ISSUER: https://idp.mikroways.net/auth/realms/mikroways
+        # Default: <issuer>/protocol/openid-connect/certs
+        OIDC_JWKS_URL: ""
+        OIDC_AUDIENCE: multica-mcp
+        # Client IDs (azp) allowed, separated by commas. Must be different
+        # from the audience.
+        OIDC_ALLOWED_AZP: multica-mcp-claude
+        OIDC_ALLOWED_ALGS: RS256
+        MCP_SCOPES_SUPPORTED: openid,email,multica-mcp
+        LOG_LEVEL: info
+        MCP_SESSION_TIMEOUT: 30m
+        # Confirmation before an action that starts an agent. The server asks
+        # with MCP elicitation when the Claude client supports it. This is the
+        # mode for clients without elicitation:
+        #   off:    the actions that start agents do not run (default).
+        #   signed: preview and a signed `confirmacion` of one use. The model can
+        #           confirm without the user. Text of Multica (a description or a
+        #           comment by any member or agent) can tell the model to call the
+        #           tool again with the `confirmacion` it got: then an agent starts
+        #           another agent and no person confirms. Turn it on only with a
+        #           written decision of the project owner that accepts this risk.
+        # The server fails at start with any other value.
+        MCP_CONFIRMATION_FALLBACK: "off"
+        # Multica API. The server calls it with the PAT of each user. Required.
+        MULTICA_API_URL: https://api-multica.mikroways.net
+        # Do not change: the chart mounts the keys (keys) and the CA bundle of
+        # RDS (database.tls) in these paths. config.env does not allow gotpl
+        # expressions with .Values: the starter renders them with the
+        # container as context.
+        MCP_KEYS_DIR: /etc/multica-mcp/keys
+        STORE_DRIVER: postgres
+        PGSSLMODE: verify-full
+        PGSSLROOTCERT: /etc/multica-mcp/db-ca/rds-ca.pem
+
+      # @schema
+      # additionalProperties: true
+      # @schema
+      # -- Sensitive key value pairs, in a Secret, as environment variables.
+      # Not used: the keys of the server are files (see `keys`), and the
+      # database credentials come from db-operator (see `database`).
+      secretEnv: {}
+
+    # -- String with a YAML list of extra sources of environment variables, as
+    # explained by `kubectl explain pod.spec.containers.envFrom`. It is rendered
+    # with tpl, so it allows gotpl expressions. Not checked for
+    # MCP_ALLOW_INSECURE: do not set it here.
+    extraEnvFrom: ""
+
+    # -- String with a YAML list of extra environment variables, as explained by
+    # `kubectl explain pod.spec.containers.env`. It is rendered with tpl.
+    # Change made to the starter: the starter has no way to use `valueFrom`.
+    # Default: the database connection, from the Secret and the ConfigMap of
+    # db-operator (see `database`). Not checked for MCP_ALLOW_INSECURE: do not
+    # set it here.
+    extraEnv: |
+      {{- include "multica-mcp.databaseEnv" . }}
+
+    # -- Array of container ports. Each element can use fields as explained by
+    # `kubectl explain pod.spec.containers[].ports`
+    ports:
+      # /mcp and /.well-known/oauth-protected-resource (public).
+      - name: http
+        containerPort: 8080
+        protocol: TCP
+      # /healthz, /readyz and /metrics (inside the cluster only).
+      - name: internal
+        containerPort: 9090
+        protocol: TCP
+
+    # @schema
+    # additionalProperties: true
+    # @schema
+    # -- Enable persistence using a PersistentVolumeClaims. Not used: the
+    # server keeps its data in Postgres.
+    persistence: {}
+
+    # -- Array of extra volume mounts to be added to the container. Each element can use
+    # fields as explained by `kubectl explain pod.spec.containers[].volumeMounts`.
+    # Default: the keys of the server and the CA bundle of RDS, read-only.
+    extraVolumeMounts: &volumeMounts
+      - name: keys
+        mountPath: /etc/multica-mcp/keys
+        readOnly: true
+      - name: db-ca
+        mountPath: /etc/multica-mcp/db-ca
+        readOnly: true
+
+    # @schema
+    # additionalProperties: true
+    # @schema
+    # -- Overrides the first-level keys of `containerSecurityContext`, for
+    # example `readOnlyRootFilesystem: false`. A nested key, like
+    # `capabilities`, replaces the default as a whole.
+    securityContext: {}
+
+    # @schema
+    # additionalProperties: true
+    # @schema
+    # -- livenessProbe of the server, on the internal port.
+    livenessProbe:
+      httpGet:
+        path: /healthz
+        port: internal
+
+    # @schema
+    # additionalProperties: true
+    # @schema
+    # -- readinessProbe of the server: 200 only when the JWKS of Keycloak is
+    # loaded and Postgres answers.
+    readinessProbe:
+      httpGet:
+        path: /readyz
+        port: internal
+
+    # @schema
+    # additionalProperties: true
+    # @schema
+    # -- Define a custom
+    # [startupProbe](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+    startupProbe: {}
+
+# -- Array of objects, each one having key `name:` and value is a secretName.
+# Allows gotpl expressions
 imagePullSecrets: []
+  # - name: "{{ .Values.global.regcred }}"
+
+# @ignored
 nameOverride: ""
+
+# @ignored
 fullnameOverride: ""
 
-config:
-  # Public URL of the MCP endpoint. Required. It must end in /mcp.
-  resourceURL: ""
-  oidc:
-    issuer: https://idp.mikroways.net/auth/realms/mikroways
-    # Default: <issuer>/protocol/openid-connect/certs
-    jwksURL: ""
-    audience: multica-mcp
-    # Client IDs (azp) allowed. Must be different from the audience.
-    allowedAZP:
-      - multica-mcp-claude
-    allowedAlgs:
-      - RS256
-  scopesSupported:
-    - openid
-    - email
-    - multica-mcp
-  logLevel: info
-  sessionTimeout: 30m
+# @ignored
+serviceAccount:
+  # Specifies whether a service account should be created
+  create: true
+  # @schema
+  # additionalProperties: true
+  # @schema
+  # Annotations to add to the service account
+  annotations: {}
+  # The name of the service account to use.
+  # If not set and create is true, a name is generated using the fullname template
+  name: ""
+  # Mount the service account token in the pods. The server does not call the
+  # Kubernetes API: keep it false.
+  automount: false
 
-# Confirmation before an action that starts an agent.
-# The server asks with MCP elicitation when the Claude client supports it.
-confirmation:
-  # Mode for clients without elicitation:
-  #   off:    the actions that start agents do not run (default).
-  #   signed: preview and a signed `confirmacion` of one use. The model can
-  #           confirm without the user. Text of Multica (a description or a
-  #           comment by any member or agent) can tell the model to call the
-  #           tool again with the `confirmacion` it got: then an agent starts
-  #           another agent and no person confirms. Turn it on only with a
-  #           written decision of the project owner that accepts this risk.
-  fallback: "off"
+# @schema
+# additionalProperties: true
+# @schema
+# @ignored
+podAnnotations: {}
 
-# Multica API. The server calls it with the PAT of each user.
-multica:
-  apiURL: https://api-multica.mikroways.net
+# @schema
+# additionalProperties: true
+# @schema
+# -- Pod securityContext of the Deployment, jobs, cronjobs and extraDeployments.
+# The defaults meet the PodSecurity `restricted` profile. The image sets
+# `USER 65532:65532`: do not set `runAsUser`.
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+# @schema
+# additionalProperties: true
+# @schema
+# -- Default securityContext of every container, initContainers included. The
+# `securityContext` of a container overrides its first-level keys: a nested key,
+# like `capabilities`, replaces the default as a whole. The defaults meet
+# the PodSecurity `restricted` profile. The root filesystem is read-only: the
+# containers can write only to `/tmp` (see `tmpVolume`) and to their volumes.
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+tmpVolume:
+  # -- Mount an emptyDir on `/tmp` in every container, initContainers included:
+  # the root filesystem is read-only
+  enabled: true
+  # @schema
+  # additionalProperties: true
+  # @schema
+  # -- emptyDir fields, for example `sizeLimit` or `medium`
+  emptyDir: {}
+
+service:
+  # -- Service type (ClusterIP, NodePort, LoadBalancer)
+  type: ClusterIP
+
+  # -- Port of the Service used by the Ingress and the HTTPRoute: the public
+  # port. Never the internal port.
+  servicePort: 8080
+
+  # -- Array of service ports. Each element can use fields as explained by
+  # `kubectl explain service.spec.ports`
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+    # Health and metrics. The Ingress never routes to this port.
+    - name: internal
+      port: 9090
+      targetPort: internal
+      protocol: TCP
+
+ingress:
+  # -- Enable ingress or not
+  enabled: false
+  # -- IngressClass name
+  className: ""
+
+  # @schema
+  # additionalProperties: true
+  # @schema
+  # -- key value pairs for ingress annotations. For ingress-nginx, see
+  # docs/deploy.md section 3.8 (timeouts and buffering).
+  annotations: {}
+
+  # -- Array of objects, specifying `host:` and `paths:`. Allows gotpl
+  # expressions. Set the host: an empty host accepts every host, and the chart
+  # fails. Publish only /mcp and /.well-known/oauth-protected-resource.
+  hosts:
+    - host: ""
+      paths:
+        - path: /mcp
+          pathType: Exact
+        - path: /.well-known/oauth-protected-resource
+          pathType: Prefix
+
+  # -- Array of objects, specifying `secretName:` and `hosts:`. The last is
+  # an array of domains. Allows gotpl expressions. Required with
+  # `ingress.enabled`: every host of `ingress.hosts` needs an entry with a
+  # `secretName`, or the chart fails. The MCP is published only with TLS.
+  # Write the exact host, also with a wildcard certificate: the chart compares
+  # the hosts as text and does not accept `*.domain`.
+  tls: []
+  #  - secretName: multica-mcp-tls
+  #    hosts:
+  #      - multica-mcp.example.com
+
+httpRoute:
+  # -- Enable HTTPRoute or not
+  enabled: false
+
+  # @schema
+  # additionalProperties: true
+  # @schema
+  # -- key value pairs for HTTPRoute annotations
+  annotations: {}
+
+  # -- Array of objects, specifying `name:` and optionally `group:`, `kind:`,
+  # `namespace:`, `sectionName:` and `port:`, which are all strings except
+  # for `port:` which is an integer
+  parentRefs: []
+
+  # Allows gotpl expressions.
+  # -- Array of strings, specifying hostnames
+  hostnames: []
+
+  # -- Array of objects, specifying `matches:` and `filters:`. Each one is an
+  # array of objects. Publish only /mcp and /.well-known/oauth-protected-resource.
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: /mcp
+        - path:
+            type: PathPrefix
+            value: /.well-known/oauth-protected-resource
+      filters: []
+
+  # @schema
+  # additionalProperties: true
+  # @schema
+  # -- key value pairs for HTTPRoute labels
+  labels: {}
+
+autoscaling:
+  # -- Not supported: the MCP sessions live in memory. The chart fails if it is
+  # true.
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 1
+  targetCPUUtilizationPercentage: 80
+  targetMemoryUtilizationPercentage: 80
+
+# @ignored
+nodeSelector: {}
+
+# @ignored
+tolerations: []
+
+# @ignored
+affinity: {}
+
+# -- Array of extra volumes to be added to the pod. Each element can use fields
+# as explained by `kubectl explain pod.spec.volumes`. It is rendered with tpl
+# (change made to the starter).
+# Default: the Secret of the keys and the ConfigMap with the CA bundle of RDS.
+# If you change this list, change `cronjobs.cleanup.extraVolumes` too.
+extraVolumes: &volumes
+  # The keys are files, never environment variables (design §6.2).
+  # Mode 0444: without fsGroup the files belong to root:root, and the image
+  # runs as the user 65532. The container has only this user.
+  - name: keys
+    secret:
+      secretName: '{{ include "multica-mcp.keysSecretName" . }}'
+      defaultMode: 0444
+      items:
+        - key: encryption_keys
+          path: encryption_keys
+        - key: confirmation_hmac_key
+          path: confirmation_hmac_key
+        - key: email_hmac_key
+          path: email_hmac_key
+  - name: db-ca
+    configMap:
+      name: '{{ include "multica-mcp.dbCAConfigMapName" . }}'
+      items:
+        - key: '{{ .Values.database.tls.caKey }}'
+          # Fixed name: PGSSLROOTCERT in containers.app.config.env uses it.
+          path: rds-ca.pem
+
+# @schema
+# additionalProperties: true
+# @schema
+# -- Dictionary of jobs. Key is the job name and value repeats a deployment
+# podTemplate adding custom job fields.
+# @default -- No jobs.
+jobs: {}
+
+# @schema
+# additionalProperties: true
+# @schema
+# -- Dictionary of extra deployments. Key is the deployment name and value
+# repeats a deployment podTemplate adding custom deployments fields.
+# @default -- No extra deployments.
+extraDeployments: {}
+
+# @schema
+# additionalProperties: true
+# @schema
+# -- Dictionary of cronjobs. Key is the cronjob name and value repeats a
+# deployment podTemplate adding custom cronjob fields.
+# @default -- The cleanup job.
+cronjobs:
+  # -- Removes invalid links and links not used for 90 days, and revokes their
+  # PATs in Multica (design §5.2). Use `suspend: true` to stop it.
+  cleanup:
+    schedule: "17 3 * * *"
+    suspend: false
+    concurrencyPolicy: Forbid
+    successfulJobsHistoryLimit: 1
+    failedJobsHistoryLimit: 3
+    backoffLimit: 1
+    # Maximum duration of each Job, in seconds (change made to the starter).
+    # With concurrencyPolicy Forbid, a hung Job blocks the next runs, and the
+    # PATs of unused links are not revoked. Each call to Multica has a timeout
+    # of 15 s.
+    activeDeadlineSeconds: 1800
+    containers:
+      cleanup:
+        # Image of the server (main image).
+        image: {}
+        args:
+          - cleanup
+        # Origin of the values: local measurement of `multica-mcp cleanup` at
+        # commit 2ad5500 (STORE_DRIVER=sqlite, without links): 17 MiB peak RSS and
+        # 0.06 s of CPU. With Postgres and many links to revoke it uses more
+        # memory: the limit leaves room for that. Check the values in the log
+        # of the first runs (`kubectl top pod` while it runs).
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            memory: 64Mi
+        # Same configuration as the server: its ConfigMap and the database.
+        extraEnvFrom: |
+          - configMapRef:
+              name: {{ include "multica-mcp.containerObjectName" (dict "root" $ "container" "app") }}
+        extraEnv: |
+          {{- include "multica-mcp.databaseEnv" . }}
+        extraVolumeMounts: *volumeMounts
+    extraVolumes: *volumes
+
+# ---------------------------------------------------------------------------
+# Keys of multica-mcp. They are not part of the starter.
+# ---------------------------------------------------------------------------
 
 # Keys of the server (design §6.2). They go in a Secret of their own,
 # separate from the database credentials, mounted as files.
 # Generate each key with: openssl rand -base64 32
 # See docs/deploy.md.
 keys:
-  # Name of an existing Secret with the keys encryption_keys,
+  # -- Name of an existing Secret with the keys encryption_keys,
   # confirmation_hmac_key and email_hmac_key.
   existingSecret: ""
-  # Or create the Secret from these values (helmfile + SOPS: never in clear in git).
+  # -- Or create the Secret from these values (helmfile + SOPS: never in clear in git).
   create: false
-  # JSON: {"active":"<id>","keys":{"<id>":"<base64 of 32 bytes>"}}
+  # -- JSON: {"active":"<id>","keys":{"<id>":"<base64 of 32 bytes>"}}
   encryptionKeys: ""
   confirmationHMACKey: ""
   emailHMACKey: ""
@@ -72,61 +509,49 @@ keys:
 # External Postgres (RDS) with db-operator. The chart has no Postgres of its own.
 database:
   dbOperator:
-    # Create the Database resource (kinda.rocks/v1beta1) of db-operator.
+    # -- Create the Database resource (kinda.rocks/v1beta1) of db-operator.
     create: false
-    # Name of the DbInstance (RDS) of db-operator. Required with create.
+    # -- Name of the DbInstance (RDS) of db-operator. Required with create.
     instance: ""
     deletionProtected: true
     cleanup: false
-  # Secret and ConfigMap with the credentials, in the format of db-operator.
+  # -- Secret and ConfigMap with the credentials, in the format of db-operator.
   # Default with dbOperator.create: <fullname>-db-credentials.
   secretName: ""
   configMapName: ""
-  # Keys inside the Secret and the ConfigMap.
+  # -- Keys inside the Secret and the ConfigMap.
   keys:
     database: POSTGRES_DB
     user: POSTGRES_USER
     password: POSTGRES_PASSWORD
     host: DB_CONN
     port: DB_PORT
-  # If set, the host and port are these values, not the ConfigMap.
+  # -- If set, the host and port are these values, not the ConfigMap.
   host: ""
   port: ""
   # TLS with a verified certificate (sslmode=verify-full).
   tls:
-    # ConfigMap with the CA bundle of RDS (for example global-bundle.pem from
+    # -- ConfigMap with the CA bundle of RDS (for example global-bundle.pem from
     # https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem). Required.
     caConfigMap: ""
     caKey: global-bundle.pem
-
-# Job that removes invalid links and links not used for 90 days,
-# and revokes their PATs in Multica (design §5.2).
-cleanup:
-  enabled: true
-  schedule: "17 3 * * *"
-  resources:
-    requests:
-      cpu: 10m
-      memory: 32Mi
-    limits:
-      memory: 64Mi
 
 # NetworkPolicy (review B2). Check that the CNI of the cluster applies
 # NetworkPolicy, also for egress, before you enable it.
 networkPolicy:
   enabled: false
-  # Namespaces that can reach the public port (8080): the ingress controller.
+  # -- Namespaces that can reach the public port (8080): the ingress controller.
   ingressFrom:
     - namespaceSelector:
         matchLabels:
           kubernetes.io/metadata.name: ingress-nginx
-  # Namespaces that can reach the internal port (9090): monitoring.
+  # -- Namespaces that can reach the internal port (9090): monitoring.
   metricsFrom:
     - namespaceSelector:
         matchLabels:
           kubernetes.io/metadata.name: monitoring
+  # -- Other egress: Keycloak (443), Multica (443) and RDS (5432).
   # DNS is always allowed (kube-system, port 53).
-  # Other egress: Keycloak (443), Multica (443) and RDS (5432).
   # Use the CIDRs of your network when you know them.
   egress:
     - to:
@@ -138,58 +563,8 @@ networkPolicy:
         - port: 5432
           protocol: TCP
 
-serviceAccount:
-  create: true
-  name: ""
-  annotations: {}
-
-podAnnotations: {}
-podLabels: {}
-
-podSecurityContext:
-  runAsNonRoot: true
-  runAsUser: 65532
-  runAsGroup: 65532
-  fsGroup: 65532
-  seccompProfile:
-    type: RuntimeDefault
-
-securityContext:
-  allowPrivilegeEscalation: false
-  readOnlyRootFilesystem: true
-  capabilities:
-    drop:
-      - ALL
-
-service:
-  type: ClusterIP
-  port: 8080
-  # Health and metrics. The Ingress never routes to this port.
-  internalPort: 9090
-
-ingress:
-  enabled: false
-  className: ""
-  annotations: {}
-  # Public host, for example multica-mcp.mikroways.net
-  host: ""
-  tls:
-    enabled: true
-    secretName: ""
-
 metrics:
   serviceMonitor:
     enabled: false
     interval: 30s
     labels: {}
-
-resources:
-  requests:
-    cpu: 50m
-    memory: 64Mi
-  limits:
-    memory: 128Mi
-
-nodeSelector: {}
-tolerations: []
-affinity: {}

@@ -1,0 +1,13 @@
+# Minimum values to render the chart. No real secret: only names of objects.
+containers:
+  app:
+    config:
+      env:
+        MCP_RESOURCE_URL: https://mcp.example.com/mcp
+keys:
+  existingSecret: multica-mcp-keys
+database:
+  secretName: multica-mcp-db
+  configMapName: multica-mcp-db
+  tls:
+    caConfigMap: rds-ca
