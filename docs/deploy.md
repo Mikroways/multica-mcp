@@ -241,8 +241,11 @@ Si el cluster usa otro controller de Ingress, aplicá el mismo criterio: timeout
 ### 3.9 Confirmación antes de arrancar agentes
 
 ```yaml
-confirmation:
-  fallback: "off"
+containers:
+  app:
+    config:
+      env:
+        MCP_CONFIRMATION_FALLBACK: "off"
 ```
 
 Con `off` (por defecto), un cliente de Claude sin elicitación no puede arrancar agentes.
@@ -426,6 +429,7 @@ El chart `0.3.0` sale del starter `multiple-containers` de mw-helm-starter. Camb
 | `config.logLevel` | `containers.app.config.env.LOG_LEVEL` |
 | `config.sessionTimeout` | `containers.app.config.env.MCP_SESSION_TIMEOUT` |
 | `multica.apiURL` | `containers.app.config.env.MULTICA_API_URL` |
+| `confirmation.fallback` (agregada en `main` por el PR #8, sin release) | `containers.app.config.env.MCP_CONFIRMATION_FALLBACK`. Valores: `off` (por defecto) o `signed` (§3.9). |
 | `image.repository`, `image.tag`, `image.pullPolicy` | Sin cambio |
 | `resources` | `containers.app.resources` |
 | `securityContext` | `containerSecurityContext` |

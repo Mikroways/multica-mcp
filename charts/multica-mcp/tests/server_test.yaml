@@ -24,11 +24,21 @@ tests:
             MCP_SCOPES_SUPPORTED: openid,email,multica-mcp
             LOG_LEVEL: info
             MCP_SESSION_TIMEOUT: 30m
+            MCP_CONFIRMATION_FALLBACK: "off"
             MULTICA_API_URL: https://api-multica.mikroways.net
             MCP_KEYS_DIR: /etc/multica-mcp/keys
             STORE_DRIVER: postgres
             PGSSLMODE: verify-full
             PGSSLROOTCERT: /etc/multica-mcp/db-ca/rds-ca.pem
+
+  - it: MCP_CONFIRMATION_FALLBACK is off by default and accepts signed
+    template: templates/configmap.yaml
+    set:
+      containers.app.config.env.MCP_CONFIRMATION_FALLBACK: signed
+    asserts:
+      - equal:
+          path: data.MCP_CONFIRMATION_FALLBACK
+          value: signed
 
   - it: the server reads the ConfigMap and the database credentials of db-operator
     template: templates/deployment.yaml

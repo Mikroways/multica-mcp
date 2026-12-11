@@ -73,7 +73,7 @@ El paso 3 no revoca los PATs en Multica: el paso 4 lo hace. Si las claves del MC
 
 - Si la vista previa no muestra agentes: el MCP ejecuta la acción.
 - Si el cliente de Claude declara elicitación: el MCP le pregunta al usuario, fuera del modelo, con el nombre del agente y del workspace. Sólo ejecuta si el usuario acepta.
-- Si el cliente no declara elicitación, depende de `confirmation.fallback`:
+- Si el cliente no declara elicitación, depende de `containers.app.config.env.MCP_CONFIRMATION_FALLBACK`:
   - `off` (por defecto): el MCP no ejecuta la acción. El usuario recibe una línea corta.
   - `signed` (confirmación firmada): el MCP devuelve una vista previa y un `confirmacion`. El modelo llama otra vez con ese valor. El valor vale 5 minutos y una sola vez. Está atado al usuario, a la herramienta, a los ids resueltos y a los argumentos.
 
@@ -89,7 +89,7 @@ Con `off`, este camino no existe. Encendé `signed` sólo con una decisión escr
 
 ### 4.2 Cambiar el modo
 
-1. Cambiá `confirmation.fallback` en los values del release de Helm que despliega el chart (por ejemplo, el helmfile del cluster).
+1. Cambiá `containers.app.config.env.MCP_CONFIRMATION_FALLBACK` en los values del release de Helm que despliega el chart (por ejemplo, el helmfile del cluster).
 2. Aplicá el cambio. El pod se reinicia.
 3. Con `signed`, verificá en el log de arranque la línea `signed confirmation enabled`.
 

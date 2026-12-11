@@ -106,6 +106,18 @@ containers:
         MCP_SCOPES_SUPPORTED: openid,email,multica-mcp
         LOG_LEVEL: info
         MCP_SESSION_TIMEOUT: 30m
+        # Confirmation before an action that starts an agent. The server asks
+        # with MCP elicitation when the Claude client supports it. This is the
+        # mode for clients without elicitation:
+        #   off:    the actions that start agents do not run (default).
+        #   signed: preview and a signed `confirmacion` of one use. The model can
+        #           confirm without the user. Text of Multica (a description or a
+        #           comment by any member or agent) can tell the model to call the
+        #           tool again with the `confirmacion` it got: then an agent starts
+        #           another agent and no person confirms. Turn it on only with a
+        #           written decision of the project owner that accepts this risk.
+        # The server fails at start with any other value.
+        MCP_CONFIRMATION_FALLBACK: "off"
         # Multica API. The server calls it with the PAT of each user. Required.
         MULTICA_API_URL: https://api-multica.mikroways.net
         # Do not change: the chart mounts the keys (keys) and the CA bundle of
