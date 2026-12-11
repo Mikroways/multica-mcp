@@ -15,18 +15,16 @@ Este documento es para quien opera el MCP en el cluster. El despliegue, las clav
 
 Los logs nunca tienen tokens, el `confirmacion`, códigos, emails, cuerpos de Multica ni argumentos de las herramientas.
 
-## 2. Límites por IP de Multica (NAT compartido)
+## 2. Límites por IP de Multica
 
-El egress del cluster sale por un NAT gateway con 2 IP elásticas. Otros clientes de Multica usan el mismo NAT.
-
-Multica limita por IP:
+Multica limita por IP de origen:
 
 | Endpoint | Límite de Multica | Uso en el MCP |
 |---|---|---|
 | `POST /auth/send-code` | 5 por minuto por IP | `vincular_cuenta` |
 | `POST /auth/verify-code` | 20 por minuto por IP | `confirmar_codigo` |
 
-Estos límites son compartidos con todo lo que sale por el NAT, no sólo con el MCP. El MCP tiene sus propios límites locales (`charts/multica-mcp/values.yaml`), pero no ve el tráfico de los otros clientes.
+Si el egress del cluster es compartido, otros usuarios de esa misma IP pueden usar estos límites. El MCP tiene sus propios límites locales (`charts/multica-mcp/values.yaml`), pero no ve el tráfico de los demás.
 
 Si Multica responde `429`, el usuario recibe "Probá de nuevo en un minuto." No hace falta hacer nada más. Si los `429` se repiten:
 
@@ -36,10 +34,10 @@ Si Multica responde `429`, el usuario recibe "Probá de nuevo en un minuto." No 
    kubectl logs deploy/<release>-multica-mcp | grep '"multica_status":429'
    ```
 
-2. Verificá si otro cliente del NAT llama a `send-code` o `verify-code` al mismo tiempo.
-3. Si el problema sigue, pedí al administrador de Multica un límite más alto para las IP del NAT.
+2. Verificá si otro sistema que sale por la misma IP llama a `send-code` o `verify-code` al mismo tiempo.
+3. Si el problema sigue, pedí al administrador de Multica un límite más alto para las IP de salida del cluster.
 
-Las demás herramientas usan el PAT de cada usuario. Sus límites no son por IP del NAT **[I]**.
+Las demás herramientas usan el PAT de cada usuario. Si ves `429` en otra herramienta, seguí los mismos pasos.
 
 ## 3. Procedimiento de incidente
 

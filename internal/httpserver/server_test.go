@@ -22,8 +22,8 @@ import (
 )
 
 func TestResourceMetadataURL(t *testing.T) {
-	got := httpserver.ResourceMetadataURL("https://mcp.example/mcp")
-	if got != "https://mcp.example/.well-known/oauth-protected-resource/mcp" {
+	got := httpserver.ResourceMetadataURL("https://multica-mcp.example.com/mcp")
+	if got != "https://multica-mcp.example.com/.well-known/oauth-protected-resource/mcp" {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -35,7 +35,7 @@ func TestUnauthenticatedGets401WithResourceMetadata(t *testing.T) {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
 	h := resp.Header.Get("WWW-Authenticate")
-	want := `resource_metadata="https://mcp.example/.well-known/oauth-protected-resource/mcp"`
+	want := `resource_metadata="https://multica-mcp.example.com/.well-known/oauth-protected-resource/mcp"`
 	if !strings.HasPrefix(h, "Bearer ") || !strings.Contains(h, want) {
 		t.Fatalf("WWW-Authenticate = %q", h)
 	}
