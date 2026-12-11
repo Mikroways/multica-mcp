@@ -65,7 +65,7 @@ func run(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	st, links, err := openLinking(ctx, cfg, log)
+	st, links, confirmationMAC, err := openLinking(ctx, cfg, log)
 	if err != nil {
 		return err
 	}
@@ -81,14 +81,15 @@ func run(args []string) error {
 		log.Info("cleanup finished", slog.Int("removed", n), slog.Bool("ok", err == nil))
 		return err
 	}
-	return serve(ctx, cfg, log, st, links)
+	return serve(ctx, cfg, log, st, links, confirmationMAC)
 }
 
 // openLinking reads the keys, opens the store and builds the linking service.
-func openLinking(ctx context.Context, cfg config.Config, log *slog.Logger) (*store.Store, *linking.Service, error) {
-	kr, emailMAC, _, err := keyring.LoadDir(cfg.KeysDir)
+// It also returns the key of the `confirmacion` values.
+func openLinking(ctx context.Context, cfg config.Config, log *slog.Logger) (*store.Store, *linking.Service, *keyring.MAC, error) {
+	kr, emailMAC, confirmationMAC, err := keyring.LoadDir(cfg.KeysDir)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	dsn := "" // postgres: PG* variables of libpq
 	if cfg.StoreDriver == store.DriverSQLite {
@@ -96,10 +97,10 @@ func openLinking(ctx context.Context, cfg config.Config, log *slog.Logger) (*sto
 	}
 	st, err := store.Open(ctx, cfg.StoreDriver, dsn)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	mc := multica.New(cfg.MulticaURL, &http.Client{Timeout: 15 * time.Second}, version)
-	return st, linking.New(st, kr, emailMAC, mc, log, linking.DefaultConfig()), nil
+	return st, linking.New(st, kr, emailMAC, mc, log, linking.DefaultConfig()), confirmationMAC, nil
 }
 
 // readiness is ready when the JWKS is loaded (review M1) and the store answers.
@@ -112,7 +113,8 @@ func readiness(keys interface{ Ready() bool }, ping func(context.Context) error)
 	}
 }
 
-func serve(ctx context.Context, cfg config.Config, log *slog.Logger, st *store.Store, links *linking.Service) error {
+func serve(ctx context.Context, cfg config.Config, log *slog.Logger, st *store.Store, links *linking.Service,
+	confirmationMAC *keyring.MAC) error {
 	// The key set reads the JWKS of the realm when it sees a new key ID or
 	// when the cache is older than 10 minutes, at most once every 30 seconds.
 	keys := oauth.NewRemoteKeySet(cfg.JWKSURL, &http.Client{Timeout: 10 * time.Second}, 30*time.Second, 10*time.Minute)
@@ -122,6 +124,16 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, st *store.S
 		return err
 	}
 
+	mcpServer, err := tools.NewServer(version, links, tools.Options{
+		Fallback: cfg.ConfirmationFallback, ConfirmationMAC: confirmationMAC, Log: log,
+	})
+	if err != nil {
+		return err
+	}
+	if cfg.ConfirmationFallback == tools.FallbackSigned {
+		log.Warn("signed confirmation enabled: clients without elicitation can start agents")
+	}
+
 	reg := prometheus.NewRegistry()
 	metrics := httpserver.NewMetrics(reg)
 	public := httpserver.NewPublic(httpserver.Config{
@@ -129,7 +141,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, st *store.S
 		Issuer:         cfg.Issuer,
 		Scopes:         cfg.Scopes,
 		SessionTimeout: cfg.SessionTimeout,
-	}, verifier.Verify, tools.NewServer(version, links), log, metrics)
+	}, verifier.Verify, mcpServer, log, metrics)
 
 	errorLog := slog.NewLogLogger(log.Handler(), slog.LevelWarn)
 	servers := []*http.Server{

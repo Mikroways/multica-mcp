@@ -1,7 +1,7 @@
 ---
 title: Mapeo de la API de Multica para el servidor MCP
 version-multica: 0.14.0 (commit 3d2dbf62ad2030b0617ce0db2ba1d88496f94e69, 2026-12-02)
-estado: borrador (relevamiento, puntos 1 y 2 de LABSMW-178)
+estado: relevamiento de LABSMW-178, validado contra v0.14.3 en las etapas 2 (§10) y 3 (§11)
 ---
 
 ## 1. Alcance y fuentes
@@ -298,3 +298,52 @@ Producción corre Multica `v0.14.3` (commit `5258ad93a`, verificado en `/health`
 | Límite de `send-code` por email | Un segundo código para el mismo email necesita esperar 60 s. |
 
 La lectura del código de `v0.14.3` (`server/internal/handler/auth.go`, `personal_access_token.go`) coincide con §3 y §4 para estos endpoints.
+
+## 11. Validación de los endpoints de issues contra Multica `v0.14.3` (etapa 3)
+
+### 11.1 Lectura del código
+
+Comparé §2.2, §2.3, §6.3 a §6.8 y §7 con el código de `v0.14.3` (commit `5258ad93a`), el 2026-12-09. Las referencias son relativas a `server/` en ese commit. El contrato de los 13 endpoints es el mismo **[V-código]**. Estos archivos no cambiaron entre `v0.14.0` y `v0.14.3`: `internal/middleware/workspace.go`, `internal/handler/issue_trigger.go`, `internal/service/issue_trigger.go`, `internal/handler/admission.go`, `internal/handler/comment_idempotency.go`, `squad.go`, `project.go`.
+
+**Cambios en `v0.14.3`:**
+
+- `413` con `{"error","code":"field_too_long","field","max_chars"}` para `description` (issues) y `content` (comentarios) con más de 65536 caracteres. `internal/fieldlimit/fieldlimit.go:14,27`, `internal/handler/issue.go:3817`, `internal/handler/comment.go:1754`. El MCP responde "El texto es muy largo".
+- `CommentResponse` suma `pinned_at`, `pinned_by_type` y `pinned_by_id`. El MCP no los usa.
+- Las listas pueden leer de una réplica de lectura (`issue.go:1960`, `comment.go:1071`). Una lista justo después de una escritura puede no mostrarla **[I]**: no sé si producción tiene réplica.
+
+**Correcciones a este documento (el código ya era así en `v0.14.0`):**
+
+| Tema | Corrección | Referencia |
+|---|---|---|
+| `status_category` en la respuesta | No es la categoría: es el enum viejo de 7 valores. El MCP no lo usa. | `internal/issuestatus/issuestatus.go:183-205` |
+| Filtro `status_categories` | Acepta `unstarted`, `started`, `done` y `closed`. `unstarted` = `backlog` + `todo`; `started` = `in_progress` + `in_review` + `blocked`. El MCP usa `unstarted,started` para "abiertos". | `issuestatus.go:134-181` |
+| `preview-trigger` | `issue_ids` acepta sólo UUID. Un identificador (`MW-7`) se ignora sin error, y la vista previa dice que no arranca nada. El MCP manda siempre el UUID. | `internal/handler/issue_trigger.go:398-408` |
+| `preview-trigger` | La respuesta no trae el nombre del agente. Para un squad, `agent_id` es el líder. | `issue_trigger.go:287-288` |
+| `POST /api/issues` | No acepta `suppress_run` y no devuelve `run_outcome`. El MCP lee `GET /api/issues/{id}/active-task` después de crear. | `internal/handler/issue.go:124-126,4676` |
+| Duplicados (`409 active_duplicate_issue`) | Mismo título normalizado, en el mismo proyecto y con el mismo padre. | `internal/issueguard/` (`LockAndFindActiveDuplicate`) |
+| `trigger_outcomes` | Sólo cubre menciones explícitas (`@agente`, `@squad`). La ejecución del agente asignado o del autor del hilo no aparece. El MCP compara las tareas activas antes y después del comentario. | `internal/handler/comment.go:104-109,2395-2420` |
+| Estado de un `outcome` | `queued`, `coalesced`, `deferred`, `steered` o `blocked`. Sólo `queued`, `coalesced` y `steered` arrancan ahora. `deferred` queda en espera (por ejemplo `backlog` o `run_suppressed`). | `internal/handler/admission.go:31-45` |
+| Comentarios | No traen el nombre del autor: el MCP resuelve `author_id` con los miembros y los agentes. `roots_only` + `recent` da `400`. | `comment.go:30-103,481-483` |
+| Proyectos | El campo del nombre es `title`, no `name`. | `internal/handler/project.go:26-50` |
+| Estado de una tarea (antes **[I]**) | `queued`, `dispatched`, `running`, `waiting_local_directory`, `deferred`, `completed`, `failed`, `cancelled`. "Activa" = los cuatro primeros. | `migrations/128_comment_routing_escalation.up.sql:5-17` |
+| `GET /api/issues/child-progress` (antes **[I]**) | `{"progress":[{"parent_issue_id","total","done"}]}`, sin parámetros, para todo el workspace. | `internal/handler/issue.go:2892-2934` |
+
+### 11.2 Test de contrato
+
+`internal/multica/contract_test.go` (`./test/contract/run.sh`, también en el CI) corre contra `v0.14.3` fijada por digest y verifica **[V-run]**, el 2026-12-09:
+
+| Endpoint | Resultado |
+|---|---|
+| `GET /api/workspaces/{id}/members`, `GET /api/agents`, `GET /api/squads`, `GET /api/projects` | Devuelven los campos que usa el MCP. |
+| `POST /api/issues/preview-trigger` | Con un miembro o en `backlog`: sin agentes. Con un agente: el id del agente. Con un identificador en `issue_ids`: sin agentes. |
+| `POST /api/issues` | `201` con los campos de `Issue`. `409` con `code = active_duplicate_issue`. `413` con `code = field_too_long`. |
+| `GET /api/issues/{id}` | Acepta el identificador en minúscula. `404` para un issue que no existe. |
+| `GET /api/issues` | Filtros de categoría, asignado, tipo de asignado, proyecto y estado. |
+| `PUT /api/issues/{id}` | A un agente: `run_outcome` con el agente y una tarea activa. A un miembro: sin `run_outcome`. |
+| `GET /api/issues/{id}/active-task`, `/task-runs`, `GET /api/working-agents`, `GET /api/issues/child-progress` | Responden con la forma esperada. |
+| `POST /api/issues/{id}/comments/trigger-preview` | Sin menciones: sin agentes. Con una mención: el agente, su nombre y `source = mention_agent`. |
+| `POST /api/issues/{id}/comments` | `trigger_outcomes` con el agente mencionado. La misma `Idempotency-Key` devuelve el mismo comentario. |
+| `GET /api/issues/{id}/comments?summary=true&recent=2` | El comentario con `author_type` y `author_id`. |
+| Workspace del que el usuario no es miembro | `404`. |
+
+Para crear un agente, el test registra un runtime con `POST /api/daemon/register` (con el JWT del usuario de prueba). Ningún agente corre: el runtime no existe.

@@ -7,15 +7,23 @@
 //
 // Tools of stage 2 (account.go, workspaces.go): vincular_cuenta,
 // confirmar_codigo, desvincular_cuenta and listar_workspaces.
+//
+// Tools of stage 3 (read.go, write.go): listar_issues, ver_issue, ver_estado,
+// crear_issue, comentar_issue and asignar_agente. The writes that start an
+// agent need a confirmation (gate.go, decision D1).
 package tools
 
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/Mikroways/multica-mcp/internal/confirm"
+	"github.com/Mikroways/multica-mcp/internal/keyring"
 	"github.com/Mikroways/multica-mcp/internal/linking"
 	"github.com/Mikroways/multica-mcp/internal/oauth"
 )
@@ -57,16 +65,57 @@ type ConfirmationTest struct {
 	Confirmed   bool   `json:"confirmo"`
 }
 
+// Options configures the tools.
+type Options struct {
+	// Fallback is the confirmation mode for clients without elicitation:
+	// FallbackOff (default, D1-b) or FallbackSigned (D1-c).
+	Fallback string
+	// ConfirmationMAC signs the `confirmacion` values. Required with FallbackSigned.
+	ConfirmationMAC *keyring.MAC
+	// API is the Multica client of the issue tools. Default: links.Multica().
+	API API
+	// Log receives the errors of the tools. Default: no log.
+	Log *slog.Logger
+}
+
+// confirmationTTL is the life of a `confirmacion` value (design §7.2).
+const confirmationTTL = 5 * time.Minute
+
 // NewServer returns an MCP server with all the tools.
-func NewServer(version string, links *linking.Service) *mcp.Server {
+func NewServer(version string, links *linking.Service, opts Options) (*mcp.Server, error) {
 	s := mcp.NewServer(&mcp.Implementation{Name: "multica-mcp", Title: "Multica", Version: version}, nil)
-	Register(s, links)
-	return s
+	if err := Register(s, links, opts); err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 // Register adds all the tools to s.
-func Register(s *mcp.Server, links *linking.Service) {
-	h := &handlers{links: links}
+func Register(s *mcp.Server, links *linking.Service, opts Options) error {
+	h := &handlers{links: links, api: opts.API, log: opts.Log}
+	if h.api == nil {
+		api, ok := links.Multica().(API)
+		if !ok {
+			return errors.New("tools: the Multica client of the linking service has no issue API")
+		}
+		h.api = api
+	}
+	if h.log == nil {
+		h.log = slog.New(slog.DiscardHandler)
+	}
+	switch opts.Fallback {
+	case "", FallbackOff:
+		h.gate.fallback = FallbackOff
+	case FallbackSigned:
+		if opts.ConfirmationMAC == nil {
+			return errors.New("tools: the signed confirmation needs the confirmation key")
+		}
+		h.gate.fallback = FallbackSigned
+		h.gate.tokens = confirm.NewTokens(opts.ConfirmationMAC, confirmationTTL, time.Now)
+	default:
+		return fmt.Errorf("tools: unknown confirmation fallback %q (use %s or %s)", opts.Fallback, FallbackOff, FallbackSigned)
+	}
+
 	mcp.AddTool(s, &mcp.Tool{
 		Name:  "estado_cuenta",
 		Title: "Estado de la cuenta",
@@ -85,10 +134,19 @@ func Register(s *mcp.Server, links *linking.Service) {
 
 	registerAccount(s, h)
 	registerWorkspaces(s, h)
+	registerRead(s, h)
+	registerWrite(s, h)
+	return nil
 }
 
 // handlers holds the dependencies of the tools.
-type handlers struct{ links *linking.Service }
+type handlers struct {
+	links *linking.Service
+	api   API
+	log   *slog.Logger
+	gate  gate
+	last  lastWorkspace
+}
 
 func text(s string) []mcp.Content { return []mcp.Content{&mcp.TextContent{Text: s}} }
 

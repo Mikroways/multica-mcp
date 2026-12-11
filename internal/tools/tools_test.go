@@ -1,7 +1,9 @@
 package tools_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -13,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/Mikroways/multica-mcp/internal/keyring"
 	"github.com/Mikroways/multica-mcp/internal/linking/linkingtest"
 	"github.com/Mikroways/multica-mcp/internal/oauth"
 	"github.com/Mikroways/multica-mcp/internal/oauth/oauthtest"
@@ -41,7 +44,22 @@ func connect(t *testing.T, mutate func(map[string]any),
 func connectEnv(t *testing.T, mutate func(map[string]any),
 	elicit func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error)) (*mcp.ClientSession, *linkingtest.Env) {
 	t.Helper()
+	return connectWith(t, mutate, elicit, tools.Options{})
+}
+
+// connectWith is connectEnv with tool options. With FallbackSigned and no
+// key, it uses a test key.
+func connectWith(t *testing.T, mutate func(map[string]any),
+	elicit func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error), opts tools.Options) (*mcp.ClientSession, *linkingtest.Env) {
+	t.Helper()
 	le := linkingtest.New(t, slog.New(slog.DiscardHandler))
+	if opts.Fallback == tools.FallbackSigned && opts.ConfirmationMAC == nil {
+		mac, err := keyring.NewMAC(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts.ConfirmationMAC = mac
+	}
 	s := oauthtest.NewSigner()
 	v, err := oauth.NewVerifier(oauth.Config{
 		Issuer: oauthtest.Issuer, Audience: oauthtest.Audience,
@@ -50,7 +68,10 @@ func connectEnv(t *testing.T, mutate func(map[string]any),
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := tools.NewServer("test", le.Service)
+	server, err := tools.NewServer("test", le.Service, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
 	ts := httptest.NewServer(auth.RequireBearerToken(v.Verify, nil)(h))
 	t.Cleanup(ts.Close)
@@ -105,7 +126,8 @@ func TestToolAnnotations(t *testing.T) {
 	for _, tool := range res.Tools {
 		got[tool.Name] = tool
 	}
-	for _, name := range []string{"estado_cuenta", "probar_confirmacion", "listar_workspaces"} {
+	for _, name := range []string{"estado_cuenta", "probar_confirmacion", "listar_workspaces",
+		"listar_issues", "ver_issue", "ver_estado"} {
 		tool := got[name]
 		if tool == nil {
 			t.Fatalf("tool %s not listed", name)
@@ -127,8 +149,16 @@ func TestToolAnnotations(t *testing.T) {
 			t.Errorf("%s: annotations", name)
 		}
 	}
-	if len(res.Tools) != 6 {
-		t.Errorf("expected 6 tools, got %d", len(res.Tools))
+	// Design §7.1: destructiveHint on the writes.
+	for _, name := range []string{"crear_issue", "comentar_issue", "asignar_agente"} {
+		tool := got[name]
+		if tool == nil || tool.Annotations == nil || tool.Annotations.ReadOnlyHint ||
+			tool.Annotations.DestructiveHint == nil || !*tool.Annotations.DestructiveHint || tool.Description == "" {
+			t.Errorf("%s: annotations", name)
+		}
+	}
+	if len(res.Tools) != 12 {
+		t.Errorf("expected 12 tools, got %d", len(res.Tools))
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +30,10 @@ type APIError struct {
 	Path       string // route, without query and without IDs
 	Status     int
 	RetryAfter time.Duration
+	// Code is the "code" field of the body (for example
+	// "active_duplicate_issue"), only if it has the form [a-z_]{1,64}.
+	// It is the only value that the client takes from an error body.
+	Code string
 }
 
 func (e *APIError) Error() string {
@@ -75,6 +80,31 @@ func New(baseURL string, hc *http.Client, version string) *Client {
 
 // do sends a request. route is the path for errors; path is the real path.
 func (c *Client) do(ctx context.Context, method, route, path, bearer string, in, out any) error {
+	return c.send(ctx, call{method: method, route: route, path: path, bearer: bearer}, in, out)
+}
+
+// call is one request to Multica.
+type call struct {
+	method, route, path, bearer string
+	workspace                   string // X-Workspace-ID
+	idempotencyKey              string // Idempotency-Key
+}
+
+var codeRe = regexp.MustCompile(`^[a-z_]{1,64}$`)
+
+// errorCode returns the "code" field of an error body, or "".
+func errorCode(b []byte) string {
+	var v struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal(b, &v) != nil || !codeRe.MatchString(v.Code) {
+		return ""
+	}
+	return v.Code
+}
+
+func (c *Client) send(ctx context.Context, cl call, in, out any) error {
+	method, route, path, bearer := cl.method, cl.route, cl.path, cl.bearer
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -96,6 +126,12 @@ func (c *Client) do(ctx context.Context, method, route, path, bearer string, in,
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
+	if cl.workspace != "" {
+		req.Header.Set("X-Workspace-ID", cl.workspace)
+	}
+	if cl.idempotencyKey != "" {
+		req.Header.Set("Idempotency-Key", cl.idempotencyKey)
+	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		// The error of net/http can contain the URL. The URL has no secrets
@@ -104,8 +140,8 @@ func (c *Client) do(ctx context.Context, method, route, path, bearer string, in,
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBody))
-		ae := &APIError{Method: method, Path: route, Status: resp.StatusCode}
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+		ae := &APIError{Method: method, Path: route, Status: resp.StatusCode, Code: errorCode(b)}
 		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
 			ae.RetryAfter = time.Duration(s) * time.Second
 		}

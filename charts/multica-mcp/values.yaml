@@ -37,6 +37,19 @@ config:
   logLevel: info
   sessionTimeout: 30m
 
+# Confirmation before an action that starts an agent.
+# The server asks with MCP elicitation when the Claude client supports it.
+confirmation:
+  # Mode for clients without elicitation:
+  #   off:    the actions that start agents do not run (default).
+  #   signed: preview and a signed `confirmacion` of one use. The model can
+  #           confirm without the user. Text of Multica (a description or a
+  #           comment by any member or agent) can tell the model to call the
+  #           tool again with the `confirmacion` it got: then an agent starts
+  #           another agent and no person confirms. Turn it on only with a
+  #           written decision of the project owner that accepts this risk.
+  fallback: "off"
+
 # Multica API. The server calls it with the PAT of each user.
 multica:
   apiURL: https://api-multica.mikroways.net

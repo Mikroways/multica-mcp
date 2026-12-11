@@ -33,6 +33,10 @@ type Config struct {
 	KeysDir     string // MCP_KEYS_DIR: directory with the key files (see keyring.LoadDir)
 	StoreDriver string // STORE_DRIVER: "postgres" (PG* variables of libpq) or "sqlite"
 	SQLitePath  string // SQLITE_PATH: file of the SQLite store
+
+	// ConfirmationFallback is MCP_CONFIRMATION_FALLBACK: "off" (default,
+	// decision D1-b) or "signed" (D1-c, only with a written decision).
+	ConfirmationFallback string
 }
 
 // OAuth returns the token verifier configuration.
@@ -79,6 +83,10 @@ func Load(getenv func(string) string) (Config, error) {
 	c.KeysDir = get("MCP_KEYS_DIR", "/etc/multica-mcp/keys")
 	c.StoreDriver = get("STORE_DRIVER", "postgres")
 	c.SQLitePath = get("SQLITE_PATH", "")
+	c.ConfirmationFallback = get("MCP_CONFIRMATION_FALLBACK", "off")
+	if c.ConfirmationFallback != "off" && c.ConfirmationFallback != "signed" {
+		return Config{}, errors.New("MCP_CONFIRMATION_FALLBACK must be off or signed")
+	}
 	insecure := get("MCP_ALLOW_INSECURE", "false") == "true"
 
 	if err := c.LogLevel.UnmarshalText([]byte(get("LOG_LEVEL", "info"))); err != nil {

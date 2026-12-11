@@ -33,6 +33,9 @@ const (
 	msgKeyMissing   = "No puedo leer tu vinculación ahora. Probá en un rato."
 	msgLinkFailed   = "No pude vincular tu cuenta. Probá en un rato."
 	msgPATNotRevokd = "Desvinculé tu cuenta, pero no pude revocar el token. Revocalo en Multica, en tu lista de tokens."
+	msgTooLong      = "El texto es muy largo. Acortalo."
+	msgNotFound     = "No encontré eso en Multica."
+	msgBadRequest   = "Multica no aceptó el pedido. Revisá los datos."
 )
 
 // message returns the text for an error of the linking service or of Multica.
@@ -59,6 +62,14 @@ func message(err error) string {
 		return msgUnavailable
 	case multica.StatusOf(err) == 403:
 		return msgForbidden
+	case multica.StatusOf(err) == 413:
+		return msgTooLong
+	case multica.StatusOf(err) == 404:
+		return msgNotFound
+	case multica.StatusOf(err) == 400 || multica.StatusOf(err) == 422:
+		return msgBadRequest
+	case multica.StatusOf(err) == 429:
+		return msgRateLimited
 	default:
 		return msgInternal
 	}
@@ -70,18 +81,22 @@ func failure(err error) *mcp.CallToolResult {
 	return &mcp.CallToolResult{IsError: true, Content: text(message(err))}
 }
 
-// clean makes one line from a text of Multica: no control characters,
-// no new lines, and at most 80 characters.
-func clean(s string) string {
+// clean makes one line from a text of Multica: no control characters, no
+// Unicode format characters (bidi overrides, zero width spaces), no new lines,
+// and at most 80 characters.
+func clean(s string) string { return cleanN(s, 80) }
+
+// cleanN is clean with a limit of n characters.
+func cleanN(s string, n int) string {
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || r == ' ' || r == ' ' {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == ' ' || r == ' ' {
 			return ' '
 		}
 		return r
 	}, s)
 	s = strings.Join(strings.Fields(s), " ")
-	if r := []rune(s); len(r) > 80 {
-		s = string(r[:79]) + "…"
+	if r := []rune(s); len(r) > n {
+		s = string(r[:n-1]) + "…"
 	}
 	return s
 }

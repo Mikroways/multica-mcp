@@ -132,7 +132,7 @@ Configuración del client (opción A), para la guía de Keycloak:
 - Client público, PKCE `S256` obligatorio.
 - Redirect URI exactos de Claude, sin comodines.
 - Sin "Direct access grants", sin flujo implícito, sin service account, "Full scope allowed" apagado.
-- Access token de 5 minutos como máximo. Sin `offline_access`. "Client Session Idle" y "Client Session Max" fijos.
+- Access token de 5 minutos como máximo. Sin `offline_access`. "Client Session Idle" y "Client Session Max" vacíos: heredan los valores del realm (ver `docs/keycloak.md` §3.4). Un valor propio tiene que ser menor o igual que el del realm.
 - Client scope `multica-mcp` (mapper de audiencia, `email`, `email_verified`, `groups`) asignado sólo a este client. No es scope por defecto del realm.
 
 Propuesta: **A** para el prototipo. Si Claude móvil o web no acepta el client pre-registrado, pasamos a **B** con las políticas documentadas. El prototipo verifica esto con evidencia.
@@ -255,11 +255,20 @@ Reglas del `confirmacion`:
 
 Límite (hallazgo A2): el `confirmacion` prueba que la vista previa corrió. No prueba que el usuario dijo "sí". Un texto de Multica con instrucciones puede llevar a Claude a confirmar solo. En modo de voz el usuario no ve el pedido de permiso de la herramienta.
 
-Propuesta (**D1-b**, pendiente de aprobación):
+Decisión (**D1-b**, aprobada por christian.rodriguez el 2026-12-09), implementada en la etapa 3:
 
-- En los clientes de Claude que soportan elicitación MCP, el servidor pregunta al usuario por fuera del modelo antes de disparar un agente.
-- En los clientes sin elicitación, las acciones que disparan agentes quedan apagadas. Sólo funcionan las lecturas y las escrituras que no disparan agentes.
-- La etapa 1 verifica el soporte de elicitación en Claude web, desktop, móvil y voz, con evidencia en el issue. Si ningún cliente la soporta, la decisión vuelve a christian.rodriguez (D1-c: vista previa + permiso de Claude, con riesgo aceptado por escrito).
+- El servidor lee la capacidad `elicitation` que el cliente declara al iniciar la sesión.
+- En los clientes con elicitación, el servidor pregunta al usuario por fuera del modelo antes de disparar un agente, con el nombre del agente y del workspace. Sólo ejecuta con `accept` y `confirmar = true`.
+- En los clientes sin elicitación, las acciones que disparan agentes no se ejecutan. Sólo funcionan las lecturas y las escrituras que no disparan agentes.
+- El modo **D1-c** (vista previa + `confirmacion`, con las reglas de arriba) existe detrás de `MCP_CONFIRMATION_FALLBACK=signed` (`confirmation.fallback` en el chart). Está apagado por defecto y sólo se enciende con una decisión escrita de christian.rodriguez. Con D1-c apagado, el parámetro `confirmacion` no aparece en el esquema de las herramientas.
+- Los valores `confirmacion` pendientes viven en la memoria del proceso. Un reinicio los invalida.
+- La prueba manual en Claude web, desktop, móvil y voz no cambia el código: dice qué hace cada cliente.
+
+Lectura del resultado (Multica `v0.14.3`, `docs/api-mapping.md` §11):
+
+- `asignar_agente`: `run_outcome` del `PUT`.
+- `crear_issue`: el `POST` no devuelve `run_outcome`. El servidor lee `GET /api/issues/{id}/active-task`.
+- `comentar_issue`: `trigger_outcomes` sólo cubre menciones. El servidor compara las tareas activas del issue antes y después del comentario.
 
 ### 7.3 Mapeo de herramientas
 
@@ -267,11 +276,11 @@ Propuesta (**D1-b**, pendiente de aprobación):
 |---|---|
 | `listar_workspaces` | `GET /api/workspaces` |
 | `listar_issues` | `GET /api/issues` con filtros de estado, asignado y proyecto |
-| `ver_issue` | `GET /api/issues/{id}` + `GET /api/issues/{id}/comments?summary=true&recent=3` |
-| `crear_issue` | vista previa + `POST /api/issues` |
+| `ver_issue` | `GET /api/issues/{id}` + `GET /api/issues/{id}/comments?summary=true&recent=2` |
+| `crear_issue` | vista previa (`preview-trigger` con `is_create`) + `POST /api/issues` + `GET /api/issues/{id}/active-task` |
 | `comentar_issue` | vista previa + `POST /api/issues/{id}/comments` con `Idempotency-Key` |
 | `asignar_agente` | vista previa + `PUT /api/issues/{id}` |
-| `ver_estado` | `GET /api/issues/{id}/task-runs?active=true` o `GET /api/working-agents` |
+| `ver_estado` | Con issue: `GET /api/issues/{id}/active-task`, `GET /api/issues/{id}/task-runs` y `GET /api/issues/child-progress`. Sin issue: `GET /api/working-agents?type=issue` |
 
 ## 8. Logs y observabilidad
 
@@ -288,14 +297,14 @@ Propuesta (**D1-b**, pendiente de aprobación):
 
 - TDD en todos los paquetes.
 - Unitarios: verificador de tokens con un JWKS de prueba, cifrado, confirmación, herramientas con un cliente falso de Multica.
-- Contrato: Multica `v0.14.0` fijado, levantado con docker compose (servidor + Postgres) dentro del CI. El servidor se compila desde el tag `v0.14.0` o se usa la imagen publicada de esa versión, si existe (decisión del builder). No necesita un entorno compartido. Ahí existe el código fijo de desarrollo, así que el flujo de login se prueba sin email. Corre en CI con un build tag `contract`.
+- Contrato: Multica `v0.14.3` fijado (la versión de producción), con la imagen publicada `ghcr.io/multica-ai/multica-backend:v0.14.3` fijada por digest, levantada con docker compose (servidor + Postgres) dentro del CI. No necesita un entorno compartido. Ahí existe el código fijo de desarrollo, así que el flujo de login se prueba sin email. Corre con el build tag `contract` (`test/contract/run.sh`).
 
 ## 10. Empaquetado
 
 - Imagen distroless con el binario.
 - Helm chart: Deployment, Service, Ingress, Secret de la clave, conexión a Postgres, probes, ServiceMonitor opcional.
 - El Ingress publica sólo `/mcp` y `/.well-known/oauth-protected-resource`. `/metrics`, `/healthz` y `/readyz` quedan dentro del cluster.
-- README de operación con el procedimiento de incidente (A1):
+- README de operación (`docs/operations.md`) con el procedimiento de incidente (A1):
   1. Rotar la clave y borrar `account_links`.
   2. Avisar a cada usuario vinculado que revise su lista de tokens en Multica y revoque los que no reconoce.
   3. Pedir al administrador de Multica la lista de PATs creados en la ventana del incidente.

@@ -38,10 +38,12 @@ jobs:
         with:
           version-file: .tool-versions
           checksum-policy: required
+      - name: gofmt
+        run: test -z "$(gofmt -l .)"
       - name: go vet
         run: go vet ./...
       - name: go test
-        run: go test ./...
+        run: go test -race ./...
       - name: helm lint
         run: helm lint charts/multica-mcp --set config.resourceURL=https://mcp.example.com/mcp
       - name: helm template
@@ -55,6 +57,25 @@ jobs:
             --set ingress.enabled=true \
             --set ingress.host=mcp.example.com \
             > /dev/null
+
+  # Contract tests against Multica v0.14.3 (images pinned by digest). They use
+  # no secret: test/contract/run.sh generates the development code and the
+  # passwords of each run.
+  contract:
+    name: Contract tests (Multica v0.14.3)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Contract tests
+        run: ./test/contract/run.sh
 
   # Pull requests only: build the image and package the chart, without pushing.
   build:
@@ -87,7 +108,7 @@ jobs:
   publish:
     name: Publish image and chart
     if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'Mikroways/multica-mcp'
-    needs: test
+    needs: [test, contract]
     runs-on: ubuntu-24.04
     permissions:
       contents: read

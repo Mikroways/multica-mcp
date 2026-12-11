@@ -1,0 +1,268 @@
+//go:build contract
+
+// Contract test of the issue endpoints against a real Multica v0.14.3
+// (docs/api-mapping.md §6.3 to §7 and §11). Run it with test/contract/run.sh.
+// It needs MULTICA_CONTRACT_URL and MULTICA_CONTRACT_DEV_CODE.
+package multica_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Mikroways/multica-mcp/internal/multica"
+)
+
+// raw sends a request for the setup of the test and decodes the response.
+func raw(t *testing.T, base, method, path, bearer, workspace string, in, out any) {
+	t.Helper()
+	var body io.Reader
+	if in != nil {
+		b, _ := json.Marshal(in)
+		body = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, base+path, body)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	if workspace != "" {
+		req.Header.Set("X-Workspace-ID", workspace)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode/100 != 2 {
+		t.Fatalf("setup %s %s: %d", method, path, resp.StatusCode)
+	}
+	if out != nil {
+		if err := json.Unmarshal(b, out); err != nil {
+			t.Fatalf("setup %s %s: %v", method, path, err)
+		}
+	}
+}
+
+// contractUser creates a user with a workspace, a PAT, a runtime and an agent.
+type contractUser struct {
+	jwt, pat, ws, prefix, agent, project, userID string
+}
+
+func newContractUser(t *testing.T, c *multica.Client, base, code string) contractUser {
+	t.Helper()
+	ctx := context.Background()
+	email := fmt.Sprintf("mcp-issues-%d@example.com", time.Now().UnixNano())
+	if err := c.SendCode(ctx, email); err != nil {
+		t.Fatal(err)
+	}
+	jwt, err := c.VerifyCode(ctx, email, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var u contractUser
+	u.jwt = jwt
+	var ws struct {
+		ID          string `json:"id"`
+		IssuePrefix string `json:"issue_prefix"`
+	}
+	slug := fmt.Sprintf("mcp-issues-%d", time.Now().UnixNano())
+	raw(t, base, http.MethodPost, "/api/workspaces", jwt, "", map[string]string{"name": "MCP issues", "slug": slug}, &ws)
+	u.ws, u.prefix = ws.ID, ws.IssuePrefix
+	tok, err := c.CreateToken(ctx, jwt, "Multica MCP contract", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.pat = tok.Secret
+	me, err := c.Me(ctx, u.pat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.userID = me.ID
+
+	var reg struct {
+		Runtimes []struct {
+			ID string `json:"id"`
+		} `json:"runtimes"`
+	}
+	raw(t, base, http.MethodPost, "/api/daemon/register", jwt, "", map[string]any{
+		"workspace_id": u.ws, "daemon_id": fmt.Sprintf("contract-%d", time.Now().UnixNano()),
+		"device_name": "contract", "cli_version": "0.14.3",
+		"runtimes": []map[string]string{{"name": "Claude", "type": "claude", "version": "1.0.0", "status": "online"}},
+	}, &reg)
+	if len(reg.Runtimes) == 0 {
+		t.Fatal("no runtime")
+	}
+	var agent struct {
+		ID string `json:"id"`
+	}
+	raw(t, base, http.MethodPost, "/api/agents", u.pat, u.ws, map[string]any{
+		"name": "Contrato", "runtime_id": reg.Runtimes[0].ID, "visibility": "workspace",
+	}, &agent)
+	u.agent = agent.ID
+	var project struct {
+		ID string `json:"id"`
+	}
+	raw(t, base, http.MethodPost, "/api/projects", u.pat, u.ws, map[string]any{"title": "Proyecto contrato"}, &project)
+	u.project = project.ID
+	return u
+}
+
+func TestContractIssues(t *testing.T) {
+	base := os.Getenv("MULTICA_CONTRACT_URL")
+	code := os.Getenv("MULTICA_CONTRACT_DEV_CODE")
+	if base == "" || code == "" {
+		t.Skip("MULTICA_CONTRACT_URL and MULTICA_CONTRACT_DEV_CODE are not set (use test/contract/run.sh)")
+	}
+	ctx := context.Background()
+	c := multica.New(base, &http.Client{Timeout: 15 * time.Second}, "contract")
+	u := newContractUser(t, c, base, code)
+
+	t.Run("directory", func(t *testing.T) {
+		members, err := c.Members(ctx, u.pat, u.ws)
+		if err != nil || !slices.ContainsFunc(members, func(m multica.Member) bool { return m.UserID == u.userID && m.Name != "" }) {
+			t.Fatalf("members: %+v %v", members, err)
+		}
+		agents, err := c.Agents(ctx, u.pat, u.ws)
+		if err != nil || !slices.Contains(agents, multica.Agent{ID: u.agent, Name: "Contrato"}) {
+			t.Fatalf("agents: %+v %v", agents, err)
+		}
+		if _, err := c.Squads(ctx, u.pat, u.ws); err != nil {
+			t.Fatalf("squads: %v", err)
+		}
+		projects, err := c.Projects(ctx, u.pat, u.ws)
+		if err != nil || !slices.Contains(projects, multica.Project{ID: u.project, Title: "Proyecto contrato"}) {
+			t.Fatalf("projects: %+v %v", projects, err)
+		}
+	})
+
+	var parked multica.Issue // in backlog: no run
+	t.Run("create, read and list", func(t *testing.T) {
+		ids, err := c.PreviewTrigger(ctx, u.pat, u.ws, multica.TriggerPreview{IsCreate: true,
+			AssigneeType: "member", AssigneeID: u.userID, Status: "todo"})
+		if err != nil || len(ids) != 0 {
+			t.Fatalf("preview of a member: %v %v", ids, err)
+		}
+		ids, err = c.PreviewTrigger(ctx, u.pat, u.ws, multica.TriggerPreview{IsCreate: true,
+			AssigneeType: "agent", AssigneeID: u.agent, Status: "todo"})
+		if err != nil || !slices.Equal(ids, []string{u.agent}) {
+			t.Fatalf("preview of an agent: %v %v", ids, err)
+		}
+		ids, err = c.PreviewTrigger(ctx, u.pat, u.ws, multica.TriggerPreview{IsCreate: true,
+			AssigneeType: "agent", AssigneeID: u.agent, Status: "backlog"})
+		if err != nil || len(ids) != 0 {
+			t.Fatalf("preview in backlog: %v %v", ids, err)
+		}
+
+		parked, err = c.CreateIssue(ctx, u.pat, u.ws, multica.NewIssue{Title: "Contrato estacionado", Description: "Detalle",
+			Status: "backlog", Priority: "high", AssigneeType: "member", AssigneeID: u.userID, ProjectID: u.project})
+		if err != nil || parked.ID == "" || !strings.HasPrefix(parked.Identifier, u.prefix+"-") || parked.Status != "backlog" ||
+			parked.Priority != "high" || parked.AssigneeID != u.userID || parked.ProjectID != u.project {
+			t.Fatalf("create: %+v %v", parked, err)
+		}
+		// Multica looks for a duplicate in the same project and parent.
+		_, err = c.CreateIssue(ctx, u.pat, u.ws, multica.NewIssue{Title: "contrato  ESTACIONADO", Status: "backlog", ProjectID: u.project})
+		var ae *multica.APIError
+		if !asAPIError(err, &ae) || ae.Status != 409 || ae.Code != "active_duplicate_issue" {
+			t.Fatalf("duplicate: %v", err)
+		}
+		_, err = c.CreateIssue(ctx, u.pat, u.ws, multica.NewIssue{Title: "Largo", Description: strings.Repeat("x", 65537)})
+		if multica.StatusOf(err) != 413 || !asAPIError(err, &ae) || ae.Code != "field_too_long" {
+			t.Fatalf("too long: %v", err)
+		}
+
+		got, err := c.GetIssue(ctx, u.pat, u.ws, strings.ToLower(parked.Identifier))
+		if err != nil || got != parked {
+			t.Fatalf("get by identifier: %+v %v", got, err)
+		}
+		if _, err := c.GetIssue(ctx, u.pat, u.ws, u.prefix+"-99999"); multica.StatusOf(err) != 404 {
+			t.Fatalf("missing issue: %v", err)
+		}
+		list, err := c.ListIssues(ctx, u.pat, u.ws, multica.IssueFilter{Categories: []string{"unstarted", "started"},
+			AssigneeType: "member", AssigneeID: u.userID, ProjectID: u.project, Limit: 5})
+		if err != nil || list.Total != 1 || len(list.Issues) != 1 || list.Issues[0].ID != parked.ID {
+			t.Fatalf("list: %+v %v", list, err)
+		}
+		list, err = c.ListIssues(ctx, u.pat, u.ws, multica.IssueFilter{Statuses: []string{"done"}, Limit: 5})
+		if err != nil || list.Total != 0 {
+			t.Fatalf("list done: %+v %v", list, err)
+		}
+	})
+
+	t.Run("assign starts the agent", func(t *testing.T) {
+		is, err := c.CreateIssue(ctx, u.pat, u.ws, multica.NewIssue{Title: "Contrato asignar", Status: "todo"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// preview-trigger takes only UUIDs (§11).
+		ids, err := c.PreviewTrigger(ctx, u.pat, u.ws, multica.TriggerPreview{IssueIDs: []string{is.Identifier},
+			AssigneeType: "agent", AssigneeID: u.agent})
+		if err != nil || len(ids) != 0 {
+			t.Fatalf("preview with an identifier: %v %v", ids, err)
+		}
+		ids, err = c.PreviewTrigger(ctx, u.pat, u.ws, multica.TriggerPreview{IssueIDs: []string{is.ID},
+			AssigneeType: "agent", AssigneeID: u.agent})
+		if err != nil || !slices.Equal(ids, []string{u.agent}) {
+			t.Fatalf("preview: %v %v", ids, err)
+		}
+		got, out, err := c.AssignIssue(ctx, u.pat, u.ws, is.ID, "agent", u.agent)
+		if err != nil || got.AssigneeID != u.agent || out == nil || out.TargetID != u.agent || !out.Started() {
+			t.Fatalf("assign: %+v %+v %v", got, out, err)
+		}
+		active, err := c.ActiveTasks(ctx, u.pat, u.ws, is.ID)
+		if err != nil || len(active) != 1 || active[0].AgentID != u.agent || active[0].IssueID != is.ID {
+			t.Fatalf("active: %+v %v", active, err)
+		}
+		runs, err := c.TaskRuns(ctx, u.pat, u.ws, is.ID)
+		if err != nil || len(runs) == 0 {
+			t.Fatalf("runs: %+v %v", runs, err)
+		}
+		if _, err := c.WorkingAgents(ctx, u.pat, u.ws); err != nil {
+			t.Fatalf("working agents: %v", err)
+		}
+		if _, err := c.ChildProgress(ctx, u.pat, u.ws); err != nil {
+			t.Fatalf("child progress: %v", err)
+		}
+		_, out, err = c.AssignIssue(ctx, u.pat, u.ws, is.ID, "member", u.userID)
+		if err != nil || out != nil {
+			t.Fatalf("assign to a member: %+v %v", out, err)
+		}
+	})
+
+	t.Run("comments", func(t *testing.T) {
+		agents, err := c.PreviewComment(ctx, u.pat, u.ws, parked.ID, "Sin menciones")
+		if err != nil || len(agents) != 0 {
+			t.Fatalf("preview without mentions: %+v %v", agents, err)
+		}
+		mention := fmt.Sprintf("Mirá [@Contrato](mention://agent/%s)", u.agent)
+		agents, err = c.PreviewComment(ctx, u.pat, u.ws, parked.ID, mention)
+		if err != nil || len(agents) != 1 || agents[0].ID != u.agent || agents[0].Name != "Contrato" || agents[0].Source != "mention_agent" {
+			t.Fatalf("preview with a mention: %+v %v", agents, err)
+		}
+		cm, outs, err := c.AddComment(ctx, u.pat, u.ws, parked.ID, mention, "contract-key-1")
+		if err != nil || cm.ID == "" || len(outs) != 1 || outs[0].TargetID != u.agent || !outs[0].Started() {
+			t.Fatalf("comment: %+v %+v %v", cm, outs, err)
+		}
+		again, _, err := c.AddComment(ctx, u.pat, u.ws, parked.ID, mention, "contract-key-1")
+		if err != nil || again.ID != cm.ID {
+			t.Fatalf("idempotent replay: %+v %v", again, err)
+		}
+		list, err := c.ListComments(ctx, u.pat, u.ws, parked.ID, 2)
+		if err != nil || len(list) != 1 || list[0].ID != cm.ID || list[0].AuthorID != u.userID || list[0].AuthorType != "member" {
+			t.Fatalf("list comments: %+v %v", list, err)
+		}
+	})
+
+	t.Run("other workspace", func(t *testing.T) {
+		if _, err := c.ListIssues(ctx, u.pat, "00000000-0000-0000-0000-000000000000", multica.IssueFilter{}); multica.StatusOf(err) != 404 {
+			t.Fatalf("not a member: %v", err)
+		}
+	})
+}

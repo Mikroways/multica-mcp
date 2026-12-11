@@ -1,6 +1,6 @@
 # Despliegue de Multica MCP
 
-Esta guía es para quien despliega el MCP con helmfile y SOPS en Kubernetes. Un agente no despliega: un humano aplica estos pasos.
+Esta guía es para quien despliega el MCP con helmfile y SOPS en Kubernetes.
 
 ## 1. Qué necesita el MCP
 
@@ -36,7 +36,7 @@ Cada clave es un valor aleatorio de 32 bytes en base64. Las tres claves son dist
    openssl rand -base64 32
    ```
 
-5. Generá la clave HMAC de la confirmación (`confirmation_hmac_key`). La usa la etapa 3, pero el MCP la exige desde ahora:
+5. Generá la clave HMAC de la confirmación (`confirmation_hmac_key`). Firma los valores `confirmacion` de la confirmación firmada ([sección 3.9](#39-confirmación-antes-de-arrancar-agentes)). El MCP la exige aunque ese modo esté apagado:
 
    ```bash
    openssl rand -base64 32
@@ -157,7 +157,7 @@ Antes de activarla, verificá que el CNI del cluster aplica NetworkPolicy, tambi
 
 ### 3.7 Réplicas
 
-Las sesiones MCP viven en memoria: el chart usa una réplica.
+Las sesiones MCP, el último workspace de cada usuario y los valores `confirmacion` viven en memoria: el chart usa una réplica.
 
 Los límites locales también son por réplica:
 
@@ -182,7 +182,7 @@ ingress:
   className: nginx
   host: multica-mcp.mikroways.net
   annotations:
-    # probar_confirmacion espera la respuesta del usuario hasta 2 minutos.
+    # Cada confirmación espera la respuesta del usuario hasta 2 minutos.
     nginx.ingress.kubernetes.io/proxy-read-timeout: "180"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "180"
     # Streamable HTTP manda la respuesta como stream (SSE). Sin buffer, cada
@@ -198,11 +198,24 @@ ingress:
 
 Por qué los timeouts:
 
-1. `probar_confirmacion` (y, en la etapa 3, cada confirmación antes de disparar un agente) espera la respuesta del usuario hasta 2 minutos (`internal/tools/tools.go:24`). Mientras espera, el stream no manda datos.
+1. `probar_confirmacion` y cada confirmación antes de arrancar un agente esperan la respuesta del usuario hasta 2 minutos (`internal/tools/tools.go:32`, `internal/tools/gate.go:146`). Mientras espera, el stream no manda datos.
 2. ingress-nginx corta una conexión sin datos a los 60 s por defecto (`proxy-read-timeout`). El valor `180` deja margen sobre los 2 minutos.
-3. El MCP no tiene un timeout de escritura propio (`cmd/multica-mcp/main.go:137`). El límite lo pone el Ingress.
+3. El MCP no tiene un timeout de escritura propio (`cmd/multica-mcp/main.go:147-151`). El límite lo pone el Ingress.
 
 Si el cluster usa otro controller de Ingress, aplicá el mismo criterio: timeout de lectura y escritura mayor que 120 s y sin buffer de respuesta.
+
+### 3.9 Confirmación antes de arrancar agentes
+
+```yaml
+confirmation:
+  fallback: "off"
+```
+
+Con `off` (por defecto), un cliente de Claude sin elicitación no puede arrancar agentes.
+
+Con `signed`, el MCP usa una confirmación firmada de un solo uso, con la clave `confirmation_hmac_key`. El modelo puede confirmar sin el usuario. No pongas `signed` sin una decisión escrita de quien es responsable del proyecto.
+
+El detalle y el riesgo están en [docs/operations.md, sección 4](operations.md#4-confirmación-antes-de-arrancar-agentes).
 
 ## 4. Verificar el despliegue
 
@@ -251,15 +264,9 @@ Si cambiás `email_hmac_key`:
 
 Antes del cambio, avisá a los usuarios que tienen que vincular su cuenta de nuevo.
 
-## 6. Procedimiento de incidente (riesgo A1)
+## 6. Procedimiento de incidente
 
-Usá este procedimiento si alguien pudo leer la base y las claves del MCP, o si se filtró una clave del realm de Keycloak.
-
-1. Si se filtró una clave del realm: borrala en Keycloak, creá otra y **reiniciá el MCP** (`kubectl rollout restart deployment/<release>-multica-mcp`). El MCP acepta una clave retirada hasta 10 minutos; el reinicio corta ese plazo.
-2. Rotá las claves del MCP (sección 5) y borrá todas las filas de `account_links`.
-3. Avisá a cada usuario vinculado: tiene que revisar su lista de tokens en Multica y revocar los que no reconoce. Un PAT robado puede crear otros PATs (riesgo A1).
-4. Pedí al administrador de Multica la lista de PATs creados en la ventana del incidente.
-5. Cada usuario vincula su cuenta otra vez con `vincular_cuenta`.
+El procedimiento está en [docs/operations.md, sección 3](operations.md#3-procedimiento-de-incidente), junto con la operación diaria del MCP.
 
 ## 7. Publicar una versión
 
@@ -267,8 +274,8 @@ El workflow `.github/workflows/build-and-publish.yml` hace esto:
 
 | Evento | Qué hace |
 |---|---|
-| Pull request a `main` | Corre `go vet`, `go test`, `helm lint` y `helm template`. Construye la imagen y empaqueta el chart. **No publica nada.** |
-| Tag `v*` en `Mikroways/multica-mcp` | Corre los mismos tests. Publica la imagen y el chart con la versión del tag. |
+| Pull request a `main` | Corre `gofmt`, `go vet`, `go test -race`, `helm lint`, `helm template` y los tests de contrato contra Multica `v0.14.3`. Construye la imagen y empaqueta el chart. **No publica nada.** |
+| Tag `v*` en `Mikroways/multica-mcp` | Corre los mismos tests, incluidos los de contrato. Publica la imagen y el chart con la versión del tag. |
 
 Sólo un tag publica. Crear el tag es la confirmación humana de la publicación. Un tag en un fork no publica nada. Un tag sobre un commit que no está en `main` tampoco: el job falla antes de publicar.
 
