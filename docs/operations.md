@@ -39,7 +39,7 @@ Si Multica responde `429`, el usuario recibe "Probá de nuevo en un minuto." No 
 2. Verificá si otro cliente del NAT llama a `send-code` o `verify-code` al mismo tiempo.
 3. Si el problema sigue, pedí al administrador de Multica un límite más alto para las IP del NAT.
 
-Las demás herramientas usan el PAT de cada usuario. Sus límites no son por IP del NAT **[I]**.
+Las demás herramientas usan el PAT de cada usuario. Si ves `429` en otra herramienta, seguí los mismos pasos.
 
 ## 3. Procedimiento de incidente
 

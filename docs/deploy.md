@@ -204,6 +204,8 @@ Por qué los timeouts:
 
 Si el cluster usa otro controller de Ingress, aplicá el mismo criterio: timeout de lectura y escritura mayor que 120 s y sin buffer de respuesta.
 
+Claude llama al MCP desde las [IP de salida de Anthropic](https://platform.claude.com/docs/en/api/ip-addresses#outbound-ip-addresses) (`160.79.104.0/21` y `153.61.208.0/20`). Si el Ingress o un WAF limita las IP de origen, permití esas IP. Esas IP las comparten todos los clientes de Anthropic: no reemplazan la validación del token.
+
 ### 3.9 Confirmación antes de arrancar agentes
 
 ```yaml
@@ -307,7 +309,7 @@ Qué publica el tag `v0.2.0`:
 
 ### 7.2 Visibilidad del paquete
 
-La primera publicación crea dos paquetes en la organización: `multica-mcp` (imagen) y `charts/multica-mcp` (chart). GHCR los crea privados **[I]**. Elegí una de estas opciones.
+La primera publicación crea dos paquetes en la organización: `multica-mcp` (imagen) y `charts/multica-mcp` (chart). Si GHCR los crea privados, elegí una de estas opciones.
 
 Opción A (recomendada): hacer públicos los paquetes. El repo es público y la imagen no tiene secretos.
 
@@ -316,11 +318,11 @@ Opción A (recomendada): hacer públicos los paquetes. El repo es público y la 
 3. En **Danger Zone**, elegí **Change visibility** y después **Public**.
 4. Hacé lo mismo con el paquete `charts/multica-mcp`.
 
-Si GitHub no ofrece **Public**, la organización no permite paquetes públicos. Un Owner lo cambia en **Organization settings > Packages**. Los textos de pantalla son **[I]**.
+Si GitHub no ofrece **Public**, la organización no permite paquetes públicos. Un Owner lo cambia en **Organization settings** > **Packages**.
 
 Opción B: dejar los paquetes privados y usar credenciales.
 
-1. Creá un token clásico de GitHub con el permiso `read:packages`, de una cuenta con acceso de lectura a los dos paquetes. GHCR no acepta tokens fine-grained **[I]**.
+1. Creá un token clásico de GitHub con el permiso `read:packages`, de una cuenta con acceso de lectura a los dos paquetes. Usá un token clásico: no uses un token fine-grained.
 2. Para la imagen, creá un Secret `kubernetes.io/dockerconfigjson` en el namespace del MCP, con el token cifrado con SOPS. Ejemplo sin cifrar (no lo guardes así en git):
 
    ```yaml
@@ -342,7 +344,7 @@ Opción B: dejar los paquetes privados y usar credenciales.
 
 4. Para el chart, helmfile también necesita el token (ver §7.3).
 
-Si un push posterior del workflow falla con `403`, el repo perdió acceso de escritura al paquete. En **Package settings > Manage Actions access**, agregá el repo `multica-mcp` con el rol **Write** **[I]**.
+Si un push posterior del workflow falla con `403`, el repo perdió acceso de escritura al paquete. En **Package settings > Manage Actions access**, agregá el repo `multica-mcp` con el rol **Write**.
 
 ### 7.3 Ejemplo de helmfile con el chart OCI
 
