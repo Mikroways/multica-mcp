@@ -22,7 +22,8 @@ type CreateIssueInput struct {
 	Titulo            string `json:"titulo" jsonschema:"Título del issue."`
 	Descripcion       string `json:"descripcion,omitempty" jsonschema:"Descripción. Opcional."`
 	Asignado          string `json:"asignado,omitempty" jsonschema:"Persona, agente o squad asignado. Opcional. Asignar un agente lo arranca."`
-	Proyecto          string `json:"proyecto,omitempty" jsonschema:"Nombre del proyecto. Opcional."`
+	Proyecto          string `json:"proyecto,omitempty" jsonschema:"Nombre del proyecto. Pasalo si el usuario lo nombró."`
+	SinProyecto       bool   `json:"sin_proyecto,omitempty" jsonschema:"true sólo si el usuario dijo que el issue va sin proyecto."`
 	Prioridad         string `json:"prioridad,omitempty" jsonschema:"urgente, alta, media, baja o ninguna. Opcional."`
 	Estado            string `json:"estado,omitempty" jsonschema:"backlog, pendiente (por defecto), en curso, en revisión o bloqueado. Opcional. En backlog no arranca agentes."`
 	PermitirDuplicado bool   `json:"permitir_duplicado,omitempty" jsonschema:"true para crearlo aunque haya un issue activo con el mismo título."`
@@ -75,7 +76,9 @@ func registerWrite(s *mcp.Server, h *handlers) {
 
 	t := withConfirmationDoc[CreateIssueInput](signed)
 	t.Name, t.Title, t.Annotations = "crear_issue", "Crear issue", write(false)
-	t.Description = "Crea un issue en Multica." + agentNote
+	t.Description = "Crea un issue en Multica. Si el usuario nombró un proyecto, pasalo en proyecto." +
+		" Si el usuario dijo que va sin proyecto, pasá sin_proyecto en true." +
+		" Si no dijo nada del proyecto y el workspace tiene proyectos, el servidor le pregunta." + agentNote
 	mcp.AddTool(s, t, h.createIssue)
 
 	t = withConfirmationDoc[CommentInput](signed)
@@ -176,12 +179,20 @@ func (h *handlers) createIssue(ctx context.Context, req *mcp.CallToolRequest, in
 			}
 			ni.AssigneeType, ni.AssigneeID = a.Kind, a.ID
 		}
-		if strings.TrimSpace(in.Proyecto) != "" {
+		switch named := strings.TrimSpace(in.Proyecto) != ""; {
+		case named && in.SinProyecto:
+			return nil, question("Dijiste un proyecto y también sin proyecto. Decí cuál vale.", nil)
+		case named:
 			p, err := c.resolveProject(ctx, in.Proyecto)
 			if err != nil {
 				return nil, err
 			}
 			ni.ProjectID = p.ID
+		case !in.SinProyecto:
+			// Ask before the preview: the project changes the agents that start.
+			if err := c.askForProject(ctx); err != nil {
+				return nil, err
+			}
 		}
 
 		// Always call the preview: with no assignee, the workflow of the
@@ -281,6 +292,22 @@ func (h *handlers) comment(ctx context.Context, req *mcp.CallToolRequest, in Com
 		return plain(msg), nil
 	})
 	return res, out, err
+}
+
+// askForProject returns a question with the projects of the workspace, or
+// nil if the workspace has no projects.
+func (c *call) askForProject(ctx context.Context) error {
+	if err := c.loadProjects(ctx); err != nil {
+		return err
+	}
+	if len(c.projects) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(c.projects))
+	for _, p := range c.projects {
+		names = append(names, p.Title)
+	}
+	return question("No dijiste el proyecto. Un issue sin proyecto puede ser confuso. Decí cuál, o decí que va sin proyecto.", names)
 }
 
 // activeTaskIDs returns the IDs of the active tasks of an issue.
