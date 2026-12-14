@@ -127,15 +127,15 @@ Reglas de las respuestas:
 
 ### Proyecto al crear un issue
 
-Un issue sin proyecto puede ser confuso. Por eso `crear_issue` controla el proyecto:
+Si no decís el proyecto, `crear_issue` te lo pregunta. Un issue sin proyecto puede ser confuso.
 
 - Si decís el proyecto, el MCP crea el issue en ese proyecto. No pregunta.
 - Si no decís el proyecto y el workspace tiene proyectos, el MCP no crea el issue. Te pregunta el proyecto y lista los proyectos del workspace.
-- Para crear el issue sin proyecto, decí "sin proyecto". Claude manda `sin_proyecto: true`.
+- Para crear el issue sin proyecto, decí "sin proyecto".
 - Si el workspace no tiene proyectos, el MCP crea el issue sin preguntar.
-- Si mandás un proyecto y también `sin_proyecto: true`, el MCP no crea el issue. Te pregunta cuál vale.
+- Si decís un proyecto y también "sin proyecto", el MCP no crea el issue. Te pregunta cuál vale.
 
-El MCP pregunta el proyecto antes de la confirmación de agentes. El proyecto puede cambiar los agentes que arrancan.
+El MCP pregunta el proyecto antes de la confirmación de agentes. Un proyecto puede pasar los issues nuevos a un agente. Por eso el proyecto cambia qué agentes arrancan.
 
 ## Confirmación antes de arrancar agentes
 
