@@ -101,23 +101,20 @@ func (h *handlers) searchIssues(ctx context.Context, req *mcp.CallToolRequest, i
 			if in.Cerrados {
 				return plain("No encontré issues para eso."), nil
 			}
-			return plain("No encontré issues abiertos para eso. Puedo buscar también en los cerrados."), nil
+			return plain("No encontré issues abiertos para eso. Pedime buscar también en los cerrados."), nil
 		}
 		out.HasNext = len(found) > maxItems
 		found = found[:min(len(found), maxItems)]
 
 		var b strings.Builder
-		b.WriteString(searchCount(pg.offset()+len(found), out.HasNext, in.Cerrados))
-		if pg.number > 1 {
-			fmt.Fprintf(&b, " Página %d.", pg.number)
-		}
+		b.WriteString(searchCount(pg.number, pg.offset()+len(found), len(found), out.HasNext, in.Cerrados))
 		// The text of the user and the names of Multica go after the fixed
 		// line, so they cannot look like an instruction of the server.
 		fmt.Fprintf(&b, "\n%s\nWorkspace: %s%s. Búsqueda: %s.", untrustedHeader, clean(c.ws.Name), who, clean(text))
 		for _, is := range found {
 			out.Issues = append(out.Issues, FoundItem{
 				IssueItem:   IssueItem{ID: is.ID, Identifier: is.Identifier, Title: clean(is.Title), Status: is.Status},
-				MatchSource: is.MatchSource,
+				MatchSource: matchSource(is.MatchSource),
 			})
 			fmt.Fprintf(&b, "\n- %s: %s (%s)", clean(is.Identifier), clean(is.Title), issueStatus(is.Issue))
 		}
@@ -129,20 +126,39 @@ func (h *handlers) searchIssues(ctx context.Context, req *mcp.CallToolRequest, i
 	return res, out, err
 }
 
-// searchCount is the first sentence: the issues up to this page. With a next
-// page, the count is "más de N": the search gives no total.
-func searchCount(n int, more, closed bool) string {
-	word, label := "issues", " abiertos"
-	if n == 1 {
-		word, label = "issue", " abierto"
+// searchCount is the first sentence. On page 1 it counts the issues of the
+// page; with a next page, "más de N": the search gives no total. From page 2
+// it counts only that page, so a number does not sound like the issues of
+// this answer.
+func searchCount(page, upTo, shown int, more, closed bool) string {
+	word := func(n int) string {
+		w, label := "issues", " abiertos"
+		if n == 1 {
+			w, label = "issue", " abierto"
+		}
+		if closed {
+			label = ""
+		}
+		return w + label
 	}
-	if closed {
-		label = ""
+	switch {
+	case page > 1:
+		return fmt.Sprintf("Página %d. Encontré %d %s más.", page, shown, word(shown))
+	case more:
+		return fmt.Sprintf("Encontré más de %d %s.", upTo, word(upTo))
+	default:
+		return fmt.Sprintf("Encontré %d %s.", upTo, word(upTo))
 	}
-	if more {
-		return fmt.Sprintf("Encontré más de %d %s%s.", n, word, label)
+}
+
+// matchSource is the match_source of Multica if it is a known value, or "".
+// The value goes to the structured output: it must not carry other text.
+func matchSource(s string) string {
+	switch s {
+	case "title", "description", "comment":
+		return s
 	}
-	return fmt.Sprintf("Encontré %d %s%s.", n, word, label)
+	return ""
 }
 
 // searchOutOfRange is the line for a page after the last one. The search
