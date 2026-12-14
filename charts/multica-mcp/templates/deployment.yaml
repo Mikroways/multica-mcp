@@ -69,6 +69,8 @@ spec:
         {{- include "multica-mcp.tmpVolume" (dict "root" $ "volumesHolder" $volumesHolder "extraVolumes" .Values.extraVolumes "objectDescription" "Deployment" "objectName" (include "multica-mcp.fullname" $)) | nindent 8 }}
         {{- end }}
         {{- range .Values.extraVolumes }}
+        {{- if include "multica-mcp.keepVolume" (dict "root" $ "name" .name) }}
         - {{ tpl (toYaml .) $ | nindent 10 }}
+        {{- end }}
         {{- end }}
       {{- end }}

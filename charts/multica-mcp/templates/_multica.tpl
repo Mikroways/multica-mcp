@@ -28,6 +28,20 @@ keeps the starter helpers only.
 {{- .Values.database.configMapName | default (include "multica-mcp.dbSecretName" .) -}}
 {{- end }}
 
+{{/* "true" when the pods mount the CA bundle of RDS (database.tls.mode verify-full). */}}
+{{- define "multica-mcp.dbCAMounted" -}}
+{{- if eq (toString .Values.database.tls.mode) "verify-full" }}true{{ end -}}
+{{- end }}
+
+{{/*
+"true" when the pods keep the extra volume or volume mount with this name.
+Change made to the starter: with database.tls.mode require, the volume db-ca
+(CA bundle of RDS) is not used.
+*/}}
+{{- define "multica-mcp.keepVolume" -}}
+{{- if or (ne (toString .name) "db-ca") (include "multica-mcp.dbCAMounted" .root) }}true{{ end -}}
+{{- end }}
+
 {{/* Name of the ConfigMap with the CA bundle of RDS. */}}
 {{- define "multica-mcp.dbCAConfigMapName" -}}
 {{- required "database.tls.caConfigMap is required (CA bundle of RDS, for sslmode=verify-full)" .Values.database.tls.caConfigMap -}}
@@ -74,6 +88,12 @@ The password is never in a value of the chart.
     secretKeyRef:
       name: {{ include "multica-mcp.dbSecretName" . }}
       key: {{ .Values.database.keys.password }}
+- name: PGSSLMODE
+  value: {{ .Values.database.tls.mode | quote }}
+{{- if include "multica-mcp.dbCAMounted" . }}
+- name: PGSSLROOTCERT
+  value: /etc/multica-mcp/db-ca/rds-ca.pem
+{{- end }}
 {{- end }}
 
 {{/*
@@ -114,6 +134,11 @@ extraEnv and extraEnvFrom (free text).
 {{- $places := dict "env" (default dict $spec.env) "config.env" (dig "config" "env" dict $spec) "config.secretEnv" (dig "config" "secretEnv" dict $spec) }}
 {{- range $place := list "env" "config.env" "config.secretEnv" }}
 {{- $vars := default dict (get $places $place) }}
+{{- range $tlsVar := list "PGSSLMODE" "PGSSLROOTCERT" }}
+{{- if hasKey $vars $tlsVar }}
+{{- fail (printf "%s is set by database.tls.mode, not in %s.%s.%s" $tlsVar $source.owner $container $place) }}
+{{- end }}
+{{- end }}
 {{- if hasKey $vars "MCP_ALLOW_INSECURE" }}
 {{- if ne (toString (get $vars "MCP_ALLOW_INSECURE")) "false" }}
 {{- fail (printf "MCP_ALLOW_INSECURE must be \"false\" in %s.%s.%s: it allows http:// and another PGSSLMODE, only for local tests" $source.owner $container $place) }}
@@ -121,6 +146,9 @@ extraEnv and extraEnvFrom (free text).
 {{- end }}
 {{- end }}
 {{- end }}
+{{- end }}
+{{- if not (has (toString .Values.database.tls.mode) (list "verify-full" "require")) }}
+{{- fail (printf "database.tls.mode must be verify-full or require, not %q: the other modes do not encrypt, or do not make sure that the connection is encrypted" (toString .Values.database.tls.mode)) }}
 {{- end }}
 {{- if .Values.autoscaling.enabled }}
 {{- fail "autoscaling.enabled is not supported: the MCP sessions live in memory, keep one replica" }}

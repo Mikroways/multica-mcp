@@ -122,14 +122,11 @@ containers:
         # Multica API, for example https://api-multica.example.com. The server
         # calls it with the PAT of each user. Required.
         MULTICA_API_URL: ""
-        # Do not change: the chart mounts the keys (keys) and the CA bundle of
-        # RDS (database.tls) in these paths. config.env does not allow gotpl
-        # expressions with .Values: the starter renders them with the
-        # container as context.
+        # Do not change: the chart mounts the keys (keys) in this path.
+        # PGSSLMODE and PGSSLROOTCERT are not here: the chart sets them from
+        # database.tls.mode, and fails if they are set here.
         MCP_KEYS_DIR: /etc/multica-mcp/keys
         STORE_DRIVER: postgres
-        PGSSLMODE: verify-full
-        PGSSLROOTCERT: /etc/multica-mcp/db-ca/rds-ca.pem
 
       # @schema
       # additionalProperties: true
@@ -424,7 +421,7 @@ extraVolumes: &volumes
       name: '{{ include "multica-mcp.dbCAConfigMapName" . }}'
       items:
         - key: '{{ .Values.database.tls.caKey }}'
-          # Fixed name: PGSSLROOTCERT in containers.app.config.env uses it.
+          # Fixed name: PGSSLROOTCERT (set by the chart with verify-full) uses it.
           path: rds-ca.pem
 
 # @schema
@@ -532,10 +529,20 @@ database:
   # -- If set, the host and port are these values, not the ConfigMap.
   host: ""
   port: ""
-  # TLS with a verified certificate (sslmode=verify-full).
+  # TLS of the connection to Postgres.
   tls:
+    # -- PGSSLMODE of the server and of the cleanup job: verify-full or require.
+    #   verify-full: the server verifies the certificate and the host name of
+    #                Postgres. It needs caConfigMap.
+    #   require:     the connection is encrypted, but the server does not verify
+    #                Postgres: a host on the network path can act as the
+    #                database. The chart does not mount the CA bundle. The
+    #                server logs a warning at start.
+    # The chart fails with another mode.
+    mode: verify-full
     # -- ConfigMap with the CA bundle of RDS (for example global-bundle.pem from
-    # https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem). Required.
+    # https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem).
+    # Required with mode verify-full.
     caConfigMap: ""
     caKey: global-bundle.pem
 

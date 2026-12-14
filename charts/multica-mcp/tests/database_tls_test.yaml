@@ -1,0 +1,147 @@
+suite: TLS mode of the connection to Postgres (database.tls.mode)
+release:
+  name: mcp
+values:
+  - values/required.yaml
+tests:
+  - it: verify-full is the default, with the CA bundle of RDS
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PGSSLMODE
+            value: verify-full
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PGSSLROOTCERT
+            value: /etc/multica-mcp/db-ca/rds-ca.pem
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: db-ca
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: db-ca
+          any: true
+
+  - it: the cleanup job uses the same mode and CA bundle (verify-full)
+    template: templates/cronjob.yaml
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: PGSSLMODE
+            value: verify-full
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: PGSSLROOTCERT
+            value: /etc/multica-mcp/db-ca/rds-ca.pem
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.volumes
+          content:
+            name: db-ca
+          any: true
+
+  - it: require does not need the CA bundle and does not mount it
+    template: templates/deployment.yaml
+    set:
+      database.tls.mode: require
+      database.tls.caConfigMap: ""
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PGSSLMODE
+            value: require
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PGSSLROOTCERT
+          any: true
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: db-ca
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: db-ca
+          any: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: keys
+          any: true
+
+  - it: the cleanup job uses require too, without the CA bundle
+    template: templates/cronjob.yaml
+    set:
+      database.tls.mode: require
+      database.tls.caConfigMap: ""
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: PGSSLMODE
+            value: require
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: PGSSLROOTCERT
+          any: true
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.volumes
+          content:
+            name: db-ca
+          any: true
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].volumeMounts
+          content:
+            name: db-ca
+          any: true
+
+  - it: verify-full still needs the CA bundle
+    template: templates/deployment.yaml
+    set:
+      database.tls.caConfigMap: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: database.tls.caConfigMap is required
+
+  - it: fails with a mode that does not encrypt
+    template: templates/validate.yaml
+    set:
+      database.tls.mode: disable
+    asserts:
+      - failedTemplate:
+          errorPattern: database.tls.mode must be verify-full or require
+
+  - it: fails with prefer (it does not make sure that the connection is encrypted)
+    template: templates/validate.yaml
+    set:
+      database.tls.mode: prefer
+    asserts:
+      - failedTemplate:
+          errorPattern: database.tls.mode must be verify-full or require
+
+  - it: fails with PGSSLMODE in containers.app.config.env (use database.tls.mode)
+    template: templates/validate.yaml
+    set:
+      containers.app.config.env.PGSSLMODE: require
+    asserts:
+      - failedTemplate:
+          errorPattern: PGSSLMODE is set by database.tls.mode, not in containers.app.config.env
+
+  - it: fails with PGSSLROOTCERT in the container of the cleanup job
+    template: templates/validate.yaml
+    set:
+      cronjobs.cleanup.containers.cleanup.env.PGSSLROOTCERT: /tmp/ca.pem
+    asserts:
+      - failedTemplate:
+          errorPattern: PGSSLROOTCERT is set by database.tls.mode, not in cronjobs.cleanup.containers.cleanup.env

@@ -3,6 +3,7 @@ package config_test
 import (
 	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,8 +55,21 @@ func TestIssuerRequired(t *testing.T) {
 	}
 }
 
-func TestPostgresRequiresVerifyFull(t *testing.T) {
-	for _, mode := range []string{"", "disable", "require", "verify-ca"} {
+// PGSSLMODE accepts only the modes that always encrypt: verify-full
+// (default, the server certificate is verified) and require (encrypted, the
+// server is not verified). The other modes do not encrypt, or do not make
+// sure that the connection is encrypted.
+func TestPostgresSSLMode(t *testing.T) {
+	for _, mode := range []string{"verify-full", "require"} {
+		c, err := config.Load(env(map[string]string{"MCP_RESOURCE_URL": "https://x.example/mcp", "PGSSLMODE": mode}))
+		if err != nil {
+			t.Fatalf("PGSSLMODE=%q: %v", mode, err)
+		}
+		if c.PGSSLMode != mode {
+			t.Errorf("PGSSLMode = %q, want %q", c.PGSSLMode, mode)
+		}
+	}
+	for _, mode := range []string{"", "disable", "allow", "prefer", "verify-ca", "REQUIRE"} {
 		if _, err := config.Load(env(map[string]string{"MCP_RESOURCE_URL": "https://x.example/mcp", "PGSSLMODE": mode})); err == nil {
 			t.Errorf("PGSSLMODE=%q accepted", mode)
 		}
@@ -63,6 +77,43 @@ func TestPostgresRequiresVerifyFull(t *testing.T) {
 	if _, err := config.Load(env(map[string]string{"MCP_RESOURCE_URL": "http://localhost/mcp", "MCP_ALLOW_INSECURE": "true",
 		"OIDC_ISSUER": "http://localhost:8081/realms/dev", "MULTICA_API_URL": "http://localhost:8082", "PGSSLMODE": "disable"})); err != nil {
 		t.Fatalf("insecure local: %v", err)
+	}
+}
+
+// With require, the server says at start that it does not verify Postgres.
+func TestWarnings(t *testing.T) {
+	c, err := config.Load(env(map[string]string{"MCP_RESOURCE_URL": "https://x.example/mcp", "PGSSLMODE": "require"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := c.Warnings()
+	if len(w) != 1 || !strings.Contains(w[0], "PGSSLMODE=require") || !strings.Contains(w[0], "not verified") {
+		t.Fatalf("require: warnings = %q", w)
+	}
+	// With a CA bundle, pgx verifies the CA with require, but not the host name.
+	c, err = config.Load(env(map[string]string{"MCP_RESOURCE_URL": "https://x.example/mcp", "PGSSLMODE": "require",
+		"PGSSLROOTCERT": "/etc/ca.pem"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w = c.Warnings()
+	if len(w) != 1 || !strings.Contains(w[0], "PGSSLMODE=require") || !strings.Contains(w[0], "host name is not verified") {
+		t.Fatalf("require with PGSSLROOTCERT: warnings = %q", w)
+	}
+	c, err = config.Load(env(map[string]string{"MCP_RESOURCE_URL": "https://x.example/mcp", "PGSSLMODE": "verify-full"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := c.Warnings(); len(w) != 0 {
+		t.Fatalf("verify-full: warnings = %q", w)
+	}
+	c, err = config.Load(env(map[string]string{"MCP_RESOURCE_URL": "https://x.example/mcp", "STORE_DRIVER": "sqlite",
+		"SQLITE_PATH": "/data/links.db", "PGSSLMODE": "require"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := c.Warnings(); len(w) != 0 {
+		t.Fatalf("sqlite: warnings = %q", w)
 	}
 }
 

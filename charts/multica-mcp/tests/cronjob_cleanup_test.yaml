@@ -46,7 +46,7 @@ tests:
             - cleanup
       - equal:
           path: spec.jobTemplate.spec.template.spec.containers[0].image
-          value: ghcr.io/mikroways/multica-mcp:0.3.0
+          value: ghcr.io/mikroways/multica-mcp:0.4.0
 
   - it: reads the same configuration as the server
     asserts:

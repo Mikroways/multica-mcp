@@ -30,10 +30,38 @@ type Config struct {
 	KeysDir     string // MCP_KEYS_DIR: directory with the key files (see keyring.LoadDir)
 	StoreDriver string // STORE_DRIVER: "postgres" (PG* variables of libpq) or "sqlite"
 	SQLitePath  string // SQLITE_PATH: file of the SQLite store
+	// PGSSLMode is PGSSLMODE with STORE_DRIVER=postgres: "verify-full" or
+	// "require" (MCP_ALLOW_INSECURE=true allows other modes for local tests).
+	PGSSLMode string
+	// PGSSLRootCert is PGSSLROOTCERT: the CA bundle of the Postgres server.
+	PGSSLRootCert string
 
 	// ConfirmationFallback is MCP_CONFIRMATION_FALLBACK: "off" (default,
 	// actions that start agents do not run without elicitation) or "signed".
 	ConfirmationFallback string
+}
+
+// Modes of PGSSLMODE that the server accepts.
+const (
+	SSLModeVerifyFull = "verify-full"
+	SSLModeRequire    = "require"
+)
+
+// Warnings returns the messages that the server logs at start, with level warn.
+func (c Config) Warnings() []string {
+	var w []string
+	if c.StoreDriver == "postgres" && c.PGSSLMode == SSLModeRequire {
+		// pgx follows libpq: with a CA bundle, require verifies the
+		// certificate chain (as verify-ca), but not the host name.
+		if c.PGSSLRootCert == "" {
+			w = append(w, "postgres server certificate is not verified (PGSSLMODE=require): "+
+				"the connection is encrypted, but a host on the network path can act as the database server")
+		} else {
+			w = append(w, "postgres server host name is not verified (PGSSLMODE=require with PGSSLROOTCERT): "+
+				"the certificate must come from the CA bundle, but it can be the certificate of another server")
+		}
+	}
+	return w
 }
 
 // OAuth returns the token verifier configuration.
@@ -113,9 +141,13 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	switch c.StoreDriver {
 	case "postgres":
-		// TLS with a verified certificate to Postgres (RDS).
-		if mode := get("PGSSLMODE", ""); mode != "verify-full" && !insecure {
-			return Config{}, errors.New("PGSSLMODE must be verify-full (MCP_ALLOW_INSECURE=true is only for local tests)")
+		// TLS to Postgres. verify-full verifies the server certificate.
+		// require encrypts, but does not verify the server. The other modes
+		// do not encrypt, or do not make sure that the connection is encrypted.
+		c.PGSSLMode = get("PGSSLMODE", "")
+		c.PGSSLRootCert = get("PGSSLROOTCERT", "")
+		if c.PGSSLMode != SSLModeVerifyFull && c.PGSSLMode != SSLModeRequire && !insecure {
+			return Config{}, errors.New("PGSSLMODE must be verify-full or require (MCP_ALLOW_INSECURE=true is only for local tests)")
 		}
 	case "sqlite":
 		if c.SQLitePath == "" {

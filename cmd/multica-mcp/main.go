@@ -62,6 +62,7 @@ func run(args []string) error {
 		return err
 	}
 	log := logging.New(os.Stdout, cfg.LogLevel)
+	logWarnings(log, cfg)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -82,6 +83,13 @@ func run(args []string) error {
 		return err
 	}
 	return serve(ctx, cfg, log, st, links, confirmationMAC)
+}
+
+// logWarnings logs each warning of the configuration, with level warn.
+func logWarnings(log *slog.Logger, cfg config.Config) {
+	for _, w := range cfg.Warnings() {
+		log.Warn(w)
+	}
 }
 
 // openLinking reads the keys, opens the store and builds the linking service.
