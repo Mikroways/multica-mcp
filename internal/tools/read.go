@@ -20,7 +20,7 @@ type ListIssuesInput struct {
 	Estado    string `json:"estado,omitempty" jsonschema:"Estado: abiertos (por defecto), todos, cerrados, backlog, pendiente, en curso, en revisión, bloqueado, hecho o cancelado."`
 	Asignado  string `json:"asignado,omitempty" jsonschema:"Nombre de la persona, agente o squad asignado. 'yo' para tus issues."`
 	Proyecto  string `json:"proyecto,omitempty" jsonschema:"Nombre del proyecto."`
-	Pagina    int    `json:"pagina,omitempty" jsonschema:"Número de página, desde 1. Por defecto 1. Cada página trae hasta 20."`
+	Pagina    *int   `json:"pagina,omitempty" jsonschema:"Número de página, desde 1. Por defecto 1. Cada página trae hasta 20."`
 }
 
 // IssueItem is one issue in the structured output.
@@ -58,7 +58,7 @@ type IssueOutput struct {
 type StatusInput struct {
 	Workspace string `json:"workspace,omitempty" jsonschema:"Nombre o slug del workspace. Opcional si tenés uno solo o ya elegiste uno."`
 	Issue     string `json:"issue,omitempty" jsonschema:"Identificador del issue. Sin issue, dice qué agentes están trabajando en el workspace."`
-	Pagina    int    `json:"pagina,omitempty" jsonschema:"Número de página, desde 1. Por defecto 1. Cada página trae hasta 20."`
+	Pagina    *int   `json:"pagina,omitempty" jsonschema:"Número de página, desde 1. Por defecto 1. Cada página trae hasta 20."`
 }
 
 // TaskItem is one agent task or working agent in the structured output.
@@ -207,8 +207,13 @@ func (h *handlers) listIssues(ctx context.Context, req *mcp.CallToolRequest, in 
 		}
 		pg.total = list.Total
 		out = IssueListOutput{WorkspaceID: c.ws.ID, Page: pg.out(0), Issues: []IssueItem{}}
-		if !pg.inRange() || (pg.number > 1 && len(list.Issues) == 0) {
+		if !pg.inRange() {
 			return plain(pg.outOfRange()), nil
+		}
+		if len(list.Issues) == 0 && list.Total > 0 {
+			// The page and the total of the same response do not agree.
+			out.Page.HasNext = false
+			return plain(pg.changed()), nil
 		}
 		var b strings.Builder
 		switch list.Total {
@@ -339,7 +344,8 @@ func (h *handlers) viewStatus(ctx context.Context, req *mcp.CallToolRequest, in 
 				b.WriteString("\n- Ningún agente trabajó en este issue.")
 			}
 		}
-		if p, ok := progress[is.ID]; ok && p.Total > 0 {
+		// The progress of the sub-issues is not a list: it goes only on page 1.
+		if p, ok := progress[is.ID]; ok && p.Total > 0 && pg.number == 1 {
 			out.SubTotal, out.SubDone = p.Total, p.Done
 			fmt.Fprintf(&b, "\n- Sub-issues: %d de %d hechos.", p.Done, p.Total)
 		}

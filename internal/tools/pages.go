@@ -19,11 +19,13 @@ type pager struct {
 	total  int
 }
 
-func newPager(number int) pager {
-	if number == 0 {
-		number = 1
+// newPager returns the pager of the "pagina" parameter. No value, null and 0
+// are page 1.
+func newPager(number *int) pager {
+	if number == nil || *number == 0 {
+		return pager{number: 1}
 	}
-	return pager{number: number}
+	return pager{number: *number}
 }
 
 // offset is the number of elements before the page. It is 0 out of range.
@@ -83,9 +85,21 @@ func (p pager) outOfRange() string {
 	switch {
 	case p.number < 1:
 		return fmt.Sprintf("No hay página %d. Las páginas empiezan en 1.", p.number)
+	case p.total == 0:
+		return fmt.Sprintf("No hay página %d. La lista está vacía.", p.number)
 	case p.last() == 1:
 		return fmt.Sprintf("No hay página %d. Hay una sola página.", p.number)
 	default:
 		return fmt.Sprintf("No hay página %d. La última es la %d.", p.number, p.last())
 	}
+}
+
+// changed is the line for an empty page inside the range of the total: the
+// list changed between the count and the page of Multica. It does not say a
+// last page, because the total of that response says that the page exists.
+func (p pager) changed() string {
+	if p.number == 1 {
+		return "La página 1 está vacía porque la lista cambió. Pedí la página 1 de nuevo."
+	}
+	return fmt.Sprintf("La página %d está vacía porque la lista cambió. Pedí la página 1.", p.number)
 }

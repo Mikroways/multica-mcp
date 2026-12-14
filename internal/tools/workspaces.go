@@ -25,7 +25,7 @@ type WorkspaceList struct {
 
 // ListWorkspacesInput is the input of listar_workspaces.
 type ListWorkspacesInput struct {
-	Pagina int `json:"pagina,omitempty" jsonschema:"Número de página, desde 1. Por defecto 1. Cada página trae hasta 20."`
+	Pagina *int `json:"pagina,omitempty" jsonschema:"Número de página, desde 1. Por defecto 1. Cada página trae hasta 20."`
 }
 
 func registerWorkspaces(s *mcp.Server, h *handlers) {

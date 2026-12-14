@@ -188,7 +188,7 @@ func TestListIssuesPages(t *testing.T) {
 	text, _, _ = e.tool(t, "listar_issues", map[string]any{"pagina": 3})
 	contains(t, text, "No hay página 3. La última es la 2.")
 	text, _, _ = e.tool(t, "listar_issues", map[string]any{"estado": "hechos", "pagina": 2})
-	contains(t, text, "No hay página 2. Hay una sola página.")
+	contains(t, text, "No hay página 2. La lista está vacía.")
 }
 
 // The page of listar_issues goes to Multica as limit and offset.
@@ -223,9 +223,10 @@ func TestViewStatusPagesOfAnIssue(t *testing.T) {
 		t.Fatalf("structured page 1: %v", st)
 	}
 
+	// The sub-issues line goes only on page 1.
 	text, _, st = e.tool(t, "ver_estado", map[string]any{"issue": "MW-2", "pagina": 2})
-	contains(t, text, "Estado de MW-2. Página 2.", "- Sub-issues: 1 de 3 hechos.")
-	if len(items(text)) != 3 {
+	contains(t, text, "Estado de MW-2. Página 2.")
+	if len(items(text)) != 2 || strings.Contains(text, "Sub-issues") {
 		t.Fatalf("page 2: %q", text)
 	}
 	noMore(t, text)
@@ -241,9 +242,9 @@ func TestViewStatusPagesOfAnIssue(t *testing.T) {
 	contains(t, text, "No hay página 3. La última es la 2.")
 	page(t, st, 3, 22, false)
 
-	// An issue without tasks has one page.
+	// An issue without tasks: the list is empty.
 	text, _, _ = e.tool(t, "ver_estado", map[string]any{"issue": "MW-1", "pagina": 2})
-	contains(t, text, "No hay página 2. Hay una sola página.")
+	contains(t, text, "No hay página 2. La lista está vacía.")
 }
 
 func TestViewStatusPagesOfTheWorkspace(t *testing.T) {
@@ -278,6 +279,89 @@ func TestViewStatusPagesOfTheWorkspace(t *testing.T) {
 	}
 }
 
+// An empty list has no page 2.
+func TestViewStatusEmptyWorkspace(t *testing.T) {
+	e := newIssueEnv(t, mode{})
+	text, isErr, st := e.tool(t, "ver_estado", map[string]any{"pagina": 2})
+	if isErr || len(items(text)) != 0 {
+		t.Fatalf("page 2: %q", text)
+	}
+	contains(t, text, "No hay página 2. La lista está vacía.")
+	page(t, st, 2, 0, false)
+}
+
+// pagina: null is page 1, as when it is not there.
+func TestPaginaNullIsPageOne(t *testing.T) {
+	e := newIssueEnv(t, mode{})
+	issue := e.fake.Issues("ws-1")[1].ID
+	for i := range 22 {
+		e.fake.AddIssue("ws-1", multicatest.Issue{Title: fmt.Sprintf("Extra %d", i)})
+		e.fake.AddTask("ws-1", multicatest.Task{ID: fmt.Sprintf("t-%d", i), AgentID: "agent-1", IssueID: issue, Status: "running"})
+		e.fake.AddWorkingAgent("ws-1", fmt.Sprintf("agent-w%d", i), fmt.Sprintf("Agente %d", i), 1)
+	}
+	e.fake.SetWorkspaces(oauthtest.Email, ws1)
+	cases := []struct {
+		tool  string
+		args  map[string]any
+		total int
+	}{
+		{"listar_workspaces", map[string]any{"pagina": nil}, 1},
+		{"listar_issues", map[string]any{"pagina": nil}, 24},
+		{"ver_estado", map[string]any{"issue": "MW-2", "pagina": nil}, 22},
+		{"ver_estado", map[string]any{"pagina": nil}, 22},
+	}
+	for _, c := range cases {
+		text, isErr, st := e.tool(t, c.tool, c.args)
+		if isErr || strings.Contains(text, "No hay página") {
+			t.Fatalf("%s with pagina null: %q (error %v)", c.tool, text, isErr)
+		}
+		page(t, st, 1, c.total, c.total > 20)
+	}
+}
+
+// The total changed between two calls: the answer uses the total of the
+// same response of Multica.
+func TestListIssuesTotalChangedBetweenCalls(t *testing.T) {
+	e := newIssueEnv(t, mode{})
+	for i := range 25 {
+		e.fake.AddIssue("ws-1", multicatest.Issue{Title: fmt.Sprintf("Extra %d", i)})
+	}
+	_, _, st := e.tool(t, "listar_issues", map[string]any{})
+	page(t, st, 1, 27, true)
+	// Now Multica has 15 open issues: page 2 does not exist.
+	e.fake.FailNext("GET /api/issues", 200, `{"issues":[],"total":15}`)
+	text, isErr, st := e.tool(t, "listar_issues", map[string]any{"pagina": 2})
+	if isErr || len(items(text)) != 0 {
+		t.Fatalf("page 2: %q (error %v)", text, isErr)
+	}
+	contains(t, text, "No hay página 2. Hay una sola página.")
+	page(t, st, 2, 15, false)
+}
+
+// An empty page inside the range of the total (the list changed between
+// the count and the page of Multica): the answer does not contradict itself.
+func TestListIssuesEmptyPageInRange(t *testing.T) {
+	e := newIssueEnv(t, mode{})
+	e.fake.FailNext("GET /api/issues", 200, `{"issues":[],"total":45}`)
+	text, isErr, st := e.tool(t, "listar_issues", map[string]any{"pagina": 3})
+	if isErr || len(items(text)) != 0 {
+		t.Fatalf("page 3: %q (error %v)", text, isErr)
+	}
+	if strings.Contains(text, "La última es la 3") || strings.Contains(text, "No hay página 3") {
+		t.Fatalf("the answer contradicts itself: %q", text)
+	}
+	contains(t, text, "La página 3 está vacía porque la lista cambió. Pedí la página 1.")
+	page(t, st, 3, 45, false)
+
+	e.fake.FailNext("GET /api/issues", 200, `{"issues":[],"total":5}`)
+	text, isErr, st = e.tool(t, "listar_issues", map[string]any{})
+	if isErr || len(items(text)) != 0 || strings.Contains(text, "Hay 5 issues") {
+		t.Fatalf("page 1: %q (error %v)", text, isErr)
+	}
+	contains(t, text, "La página 1 está vacía porque la lista cambió. Pedí la página 1 de nuevo.")
+	page(t, st, 1, 5, false)
+}
+
 // The question "which workspace" shows up to 20 names and says how to see the rest.
 func TestWorkspaceQuestionPointsToTheNextPage(t *testing.T) {
 	e := workspacesEnv(t, 23)
@@ -307,7 +391,7 @@ func TestListToolsHavePagina(t *testing.T) {
 			continue
 		}
 		p, _ := inProps["pagina"].(map[string]any)
-		if p["type"] != "integer" || !strings.Contains(fmt.Sprint(p["description"]), "20") {
+		if fmt.Sprint(p["type"]) != "[null integer]" || !strings.Contains(fmt.Sprint(p["description"]), "20") {
 			t.Errorf("%s: pagina %v", tool.Name, p)
 		}
 		out, _ := tool.OutputSchema.(map[string]any)
