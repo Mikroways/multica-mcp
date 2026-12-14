@@ -98,6 +98,48 @@ func TestListIssues(t *testing.T) {
 	}
 }
 
+func TestSearchIssues(t *testing.T) {
+	found := strings.Replace(issueJSON, `"id":"i-1"`, `"match_source":"comment","matched_snippet":"…vpn…","id":"i-1"`, 1)
+	w, c := wireServer(t, map[string]route{
+		"GET /api/issues/search": {200, `{"issues":[` + found + `]}`},
+	})
+	got, err := c.SearchIssues(context.Background(), "mul_x", "ws-1", multica.SearchFilter{
+		Query: "vpn del cluster", ProjectID: "p-1", IncludeClosed: true, Limit: 21, Offset: 20,
+	})
+	want := []multica.FoundIssue{{Issue: wantIssue, MatchSource: "comment"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	_, uri, h, _ := w.last()
+	for _, part := range []string{"q=vpn+del+cluster", "project_id=p-1", "include_closed=true", "limit=21", "offset=20"} {
+		if !strings.Contains(uri, part) {
+			t.Errorf("query %q has no %q", uri, part)
+		}
+	}
+	if h.Get("X-Workspace-ID") != "ws-1" || h.Get("Authorization") != "Bearer mul_x" {
+		t.Errorf("headers: %v", h)
+	}
+
+	// Default values are not sent: Multica leaves out the closed issues.
+	got, err = c.SearchIssues(context.Background(), "mul_x", "ws-1", multica.SearchFilter{Query: "MW-7"})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if _, uri, _, _ := w.last(); uri != "/api/issues/search?q=MW-7" {
+		t.Errorf("uri %s", uri)
+	}
+}
+
+// The search text goes in the query, never in the route of an error.
+func TestSearchIssuesErrorHasNoText(t *testing.T) {
+	_, c := wireServer(t, map[string]route{"GET /api/issues/search": {500, `{"error":"secreto-buscado"}`}})
+	_, err := c.SearchIssues(context.Background(), "mul_x", "ws-1", multica.SearchFilter{Query: "secreto-buscado"})
+	var ae *multica.APIError
+	if !errors.As(err, &ae) || ae.Path != "/api/issues/search" || strings.Contains(err.Error(), "secreto-buscado") {
+		t.Fatalf("err %v", err)
+	}
+}
+
 func TestGetIssueEscapesTheRef(t *testing.T) {
 	w, c := wireServer(t, map[string]route{"GET /api/issues/MW-7": {200, issueJSON}})
 	got, err := c.GetIssue(context.Background(), "mul_x", "ws-1", "MW-7")

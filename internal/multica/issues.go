@@ -44,6 +44,23 @@ type IssueFilter struct {
 	Offset       int // issues to skip; the order is stable (internal/handler/issue.go:1933-1940)
 }
 
+// SearchFilter holds the parameters of GET /api/issues/search (Multica v0.14.3,
+// server/internal/handler/issue.go:1310-1456).
+type SearchFilter struct {
+	Query         string // words, a title, a number or an identifier (MW-7)
+	ProjectID     string
+	IncludeClosed bool // also done and cancelled; Multica leaves them out by default
+	Limit         int  // 1 to 50; Multica uses 20 by default and 50 at most
+	Offset        int  // issues to skip; the order is stable (issue.go:1210, issue_id ASC)
+}
+
+// FoundIssue is one result of a search. MatchSource is title, description
+// or comment. The search gives no total.
+type FoundIssue struct {
+	Issue
+	MatchSource string `json:"match_source"`
+}
+
 // Comment is the part of CommentResponse that the tools use.
 // Multica gives no author name: the tools resolve AuthorID.
 type Comment struct {
@@ -186,6 +203,32 @@ func (c *Client) ListIssues(ctx context.Context, bearer, workspace string, f Iss
 	var out IssueList
 	err := c.send(ctx, c.ws(http.MethodGet, "/api/issues", "/api/issues?"+q.Encode(), bearer, workspace), nil, &out)
 	return out, err
+}
+
+// SearchIssues looks for issues by text in the title, the description and the
+// comments. A number or an identifier finds that issue first. The query string
+// carries the text: the route of an error does not.
+func (c *Client) SearchIssues(ctx context.Context, bearer, workspace string, f SearchFilter) ([]FoundIssue, error) {
+	q := url.Values{}
+	q.Set("q", f.Query)
+	if f.ProjectID != "" {
+		q.Set("project_id", f.ProjectID)
+	}
+	if f.IncludeClosed {
+		q.Set("include_closed", "true")
+	}
+	if f.Limit > 0 {
+		q.Set("limit", strconv.Itoa(f.Limit))
+	}
+	if f.Offset > 0 {
+		q.Set("offset", strconv.Itoa(f.Offset))
+	}
+	var out struct {
+		Issues []FoundIssue `json:"issues"`
+	}
+	const route = "/api/issues/search"
+	err := c.send(ctx, c.ws(http.MethodGet, route, route+"?"+q.Encode(), bearer, workspace), nil, &out)
+	return out.Issues, err
 }
 
 // GetIssue returns an issue by UUID or identifier (MW-7).

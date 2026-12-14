@@ -379,7 +379,9 @@ func TestListToolsHavePagina(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]bool{"listar_workspaces": true, "listar_issues": true, "ver_estado": true}
+	want := map[string]bool{"listar_workspaces": true, "listar_issues": true, "ver_estado": true, "buscar_issues": true}
+	// The search of Multica gives no total.
+	noTotal := map[string]bool{"buscar_issues": true}
 	for _, tool := range res.Tools {
 		in, _ := tool.InputSchema.(map[string]any)
 		inProps, _ := in["properties"].(map[string]any)
@@ -397,8 +399,8 @@ func TestListToolsHavePagina(t *testing.T) {
 		out, _ := tool.OutputSchema.(map[string]any)
 		outProps, _ := out["properties"].(map[string]any)
 		for _, k := range []string{"pagina", "total", "hay_pagina_siguiente"} {
-			if _, ok := outProps[k]; !ok {
-				t.Errorf("%s: output schema has no %s", tool.Name, k)
+			if _, ok := outProps[k]; ok == (k == "total" && noTotal[tool.Name]) {
+				t.Errorf("%s: %s in the output schema is %v", tool.Name, k, ok)
 			}
 		}
 		if !strings.Contains(tool.Description, "página") {
