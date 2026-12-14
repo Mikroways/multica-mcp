@@ -1,0 +1,257 @@
+// Package tools defines the MCP tools of the server.
+//
+// Tools of stage 1, without side effects:
+//   - estado_cuenta: who the user is, and the state of the Multica account link.
+//   - probar_confirmacion: asks for a confirmation with MCP elicitation and reports the answer.
+//     It shows whether each Claude client supports elicitation.
+//
+// Tools of stage 2 (account.go, workspaces.go): vincular_cuenta,
+// confirmar_codigo, desvincular_cuenta and listar_workspaces.
+//
+// Tools of stage 3 (read.go, write.go): listar_issues, ver_issue, ver_estado,
+// crear_issue, comentar_issue and asignar_agente. The writes that start an
+// agent need a confirmation (gate.go).
+package tools
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/Mikroways/multica-mcp/internal/confirm"
+	"github.com/Mikroways/multica-mcp/internal/keyring"
+	"github.com/Mikroways/multica-mcp/internal/linking"
+	"github.com/Mikroways/multica-mcp/internal/oauth"
+)
+
+// elicitTimeout is the maximum time to wait for the user answer.
+const elicitTimeout = 2 * time.Minute
+
+// Elicitation actions. "unsupported" and "error" are local values; the others come from MCP.
+const (
+	ActionAccept      = "accept"
+	ActionDecline     = "decline"
+	ActionCancel      = "cancel"
+	ActionUnsupported = "unsupported"
+	ActionError       = "error"
+)
+
+// NoInput is the input of a tool without parameters.
+type NoInput struct{}
+
+// Values of AccountStatus.State.
+const (
+	StateLinked   = "vinculada"
+	StateUnlinked = "sin_vincular"
+	StateExpired  = "vencida"
+)
+
+// AccountStatus is the structured output of estado_cuenta.
+type AccountStatus struct {
+	Name        string `json:"nombre"`
+	Linked      bool   `json:"vinculada"`
+	State       string `json:"estado"`
+	Elicitation bool   `json:"soporta_elicitacion"`
+}
+
+// ConfirmationTest is the structured output of probar_confirmacion.
+type ConfirmationTest struct {
+	Elicitation bool   `json:"soporta_elicitacion"`
+	Action      string `json:"accion"`
+	Confirmed   bool   `json:"confirmo"`
+}
+
+// Options configures the tools.
+type Options struct {
+	// Fallback is the confirmation mode for clients without elicitation:
+	// FallbackOff (default) or FallbackSigned.
+	Fallback string
+	// ConfirmationMAC signs the `confirmacion` values. Required with FallbackSigned.
+	ConfirmationMAC *keyring.MAC
+	// API is the Multica client of the issue tools. Default: links.Multica().
+	API API
+	// Log receives the errors of the tools. Default: no log.
+	Log *slog.Logger
+}
+
+// confirmationTTL is the life of a `confirmacion` value.
+const confirmationTTL = 5 * time.Minute
+
+// NewServer returns an MCP server with all the tools.
+func NewServer(version string, links *linking.Service, opts Options) (*mcp.Server, error) {
+	s := mcp.NewServer(&mcp.Implementation{Name: "multica-mcp", Title: "Multica", Version: version}, nil)
+	if err := Register(s, links, opts); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// Register adds all the tools to s.
+func Register(s *mcp.Server, links *linking.Service, opts Options) error {
+	h := &handlers{links: links, api: opts.API, log: opts.Log}
+	if h.api == nil {
+		api, ok := links.Multica().(API)
+		if !ok {
+			return errors.New("tools: the Multica client of the linking service has no issue API")
+		}
+		h.api = api
+	}
+	if h.log == nil {
+		h.log = slog.New(slog.DiscardHandler)
+	}
+	switch opts.Fallback {
+	case "", FallbackOff:
+		h.gate.fallback = FallbackOff
+	case FallbackSigned:
+		if opts.ConfirmationMAC == nil {
+			return errors.New("tools: the signed confirmation needs the confirmation key")
+		}
+		h.gate.fallback = FallbackSigned
+		h.gate.tokens = confirm.NewTokens(opts.ConfirmationMAC, confirmationTTL, time.Now)
+	default:
+		return fmt.Errorf("tools: unknown confirmation fallback %q (use %s or %s)", opts.Fallback, FallbackOff, FallbackSigned)
+	}
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:  "estado_cuenta",
+		Title: "Estado de la cuenta",
+		Description: "Dice quién sos y si tu cuenta de Multica está vinculada. " +
+			"También dice si este cliente de Claude soporta confirmaciones. No cambia nada.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)},
+	}, h.accountStatus)
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:  "probar_confirmacion",
+		Title: "Probar confirmación",
+		Description: "Prueba: te pide una confirmación y dice qué contestaste. " +
+			"No hace ningún cambio. Sirve para saber si este cliente de Claude muestra confirmaciones.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: new(false)},
+	}, confirmationTest)
+
+	registerAccount(s, h)
+	registerWorkspaces(s, h)
+	registerRead(s, h)
+	registerWrite(s, h)
+	return nil
+}
+
+// handlers holds the dependencies of the tools.
+type handlers struct {
+	links *linking.Service
+	api   API
+	log   *slog.Logger
+	gate  gate
+	last  lastWorkspace
+}
+
+func text(s string) []mcp.Content { return []mcp.Content{&mcp.TextContent{Text: s}} }
+
+// supportsElicitation reports whether the client declared the elicitation capability.
+func supportsElicitation(req *mcp.CallToolRequest) bool {
+	if req.Session == nil {
+		return false
+	}
+	p := req.Session.InitializeParams()
+	return p != nil && p.Capabilities != nil && p.Capabilities.Elicitation != nil
+}
+
+func identity(req *mcp.CallToolRequest) (oauth.Identity, error) {
+	if req.Extra == nil {
+		return oauth.Identity{}, errors.New("No pude leer tu identidad.")
+	}
+	id, ok := oauth.IdentityFromTokenInfo(req.Extra.TokenInfo)
+	if !ok {
+		return oauth.Identity{}, errors.New("No pude leer tu identidad.")
+	}
+	return id, nil
+}
+
+func (h *handlers) accountStatus(ctx context.Context, req *mcp.CallToolRequest, _ NoInput) (*mcp.CallToolResult, AccountStatus, error) {
+	id, err := identity(req)
+	if err != nil {
+		return nil, AccountStatus{}, err
+	}
+	st, err := h.links.Status(ctx, id)
+	if err != nil {
+		return failure(err), AccountStatus{}, nil
+	}
+	out := AccountStatus{Name: id.DisplayName(), Elicitation: supportsElicitation(req)}
+	msg := "Sos " + out.Name + "."
+	switch st {
+	case linking.StateActive:
+		out.Linked, out.State = true, StateLinked
+		msg += " Tu cuenta de Multica está vinculada."
+	case linking.StateInvalid:
+		out.State = StateExpired
+		msg += " Tu vinculación con Multica venció. Decí 'vincular cuenta'."
+	default:
+		out.State = StateUnlinked
+		msg += " Tu cuenta de Multica está sin vincular."
+	}
+	if out.Elicitation {
+		msg += " Tu cliente soporta confirmaciones."
+	} else {
+		msg += " Tu cliente no soporta confirmaciones."
+	}
+	return &mcp.CallToolResult{Content: text(msg)}, out, nil
+}
+
+// confirmSchema asks for one boolean. MCP form elicitation allows only flat schemas.
+var confirmSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"confirmar": map[string]any{
+			"type":        "boolean",
+			"title":       "Confirmar",
+			"description": "Marcá para confirmar la prueba.",
+		},
+	},
+	"required": []string{"confirmar"},
+}
+
+func confirmationTest(ctx context.Context, req *mcp.CallToolRequest, _ NoInput) (*mcp.CallToolResult, ConfirmationTest, error) {
+	if _, err := identity(req); err != nil {
+		return nil, ConfirmationTest{}, err
+	}
+	out := ConfirmationTest{Elicitation: supportsElicitation(req)}
+	if !out.Elicitation {
+		out.Action = ActionUnsupported
+		return &mcp.CallToolResult{Content: text(
+			"Tu cliente no soporta confirmaciones (elicitación MCP). No pude pedir la confirmación.")}, out, nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, elicitTimeout)
+	defer cancel()
+	res, err := req.Session.Elicit(ctx, &mcp.ElicitParams{
+		Message:         "Prueba de confirmación de Multica. No hace ningún cambio. ¿Confirmás?",
+		RequestedSchema: confirmSchema,
+	})
+	if err != nil {
+		out.Action = ActionError
+		return &mcp.CallToolResult{Content: text(
+			"Tu cliente declara confirmaciones, pero no pude pedir la confirmación.")}, out, nil
+	}
+
+	out.Action = res.Action
+	var msg string
+	switch res.Action {
+	case ActionAccept:
+		out.Confirmed = res.Content["confirmar"] == true
+		if out.Confirmed {
+			msg = "Resultado: confirmaste."
+		} else {
+			msg = "Resultado: aceptaste el formulario, pero no confirmaste."
+		}
+	case ActionDecline:
+		msg = "Resultado: rechazaste la confirmación."
+	case ActionCancel:
+		msg = "Resultado: cancelaste sin contestar."
+	default:
+		msg = "Resultado: respuesta desconocida."
+	}
+	return &mcp.CallToolResult{Content: text(msg + " La prueba no hizo ningún cambio.")}, out, nil
+}

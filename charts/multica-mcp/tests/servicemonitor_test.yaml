@@ -1,0 +1,31 @@
+suite: ServiceMonitor
+release:
+  name: mcp
+values:
+  - values/required.yaml
+templates:
+  - templates/servicemonitor.yaml
+tests:
+  - it: is disabled by default
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: scrapes /metrics on the internal port of the Service
+    set:
+      metrics.serviceMonitor.enabled: true
+    asserts:
+      - isKind:
+          of: ServiceMonitor
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: multica-mcp
+            app.kubernetes.io/instance: mcp
+            app.kubernetes.io/component: mcp-multica-mcp
+      - equal:
+          path: spec.endpoints
+          value:
+            - port: internal
+              path: /metrics
+              interval: 30s

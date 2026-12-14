@@ -1,0 +1,258 @@
+package httpserver_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/Mikroways/multica-mcp/internal/keyring"
+	"github.com/Mikroways/multica-mcp/internal/multica/multicatest"
+	"github.com/Mikroways/multica-mcp/internal/oauth/oauthtest"
+	"github.com/Mikroways/multica-mcp/internal/tools"
+)
+
+type bearer struct{ token string }
+
+func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+b.token)
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// TestLogsNeverContainTokens covers acceptance criterion 3: no log line has the
+// test token or a token-shaped value, also in the error paths.
+func TestLogsNeverContainTokens(t *testing.T) {
+	e := newEnv(t)
+	valid := e.signer.Token("user-a", nil)
+	other := e.signer.Token("user-b", nil)
+	secrets := []string{valid, other}
+
+	// Error paths: no token, each rejection, session of other user.
+	e.rpc(t, "", "", initializeBody)
+	for _, tc := range rejectedTokens(e.signer) {
+		secrets = append(secrets, tc.token)
+		e.rpc(t, tc.token, "", initializeBody)
+	}
+	resp := e.rpc(t, valid, "", initializeBody)
+	e.rpc(t, other, resp.Header.Get("Mcp-Session-Id"), toolsListBody)
+	// A path and a query with a token.
+	if r, err := http.Get(e.public.URL + "/x/" + valid + "?access_token=" + valid); err == nil {
+		r.Body.Close()
+	}
+
+	// Happy path: both tools, with elicitation.
+	client := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, &mcp.ClientOptions{
+		ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirmar": true}}, nil
+		},
+	})
+	cs, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{
+		Endpoint:   e.public.URL + "/mcp",
+		HTTPClient: &http.Client{Transport: bearer{valid}, Timeout: 10 * time.Second},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"estado_cuenta", "probar_confirmacion"} {
+		if _, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A tool name with a token: the name must not reach the logs.
+	_, _ = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: valid})
+	// A panic with the token inside a tool handler (SDK goroutine).
+	e.panicValue.Store("leaked " + valid)
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "explotar"})
+	if err == nil && (res == nil || !res.IsError) {
+		t.Fatalf("panicking tool did not return an error: %+v", res)
+	}
+	if err != nil && strings.Contains(err.Error(), valid) {
+		t.Fatalf("error to the client contains the token")
+	}
+	// The server survived the panic.
+	if _, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "estado_cuenta"}); err != nil {
+		t.Fatalf("server did not survive the panic: %v", err)
+	}
+	cs.Close()
+
+	logs := e.logs.String()
+	for _, want := range []string{`"tool":"estado_cuenta"`, `"tool":"probar_confirmacion"`, `"status":401`, `"status":403`,
+		`"msg":"tool panic recovered"`, `"tool":"explotar"`, `"result":"panic"`} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("logs do not contain %s (the test needs real log lines):\n%s", want, logs)
+		}
+	}
+	for _, s := range secrets {
+		if strings.Contains(logs, s) {
+			t.Fatalf("logs contain a test token")
+		}
+	}
+	for _, bad := range []string{"eyJ", "Bearer", oauthtest.Email, "access_token"} {
+		if strings.Contains(logs, bad) {
+			t.Fatalf("logs contain %q:\n%s", bad, logs)
+		}
+	}
+}
+
+// TestLinkingLogsNeverContainSecrets covers acceptance criterion 3 of stage 2.
+// The logger has no redaction barrier: the test sees every leak. It searches
+// for the exact test values: the Keycloak token, the Multica JWT, the PAT,
+// the PAT ID, the code and the email. It covers the error paths too.
+func TestLinkingLogsNeverContainSecrets(t *testing.T) {
+	e := newEnvLog(t, true)
+	fake := e.linking.Fake
+	fake.AddUser(oauthtest.Email, multicatest.Workspace{ID: "ws-1", Name: "Acme", Slug: "acme"})
+	token := e.signer.Token("user-a", nil)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(context.Background(),
+		&mcp.StreamableClientTransport{Endpoint: e.public.URL + "/mcp",
+			HTTPClient: &http.Client{Transport: bearer{token}, Timeout: 10 * time.Second}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	callT := func(name string, args map[string]any) string {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return res.Content[0].(*mcp.TextContent).Text
+	}
+
+	callT("vincular_cuenta", map[string]any{})
+	code := fake.Code(oauthtest.Email)
+	wrong := "000000"
+	if code == wrong {
+		wrong = "111111"
+	}
+	callT("confirmar_codigo", map[string]any{"codigo": wrong}) // error path: wrong code
+	if got := callT("confirmar_codigo", map[string]any{"codigo": code}); !strings.Contains(got, "Cuenta vinculada") {
+		t.Fatalf("link: %q", got)
+	}
+	pat := fake.PATs()[0]
+	jwts := fake.JWTs()
+	callT("listar_workspaces", map[string]any{})
+	// Error path: a 500 of Multica with the secrets in the body.
+	fake.FailNext("GET /api/workspaces", 500, `{"error":"`+pat+` `+strings.Join(jwts, " ")+` `+code+`"}`)
+	callT("listar_workspaces", map[string]any{})
+	// Error path: Multica down while unlinking.
+	fake.FailNext("DELETE /api/tokens/{id}", 503, `{"error":"`+pat+`"}`)
+	callT("desvincular_cuenta", map[string]any{})
+	// Error path: the user revokes the PAT in Multica (401 → invalid), then the cleanup job runs.
+	fake.Revoke(pat)
+	if got := callT("listar_workspaces", map[string]any{}); !strings.Contains(got, "venció") {
+		t.Fatalf("after revoke: %q", got)
+	}
+	if n, err := e.linking.Service.Cleanup(context.Background()); err != nil || n != 1 {
+		t.Fatalf("cleanup: %d %v", n, err)
+	}
+
+	logs := e.logs.String()
+	for _, want := range []string{`"tool":"vincular_cuenta"`, `"tool":"confirmar_codigo"`, `"tool":"listar_workspaces"`,
+		`"tool":"desvincular_cuenta"`, `"msg":"account linked"`, `"msg":"link invalidated"`, `"msg":"link removed"`,
+		`"reason":"multica_401"`} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("logs do not contain %s (the test needs real log lines):\n%s", want, logs)
+		}
+	}
+	secrets := append([]string{token, pat, fake.TokenID(pat), oauthtest.Email}, jwts...)
+	for _, s := range secrets {
+		if s == "" {
+			t.Fatal("empty test value")
+		}
+		if strings.Contains(logs, s) {
+			t.Fatalf("logs contain a test secret")
+		}
+	}
+	for _, c := range []string{code, wrong} {
+		if regexp.MustCompile(`\b` + c + `\b`).MatchString(logs) {
+			t.Fatalf("logs contain a code")
+		}
+	}
+	for _, bad := range []string{"eyJ", "mul_", "Bearer"} {
+		if strings.Contains(logs, bad) {
+			t.Fatalf("logs contain %q", bad)
+		}
+	}
+}
+
+// TestIssueToolsLogsNeverContainSecrets covers the logs of stage 3: no
+// `confirmacion`, PAT, token, email or text of a tool argument, also when
+// Multica fails with the secrets in the body.
+func TestIssueToolsLogsNeverContainSecrets(t *testing.T) {
+	mac, err := keyring.NewMAC(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{5}, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEnvWith(t, true, tools.Options{Fallback: tools.FallbackSigned, ConfirmationMAC: mac})
+	fake := e.linking.Fake
+	fake.AddUser(oauthtest.Email, multicatest.Workspace{ID: "ws-1", Name: "Acme", Slug: "acme", IssuePrefix: "MW"})
+	fake.AddAgent("ws-1", "agent-1", "Ingeniero")
+	fake.AddIssue("ws-1", multicatest.Issue{Title: "Título secreto", AssigneeType: "agent", AssigneeID: "agent-1"})
+	token := e.signer.Token("user-a", nil)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(context.Background(),
+		&mcp.StreamableClientTransport{Endpoint: e.public.URL + "/mcp",
+			HTTPClient: &http.Client{Transport: bearer{token}, Timeout: 10 * time.Second}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	callT := func(name string, args map[string]any) map[string]any {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var st map[string]any
+		b, _ := json.Marshal(res.StructuredContent)
+		_ = json.Unmarshal(b, &st)
+		return st
+	}
+	callT("vincular_cuenta", map[string]any{})
+	callT("confirmar_codigo", map[string]any{"codigo": fake.Code(oauthtest.Email)})
+	pat := fake.PATs()[0]
+
+	const comment = "texto-del-comentario-de-prueba"
+	st := callT("comentar_issue", map[string]any{"issue": "MW-1", "texto": comment})
+	confirmation, _ := st["valor_confirmacion"].(string)
+	if confirmation == "" {
+		t.Fatalf("no confirmacion: %v", st)
+	}
+	if st := callT("comentar_issue", map[string]any{"issue": "MW-1", "texto": comment, "confirmacion": confirmation}); st["hecho"] != true {
+		t.Fatalf("comment: %v", st)
+	}
+	// Error paths: a used value, and 500s of Multica with the secrets in the body.
+	callT("comentar_issue", map[string]any{"issue": "MW-1", "texto": comment, "confirmacion": confirmation})
+	fake.FailNext("GET /api/issues", 500, `{"error":"`+pat+` `+confirmation+`"}`)
+	callT("listar_issues", map[string]any{"asignado": "Ingeniero"})
+	fake.FailNext("POST /api/issues", 500, `{"error":"`+pat+`","code":"`+pat+`"}`)
+	callT("crear_issue", map[string]any{"titulo": "titulo-de-prueba"})
+	callT("ver_issue", map[string]any{"issue": "MW-1"})
+	callT("ver_estado", map[string]any{})
+
+	logs := e.logs.String()
+	for _, want := range []string{`"tool":"comentar_issue"`, `"tool":"listar_issues"`, `"tool":"crear_issue"`,
+		`"msg":"tool error"`, `"multica_status":500`, `"multica_route":"/api/issues"`} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("logs do not contain %s (the test needs real log lines):\n%s", want, logs)
+		}
+	}
+	for _, s := range []string{token, pat, confirmation, oauthtest.Email, comment, "titulo-de-prueba", "Título secreto", "Ingeniero"} {
+		if strings.Contains(logs, s) {
+			t.Fatalf("logs contain a test value %q", s)
+		}
+	}
+	for _, bad := range []string{"eyJ", "mul_", "Bearer"} {
+		if strings.Contains(logs, bad) {
+			t.Fatalf("logs contain %q", bad)
+		}
+	}
+}

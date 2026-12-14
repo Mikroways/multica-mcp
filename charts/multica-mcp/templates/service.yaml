@@ -1,0 +1,16 @@
+{{- if .Values.service.ports }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "multica-mcp.fullname" . }}
+  labels:
+    {{- include "multica-mcp.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  {{- with .Values.service.ports }}
+  ports:
+    {{- toYaml . | nindent 6 }}
+  {{- end }}
+  selector:
+    {{- include "multica-mcp.selectorLabels" . | nindent 4 }}
+{{- end }}

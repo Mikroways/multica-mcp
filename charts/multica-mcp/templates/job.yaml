@@ -1,0 +1,76 @@
+{{ range $jobName, $jobValues := .Values.jobs }}
+{{- $volumesHolder := dict }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "multica-mcp.jobName" (dict "root" $ "job" $jobName) }}
+  labels:
+    {{- include "multica-mcp.labels" $ | nindent 4 }}
+  {{- with $jobValues.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $jobValues.backoffLimit }}
+  backoffLimit: {{ . }}
+  {{- end }}
+  {{- with $jobValues.ttlSecondsAfterFinished }}
+  ttlSecondsAfterFinished: {{ . }}
+  {{- end }}  
+  template:
+    metadata:
+      # multica-mcp: labels for the NetworkPolicy. Not the selector of the
+      # Service: the component is the name of the Job.
+      labels:
+        app.kubernetes.io/name: {{ include "multica-mcp.name" $ }}
+        app.kubernetes.io/instance: {{ $.Release.Name }}
+        app.kubernetes.io/component: {{ include "multica-mcp.jobName" (dict "root" $ "job" $jobName) }}
+    spec:  
+      restartPolicy: {{ default "Never" $jobValues.restartPolicy }}
+      {{- with (default $.Values.imagePullSecrets $jobValues.imagePullSecrets) }}
+      imagePullSecrets:
+        {{- tpl (toYaml .) $ | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "multica-mcp.serviceAccountName" $ }}
+      automountServiceAccountToken: {{ $.Values.serviceAccount.automount }}
+      securityContext:
+        {{- include "multica-mcp.overrideKeys" (dict "base" $.Values.podSecurityContext "override" $jobValues.podSecurityContext) | nindent 8 }}
+      {{- with $jobValues.initContainers }}
+      initContainers:
+        {{- include "multica-mcp.initContainers" (dict "root" $ "initContainers" .) | nindent 8 }}
+      {{- end }}
+      containers:
+      {{- range $i, $container := (required (printf "Job %s must define .containers dictionary" $jobName) $jobValues.containers) }}
+        - {{- include "multica-mcp.containerManifest" (dict "root" $ "containerName" $i "container" $container "objectDescription" "Job" "objectName" (include "multica-mcp.jobName" (dict "root" $ "job" $jobName)) "volumesHolder" $volumesHolder ) | nindent  10 }}
+      {{- end }}
+      {{- with $jobValues.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $jobValues.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $jobValues.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- $podMountsTmp := include "multica-mcp.podMountsTmp" (dict "root" $ "containers" $jobValues.containers "initContainers" $jobValues.initContainers) }}
+      {{- if or $volumesHolder $podMountsTmp $jobValues.extraVolumes }}
+      volumes:
+        {{- range $containers, $persistence := $volumesHolder }}
+        {{- range $volName, $volSpec := $persistence }}
+        - name: {{ $volName }}
+          persistentVolumeClaim:
+            claimName: {{ include "multica-mcp.pvcName" (dict "root" $ "volumeName" $volName "volumeSpec" $volSpec) }}
+        {{- end }}
+        {{- end }}
+        {{- if $podMountsTmp }}
+        {{- include "multica-mcp.tmpVolume" (dict "root" $ "volumesHolder" $volumesHolder "extraVolumes" $jobValues.extraVolumes "objectDescription" "Job" "objectName" (include "multica-mcp.jobName" (dict "root" $ "job" $jobName))) | nindent 8 }}
+        {{- end }}
+        {{- range $jobValues.extraVolumes }}
+        - {{ tpl (toYaml .) $ | nindent 10 }}
+        {{- end }}
+      {{- end }}
+{{- end }}

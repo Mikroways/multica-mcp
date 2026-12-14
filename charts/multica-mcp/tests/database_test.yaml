@@ -1,0 +1,55 @@
+suite: Database of db-operator
+release:
+  name: mcp
+values:
+  - values/required.yaml
+tests:
+  - it: is not created by default
+    template: templates/database.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: keeps the names of the chart 0.2.0 (the operator must not create another database)
+    templates:
+      - templates/database.yaml
+      - templates/deployment.yaml
+    set:
+      database.secretName: ""
+      database.configMapName: ""
+      database.dbOperator.create: true
+      database.dbOperator.instance: rds
+    asserts:
+      - equal:
+          path: metadata.name
+          value: mcp-multica-mcp-db
+        template: templates/database.yaml
+      - equal:
+          path: spec.secretName
+          value: mcp-multica-mcp-db-credentials
+        template: templates/database.yaml
+      - equal:
+          path: spec.instance
+          value: rds
+        template: templates/database.yaml
+      - equal:
+          path: spec.deletionProtected
+          value: true
+        template: templates/database.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PGPASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: mcp-multica-mcp-db-credentials
+                key: POSTGRES_PASSWORD
+        template: templates/deployment.yaml
+
+  - it: fails without the DbInstance
+    template: templates/database.yaml
+    set:
+      database.dbOperator.create: true
+    asserts:
+      - failedTemplate:
+          errorPattern: database.dbOperator.instance is required

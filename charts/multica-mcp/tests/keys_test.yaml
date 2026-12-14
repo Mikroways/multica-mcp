@@ -1,0 +1,108 @@
+suite: Secret of the server keys, mounted as files
+release:
+  name: mcp
+values:
+  - values/required.yaml
+tests:
+  - it: the Deployment mounts the keys Secret as read-only files
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: keys
+            secret:
+              secretName: multica-mcp-keys
+              # 0444: without fsGroup, the files belong to root:root. The
+              # image runs as 65532 and must read them.
+              defaultMode: 292
+              items:
+                - key: encryption_keys
+                  path: encryption_keys
+                - key: confirmation_hmac_key
+                  path: confirmation_hmac_key
+                - key: email_hmac_key
+                  path: email_hmac_key
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: keys
+            mountPath: /etc/multica-mcp/keys
+            readOnly: true
+
+  - it: no environment variable of the server reads the keys Secret
+    template: templates/deployment.yaml
+    asserts:
+      # envFrom has only the ConfigMap of the app.
+      - notExists:
+          path: spec.template.spec.containers[0].envFrom[?(@.secretRef)]
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.valueFrom.secretKeyRef.name == "multica-mcp-keys")]
+
+  - it: the cleanup job mounts the same keys Secret as files
+    template: templates/cronjob.yaml
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.volumes
+          content:
+            name: keys
+            secret:
+              secretName: multica-mcp-keys
+              defaultMode: 292
+              items:
+                - key: encryption_keys
+                  path: encryption_keys
+                - key: confirmation_hmac_key
+                  path: confirmation_hmac_key
+                - key: email_hmac_key
+                  path: email_hmac_key
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].volumeMounts
+          content:
+            name: keys
+            mountPath: /etc/multica-mcp/keys
+            readOnly: true
+
+  - it: fails without keys.existingSecret and without keys.create
+    template: templates/deployment.yaml
+    set:
+      keys.existingSecret: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: keys.existingSecret is required
+
+  - it: with keys.create, the chart creates the Secret and does not render the values in the Deployment
+    templates:
+      - templates/secret-keys.yaml
+      - templates/deployment.yaml
+    set:
+      keys.existingSecret: ""
+      keys.create: true
+      keys.encryptionKeys: test-encryption-value
+      keys.confirmationHMACKey: test-confirmation-value
+      keys.emailHMACKey: test-email-value
+    asserts:
+      - isKind:
+          of: Secret
+        template: templates/secret-keys.yaml
+      - equal:
+          path: metadata.name
+          value: mcp-multica-mcp-keys
+        template: templates/secret-keys.yaml
+      - equal:
+          path: stringData.encryption_keys
+          value: test-encryption-value
+        template: templates/secret-keys.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "keys")].secret.secretName
+          value: mcp-multica-mcp-keys
+        template: templates/deployment.yaml
+      - exists:
+          path: spec.template.metadata.annotations["checksum/keys"]
+        template: templates/deployment.yaml
+
+  - it: without keys.create, the chart does not create the Secret
+    template: templates/secret-keys.yaml
+    asserts:
+      - hasDocuments:
+          count: 0

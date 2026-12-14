@@ -1,0 +1,272 @@
+{{/*
+Expand the name of the chart.
+*/}}
+{{- define "multica-mcp.name" -}}
+{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+Create a default fully qualified app name.
+We truncate at 63 chars because some Kubernetes name fields are limited to this (by the DNS naming spec).
+If release name contains chart name it will be used as a full name.
+*/}}
+{{- define "multica-mcp.fullname" -}}
+{{- if .Values.fullnameOverride }}
+{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
+{{- else }}
+{{- $name := default .Chart.Name .Values.nameOverride }}
+{{- if contains $name .Release.Name }}
+{{- .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- else }}
+{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+Create chart name and version as used by the chart label.
+*/}}
+{{- define "multica-mcp.chart" -}}
+{{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+Common labels
+*/}}
+{{- define "multica-mcp.labels" -}}
+helm.sh/chart: {{ include "multica-mcp.chart" . }}
+{{ include "multica-mcp.selectorLabels" . }}
+{{- if .Chart.AppVersion }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+{{- end }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+{{- end }}
+
+{{/*
+Selector labels
+*/}}
+{{- define "multica-mcp.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "multica-mcp.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/component: {{ include "multica-mcp.fullname" . }}
+{{- end }}
+
+{{/*
+Create the name of the service account to use
+*/}}
+{{- define "multica-mcp.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create }}
+{{- default (include "multica-mcp.fullname" .) .Values.serviceAccount.name }}
+{{- else }}
+{{- default "default" .Values.serviceAccount.name }}
+{{- end }}
+{{- end }}
+
+{{/*
+Get the name of the persistent volume claim
+*/}}
+{{- define "multica-mcp.pvcName" -}}
+  {{- if .volumeSpec.existingClaim -}}
+    {{- printf "%s" (tpl .volumeSpec.existingClaim .root) -}}
+  {{- else -}}
+      {{- printf "%s-%s" .volumeName  (include "multica-mcp.fullname" .root) -}}
+  {{- end -}}
+{{- end -}}
+
+{{/*
+Create a default fully qualified object name based on container name.
+We truncate at 63 chars because some Kubernetes name fields are limited to this (by the DNS naming spec).
+If release name contains chart name it will be used as a full name.
+*/}}
+{{- define "multica-mcp.containerObjectName" -}}
+{{- printf "%s-%s" .container (include "multica-mcp.fullname" .root ) | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+Create a default fully qualified job name.
+We truncate at 63 chars because some Kubernetes name fields are limited to this (by the DNS naming spec).
+If release name contains chart name it will be used as a full name.
+*/}}
+{{- define "multica-mcp.jobName" -}}
+{{- printf "%s-%s" .job (include "multica-mcp.fullname" .root ) | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+Create a default fully qualified cronjob name.
+We truncate at 63 chars because some Kubernetes name fields are limited to this (by the DNS naming spec).
+If release name contains chart name it will be used as a full name.
+*/}}
+{{- define "multica-mcp.cronjobName" -}}
+{{- printf "%s-%s" .cronjob (include "multica-mcp.fullname" .root ) | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+Create a default fully qualified extra Deployment name.
+We truncate at 63 chars because some Kubernetes name fields are limited to this (by the DNS naming spec).
+If release name contains chart name it will be used as a full name.
+*/}}
+{{- define "multica-mcp.deploymentName" -}}
+{{- printf "%s-%s" .deployment (include "multica-mcp.fullname" .root ) | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
+Selector labels for extra Deployment
+*/}}
+{{- define "multica-mcp.extraDeploymentSelectorLabels" -}}
+app.kubernetes.io/name: {{ include "multica-mcp.name" .root }}
+app.kubernetes.io/instance: {{ .root.Release.Name }}
+app.kubernetes.io/component: {{ include "multica-mcp.deploymentName" . }}
+{{- end }}
+{{/*
+Port of the Service used by the Ingress, the HTTPRoute and the test pod.
+It must be one of service.ports: otherwise they target a port the Service does
+not expose and traffic never arrives.
+*/}}
+{{- define "multica-mcp.servicePort" -}}
+{{- $port := .Values.service.servicePort -}}
+{{- $ports := list -}}
+{{- range .Values.service.ports }}
+{{- $ports = append $ports (toString .port) -}}
+{{- end }}
+{{- if not $ports -}}
+{{- fail "service.ports is empty: the Ingress, the HTTPRoute and the test pod need a Service" -}}
+{{- end -}}
+{{- if not (has (toString $port) $ports) -}}
+{{- fail (printf "service.servicePort (%v) must be one of the ports in service.ports (%s)" $port (join ", " $ports)) -}}
+{{- end -}}
+{{- $port -}}
+{{- end -}}
+
+{{/*
+ConfigMaps and Secrets are named after the container only, so containers with
+the same name in .Values.containers, jobs, cronjobs and extraDeployments share
+them. Fail when two of them define different config.env or config.secretEnv:
+otherwise one container silently gets the other one's variables.
+*/}}
+{{- define "multica-mcp.validateContainerConfigs" -}}
+{{- $sources := list (dict "owner" "containers" "containers" .Values.containers) -}}
+{{- range $name, $values := .Values.jobs }}
+{{- $sources = append $sources (dict "owner" (printf "jobs.%s" $name) "containers" $values.containers) -}}
+{{- end }}
+{{- range $name, $values := .Values.cronjobs }}
+{{- $sources = append $sources (dict "owner" (printf "cronjobs.%s" $name) "containers" $values.containers) -}}
+{{- end }}
+{{- range $name, $values := .Values.extraDeployments }}
+{{- $sources = append $sources (dict "owner" (printf "extraDeployments.%s" $name) "containers" $values.containers) -}}
+{{- end }}
+{{- range $key := list "env" "secretEnv" }}
+{{- $seen := dict -}}
+{{- range $source := $sources }}
+{{- range $container, $spec := $source.containers }}
+{{- $value := dig "config" $key dict (default dict $spec) -}}
+{{- if $value }}
+{{- if hasKey $seen $container }}
+{{- $previous := get $seen $container -}}
+{{- if ne (toYaml $previous.value) (toYaml $value) }}
+{{- fail (printf "container %q has a different config.%s in %s and in %s. They would share one object named after the container: rename one of them" $container $key $previous.owner $source.owner) -}}
+{{- end }}
+{{- else }}
+{{- $_ := set $seen $container (dict "owner" $source.owner "value" $value) -}}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
+{{/*
+Copy of base with the keys of override, for securityContext defaults that a pod
+or a container overrides key by key. merge is not used because it drops false
+values, for example readOnlyRootFilesystem: false.
+Arguments: base, override.
+*/}}
+{{- define "multica-mcp.overrideKeys" -}}
+{{- $result := deepCopy (default dict .base) -}}
+{{- range $key, $value := (default dict .override) }}
+{{- $_ := set $result $key $value -}}
+{{- end }}
+{{- toYaml $result -}}
+{{- end -}}
+
+{{/*
+initContainers are copied as is, with the defaults of the other containers:
+containerSecurityContext key by key and the /tmp mount.
+Arguments: root, initContainers.
+*/}}
+{{- define "multica-mcp.initContainers" -}}
+{{- $initContainers := list -}}
+{{- range .initContainers }}
+{{- $initContainer := deepCopy . -}}
+{{- $securityContext := include "multica-mcp.overrideKeys" (dict "base" $.root.Values.containerSecurityContext "override" $initContainer.securityContext) | fromYaml -}}
+{{- $_ := set $initContainer "securityContext" $securityContext -}}
+{{- if include "multica-mcp.mountTmp" (dict "root" $.root "container" $initContainer) }}
+{{- $_ := set $initContainer "volumeMounts" (append (default list $initContainer.volumeMounts) (dict "name" "tmp" "mountPath" "/tmp")) -}}
+{{- end }}
+{{- $initContainers = append $initContainers $initContainer -}}
+{{- end }}
+{{- toYaml $initContainers -}}
+{{- end -}}
+
+{{/*
+"true" when a container already mounts a volume on /tmp, with or without a
+trailing slash: persistence, extraVolumeMounts or, for initContainers,
+volumeMounts. The chart does not add its /tmp mount to that container.
+Argument: the container values.
+*/}}
+{{- define "multica-mcp.mountsTmp" -}}
+{{- $mountPaths := list -}}
+{{- range $name, $spec := .persistence }}
+{{- $mountPaths = append $mountPaths (default dict $spec).mountPath -}}
+{{- end }}
+{{- range .extraVolumeMounts }}
+{{- $mountPaths = append $mountPaths .mountPath -}}
+{{- end }}
+{{- range .volumeMounts }}
+{{- $mountPaths = append $mountPaths .mountPath -}}
+{{- end }}
+{{- range $mountPaths }}
+{{- if eq (clean (toString .)) "/tmp" }}true{{ end }}
+{{- end }}
+{{- end -}}
+
+{{/*
+"true" when tmpVolume is enabled and the chart mounts /tmp in the container.
+Arguments: root, container.
+*/}}
+{{- define "multica-mcp.mountTmp" -}}
+{{- if and .root.Values.tmpVolume.enabled (not (include "multica-mcp.mountsTmp" .container)) }}true{{ end }}
+{{- end -}}
+
+{{/*
+"true" when the chart mounts /tmp in at least one container of the pod.
+Arguments: root, containers (dictionary), initContainers (list).
+*/}}
+{{- define "multica-mcp.podMountsTmp" -}}
+{{- range $name, $container := .containers }}
+{{- include "multica-mcp.mountTmp" (dict "root" $.root "container" $container) }}
+{{- end }}
+{{- range .initContainers }}
+{{- include "multica-mcp.mountTmp" (dict "root" $.root "container" .) }}
+{{- end }}
+{{- end -}}
+
+{{/*
+emptyDir volume of tmpVolume. The volume name "tmp" is reserved: fail when
+persistence or extraVolumes of the pod use it.
+Arguments: root, volumesHolder, extraVolumes, objectDescription, objectName.
+*/}}
+{{- define "multica-mcp.tmpVolume" -}}
+{{- $volumeNames := list -}}
+{{- range $container, $persistence := .volumesHolder }}
+{{- $volumeNames = concat $volumeNames (keys $persistence) -}}
+{{- end }}
+{{- range .extraVolumes }}
+{{- $volumeNames = append $volumeNames .name -}}
+{{- end }}
+{{- if has "tmp" $volumeNames }}
+{{- fail (printf "%s %s: the volume name \"tmp\" is reserved for tmpVolume. Rename the volume in persistence or extraVolumes, or set tmpVolume.enabled to false" .objectDescription .objectName) }}
+{{- end }}
+- name: tmp
+  emptyDir:
+    {{- toYaml (default dict .root.Values.tmpVolume.emptyDir) | nindent 4 }}
+{{- end -}}
