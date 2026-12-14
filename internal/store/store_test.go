@@ -13,7 +13,7 @@ import (
 // with a store on the Postgres of the PG* environment variables.
 var openTest = func(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(context.Background(), DriverSQLite, filepath.Join(t.TempDir(), "links.db"))
+	s, err := Open(context.Background(), DriverSQLite, filepath.Join(t.TempDir(), "links.db"), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestListNotKeyAndRecrypt(t *testing.T) {
 func TestMigrationsIdempotent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "links.db")
 	for range 2 {
-		s, err := Open(context.Background(), DriverSQLite, path)
+		s, err := Open(context.Background(), DriverSQLite, path, Options{})
 		if err != nil {
 			t.Fatal(err)
 		}

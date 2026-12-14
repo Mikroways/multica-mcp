@@ -80,6 +80,40 @@ func TestPostgresSSLMode(t *testing.T) {
 	}
 }
 
+// PGCHANNELBINDING accepts require and disable. Empty keeps the default of
+// pgx (prefer): the chart sets it only with sslmode require.
+func TestPostgresChannelBinding(t *testing.T) {
+	for _, v := range []string{"", "require", "disable"} {
+		c, err := config.Load(env(map[string]string{"MCP_RESOURCE_URL": "https://x.example/mcp", "PGSSLMODE": "require",
+			"PGCHANNELBINDING": v}))
+		if err != nil {
+			t.Fatalf("PGCHANNELBINDING=%q: %v", v, err)
+		}
+		if c.PGChannelBinding != v {
+			t.Errorf("PGChannelBinding = %q, want %q", c.PGChannelBinding, v)
+		}
+	}
+	for _, v := range []string{"prefer", "REQUIRE", "on"} {
+		if _, err := config.Load(env(map[string]string{"MCP_RESOURCE_URL": "https://x.example/mcp", "PGSSLMODE": "require",
+			"PGCHANNELBINDING": v})); err == nil {
+			t.Errorf("PGCHANNELBINDING=%q accepted", v)
+		}
+	}
+}
+
+// AllowInsecure is MCP_ALLOW_INSECURE=true.
+func TestAllowInsecure(t *testing.T) {
+	c, err := config.Load(env(map[string]string{"MCP_RESOURCE_URL": "http://localhost/mcp", "MCP_ALLOW_INSECURE": "true",
+		"OIDC_ISSUER": "http://localhost:8081/realms/dev", "MULTICA_API_URL": "http://localhost:8082", "PGSSLMODE": "disable"}))
+	if err != nil || !c.AllowInsecure {
+		t.Fatalf("insecure: %v, AllowInsecure = %v", err, c.AllowInsecure)
+	}
+	c, err = config.Load(env(map[string]string{"MCP_RESOURCE_URL": "https://x.example/mcp"}))
+	if err != nil || c.AllowInsecure {
+		t.Fatalf("default: %v, AllowInsecure = %v", err, c.AllowInsecure)
+	}
+}
+
 // With require, the server says at start that it does not verify Postgres.
 func TestWarnings(t *testing.T) {
 	c, err := config.Load(env(map[string]string{"MCP_RESOURCE_URL": "https://x.example/mcp", "PGSSLMODE": "require"}))
@@ -99,6 +133,25 @@ func TestWarnings(t *testing.T) {
 	w = c.Warnings()
 	if len(w) != 1 || !strings.Contains(w[0], "PGSSLMODE=require") || !strings.Contains(w[0], "host name is not verified") {
 		t.Fatalf("require with PGSSLROOTCERT: warnings = %q", w)
+	}
+	// Channel binding ties SCRAM to the TLS certificate: no warning.
+	for _, root := range []string{"", "/etc/ca.pem"} {
+		c, err = config.Load(env(map[string]string{"MCP_RESOURCE_URL": "https://x.example/mcp", "PGSSLMODE": "require",
+			"PGCHANNELBINDING": "require", "PGSSLROOTCERT": root}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := c.Warnings(); len(w) != 0 {
+			t.Fatalf("require with channel binding (PGSSLROOTCERT=%q): warnings = %q", root, w)
+		}
+	}
+	c, err = config.Load(env(map[string]string{"MCP_RESOURCE_URL": "https://x.example/mcp", "PGSSLMODE": "require",
+		"PGCHANNELBINDING": "disable"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := c.Warnings(); len(w) != 1 || !strings.Contains(w[0], "not verified") {
+		t.Fatalf("require with channel binding disable: warnings = %q", w)
 	}
 	c, err = config.Load(env(map[string]string{"MCP_RESOURCE_URL": "https://x.example/mcp", "PGSSLMODE": "verify-full"}))
 	if err != nil {

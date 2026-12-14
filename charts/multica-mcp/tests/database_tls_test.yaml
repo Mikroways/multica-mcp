@@ -145,3 +145,60 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: PGSSLROOTCERT is set by database.tls.mode, not in cronjobs.cleanup.containers.cleanup.env
+
+  - it: require sets channel binding require by default (server and job)
+    set:
+      database.tls.mode: require
+      database.tls.caConfigMap: ""
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PGCHANNELBINDING
+            value: require
+        template: templates/deployment.yaml
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: PGCHANNELBINDING
+            value: require
+        template: templates/cronjob.yaml
+
+  - it: channel binding can be turned off, for a server without SCRAM
+    template: templates/deployment.yaml
+    set:
+      database.tls.mode: require
+      database.tls.caConfigMap: ""
+      database.tls.channelBinding: disable
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PGCHANNELBINDING
+            value: disable
+
+  - it: verify-full does not set channel binding
+    template: templates/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PGCHANNELBINDING
+          any: true
+
+  - it: fails with a channel binding other than require or disable
+    template: templates/validate.yaml
+    set:
+      database.tls.mode: require
+      database.tls.channelBinding: prefer
+    asserts:
+      - failedTemplate:
+          errorPattern: database.tls.channelBinding must be require or disable
+
+  - it: fails with PGCHANNELBINDING in containers.app.config.env (use database.tls.channelBinding)
+    template: templates/validate.yaml
+    set:
+      containers.app.config.env.PGCHANNELBINDING: disable
+    asserts:
+      - failedTemplate:
+          errorPattern: PGCHANNELBINDING is set by database.tls.channelBinding, not in containers.app.config.env

@@ -90,6 +90,10 @@ The password is never in a value of the chart.
       key: {{ .Values.database.keys.password }}
 - name: PGSSLMODE
   value: {{ .Values.database.tls.mode | quote }}
+{{- if eq (toString .Values.database.tls.mode) "require" }}
+- name: PGCHANNELBINDING
+  value: {{ .Values.database.tls.channelBinding | quote }}
+{{- end }}
 {{- if include "multica-mcp.dbCAMounted" . }}
 - name: PGSSLROOTCERT
   value: /etc/multica-mcp/db-ca/rds-ca.pem
@@ -134,9 +138,9 @@ extraEnv and extraEnvFrom (free text).
 {{- $places := dict "env" (default dict $spec.env) "config.env" (dig "config" "env" dict $spec) "config.secretEnv" (dig "config" "secretEnv" dict $spec) }}
 {{- range $place := list "env" "config.env" "config.secretEnv" }}
 {{- $vars := default dict (get $places $place) }}
-{{- range $tlsVar := list "PGSSLMODE" "PGSSLROOTCERT" }}
+{{- range $tlsVar, $tlsValue := dict "PGSSLMODE" "database.tls.mode" "PGSSLROOTCERT" "database.tls.mode" "PGCHANNELBINDING" "database.tls.channelBinding" }}
 {{- if hasKey $vars $tlsVar }}
-{{- fail (printf "%s is set by database.tls.mode, not in %s.%s.%s" $tlsVar $source.owner $container $place) }}
+{{- fail (printf "%s is set by %s, not in %s.%s.%s" $tlsVar $tlsValue $source.owner $container $place) }}
 {{- end }}
 {{- end }}
 {{- if hasKey $vars "MCP_ALLOW_INSECURE" }}
@@ -149,6 +153,9 @@ extraEnv and extraEnvFrom (free text).
 {{- end }}
 {{- if not (has (toString .Values.database.tls.mode) (list "verify-full" "require")) }}
 {{- fail (printf "database.tls.mode must be verify-full or require, not %q: the other modes do not encrypt, or do not make sure that the connection is encrypted" (toString .Values.database.tls.mode)) }}
+{{- end }}
+{{- if not (has (toString .Values.database.tls.channelBinding) (list "require" "disable")) }}
+{{- fail (printf "database.tls.channelBinding must be require or disable, not %q" (toString .Values.database.tls.channelBinding)) }}
 {{- end }}
 {{- if .Values.autoscaling.enabled }}
 {{- fail "autoscaling.enabled is not supported: the MCP sessions live in memory, keep one replica" }}

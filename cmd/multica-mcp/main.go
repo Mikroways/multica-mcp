@@ -103,7 +103,10 @@ func openLinking(ctx context.Context, cfg config.Config, log *slog.Logger) (*sto
 	if cfg.StoreDriver == store.DriverSQLite {
 		dsn = cfg.SQLitePath
 	}
-	st, err := store.Open(ctx, cfg.StoreDriver, dsn)
+	st, err := store.Open(ctx, cfg.StoreDriver, dsn, store.Options{
+		AllowInsecure:         cfg.AllowInsecure,
+		RequireChannelBinding: cfg.PGChannelBinding == config.ChannelBindingRequire,
+	})
 	if err != nil {
 		return nil, nil, nil, err
 	}

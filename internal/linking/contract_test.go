@@ -115,7 +115,7 @@ func TestContractLinkingFlow(t *testing.T) {
 		t.Fatalf("Multica is not v0.14.3 (commit %s): %s", contractCommit, health)
 	}
 
-	st, err := store.Open(ctx, store.DriverSQLite, filepath.Join(t.TempDir(), "l.db"))
+	st, err := store.Open(ctx, store.DriverSQLite, filepath.Join(t.TempDir(), "l.db"), store.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

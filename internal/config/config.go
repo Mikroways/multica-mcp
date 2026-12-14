@@ -35,6 +35,12 @@ type Config struct {
 	PGSSLMode string
 	// PGSSLRootCert is PGSSLROOTCERT: the CA bundle of the Postgres server.
 	PGSSLRootCert string
+	// PGChannelBinding is PGCHANNELBINDING: "require", "disable" or empty
+	// (default of pgx). With require, SCRAM authentication is tied to the TLS
+	// certificate that the server sent.
+	PGChannelBinding string
+	// AllowInsecure is MCP_ALLOW_INSECURE=true: only for local tests.
+	AllowInsecure bool
 
 	// ConfirmationFallback is MCP_CONFIRMATION_FALLBACK: "off" (default,
 	// actions that start agents do not run without elicitation) or "signed".
@@ -47,10 +53,16 @@ const (
 	SSLModeRequire    = "require"
 )
 
+// ChannelBindingRequire is the value of PGCHANNELBINDING that needs SCRAM
+// with channel binding.
+const ChannelBindingRequire = "require"
+
 // Warnings returns the messages that the server logs at start, with level warn.
 func (c Config) Warnings() []string {
 	var w []string
-	if c.StoreDriver == "postgres" && c.PGSSLMode == SSLModeRequire {
+	// With channel binding, SCRAM is tied to the TLS certificate that the
+	// server sent: a host on the network path cannot act as the server.
+	if c.StoreDriver == "postgres" && c.PGSSLMode == SSLModeRequire && c.PGChannelBinding != ChannelBindingRequire {
 		// pgx follows libpq: with a CA bundle, require verifies the
 		// certificate chain (as verify-ca), but not the host name.
 		if c.PGSSLRootCert == "" {
@@ -113,6 +125,7 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, errors.New("MCP_CONFIRMATION_FALLBACK must be off or signed")
 	}
 	insecure := get("MCP_ALLOW_INSECURE", "false") == "true"
+	c.AllowInsecure = insecure
 
 	if err := c.LogLevel.UnmarshalText([]byte(get("LOG_LEVEL", "info"))); err != nil {
 		return Config{}, fmt.Errorf("LOG_LEVEL: %w", err)
@@ -146,8 +159,12 @@ func Load(getenv func(string) string) (Config, error) {
 		// do not encrypt, or do not make sure that the connection is encrypted.
 		c.PGSSLMode = get("PGSSLMODE", "")
 		c.PGSSLRootCert = get("PGSSLROOTCERT", "")
+		c.PGChannelBinding = get("PGCHANNELBINDING", "")
 		if c.PGSSLMode != SSLModeVerifyFull && c.PGSSLMode != SSLModeRequire && !insecure {
 			return Config{}, errors.New("PGSSLMODE must be verify-full or require (MCP_ALLOW_INSECURE=true is only for local tests)")
+		}
+		if c.PGChannelBinding != "" && c.PGChannelBinding != ChannelBindingRequire && c.PGChannelBinding != "disable" {
+			return Config{}, errors.New("PGCHANNELBINDING must be require or disable")
 		}
 	case "sqlite":
 		if c.SQLitePath == "" {

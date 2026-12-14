@@ -13,8 +13,9 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib" // driver "pgx"
-	_ "modernc.org/sqlite"             // driver "sqlite"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+	_ "modernc.org/sqlite" // driver "sqlite"
 )
 
 // Drivers.
@@ -63,14 +64,14 @@ type Store struct {
 // Open opens the store and runs the migrations.
 // With DriverPostgres and an empty dsn, it uses the PG* environment variables (libpq).
 // With DriverSQLite, dsn is a file path.
-func Open(ctx context.Context, driver, dsn string) (*Store, error) {
+func Open(ctx context.Context, driver, dsn string, opts Options) (*Store, error) {
 	var (
 		db  *sql.DB
 		err error
 	)
 	switch driver {
 	case DriverPostgres:
-		db, err = sql.Open("pgx", dsn)
+		db, err = openPostgres(dsn, opts)
 	case DriverSQLite:
 		if dsn == "" {
 			return nil, errors.New("store: the SQLite path is empty")
@@ -91,6 +92,42 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// Options are the checks of Open for Postgres.
+type Options struct {
+	// AllowInsecure allows a connection without TLS (MCP_ALLOW_INSECURE=true,
+	// only for local tests).
+	AllowInsecure bool
+	// RequireChannelBinding needs channel_binding=require in the effective
+	// configuration (PGCHANNELBINDING=require).
+	RequireChannelBinding bool
+}
+
+// openPostgres parses the configuration of pgx (dsn and PG* variables, and a
+// service file if PGSERVICE is set), checks the effective configuration and
+// opens the database with that same configuration.
+func openPostgres(dsn string, opts Options) (*sql.DB, error) {
+	cc, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	if !opts.AllowInsecure {
+		// Each connection attempt of pgx must use TLS: the first one and each
+		// fallback (sslmode allow and prefer add an attempt without TLS).
+		if cc.TLSConfig == nil {
+			return nil, errors.New("store: postgres connection without TLS (check PGSSLMODE and PGSERVICE)")
+		}
+		for _, fb := range cc.Fallbacks {
+			if fb.TLSConfig == nil {
+				return nil, errors.New("store: postgres connection without TLS in a fallback (check PGSSLMODE and PGSERVICE)")
+			}
+		}
+	}
+	if opts.RequireChannelBinding && cc.ChannelBinding != "require" {
+		return nil, fmt.Errorf("store: postgres channel binding is %q, not require (check PGCHANNELBINDING and PGSERVICE)", cc.ChannelBinding)
+	}
+	return stdlib.OpenDB(*cc), nil
 }
 
 // Close closes the database.
