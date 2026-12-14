@@ -102,6 +102,9 @@ type Options struct {
 	// RequireChannelBinding needs channel_binding=require in the effective
 	// configuration (PGCHANNELBINDING=require).
 	RequireChannelBinding bool
+	// SSLMode is the expected PGSSLMODE. With "verify-full", the effective
+	// configuration must verify the server certificate and host name.
+	SSLMode string
 }
 
 // openPostgres parses the configuration of pgx (dsn and PG* variables, and a
@@ -121,6 +124,19 @@ func openPostgres(dsn string, opts Options) (*sql.DB, error) {
 		for _, fb := range cc.Fallbacks {
 			if fb.TLSConfig == nil {
 				return nil, errors.New("store: postgres connection without TLS in a fallback (check PGSSLMODE and PGSERVICE)")
+			}
+		}
+	}
+	if opts.SSLMode == "verify-full" {
+		// pgx verifies the server only when InsecureSkipVerify is false
+		// (verify-full). require and verify-ca set it to true, so a service
+		// file could turn the check off without the warning of require.
+		if cc.TLSConfig != nil && cc.TLSConfig.InsecureSkipVerify {
+			return nil, errors.New("store: postgres connection does not verify the server, PGSSLMODE is verify-full (check PGSERVICE)")
+		}
+		for _, fb := range cc.Fallbacks {
+			if fb.TLSConfig != nil && fb.TLSConfig.InsecureSkipVerify {
+				return nil, errors.New("store: postgres connection does not verify the server in a fallback, PGSSLMODE is verify-full (check PGSERVICE)")
 			}
 		}
 	}

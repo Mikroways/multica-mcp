@@ -106,6 +106,7 @@ func openLinking(ctx context.Context, cfg config.Config, log *slog.Logger) (*sto
 	st, err := store.Open(ctx, cfg.StoreDriver, dsn, store.Options{
 		AllowInsecure:         cfg.AllowInsecure,
 		RequireChannelBinding: cfg.PGChannelBinding == config.ChannelBindingRequire,
+		SSLMode:               cfg.PGSSLMode,
 	})
 	if err != nil {
 		return nil, nil, nil, err

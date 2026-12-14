@@ -2,6 +2,13 @@ package store
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -97,4 +104,75 @@ func TestOpenRequireChannelBinding(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "channel binding") || strings.Contains(err.Error(), "without TLS") {
 		t.Fatalf("PGCHANNELBINDING=require: err = %v", err)
 	}
+}
+
+// With SSLMode verify-full, the effective configuration must verify the
+// server. A service file with sslmode=require turns the check off in pgx
+// (InsecureSkipVerify), and the warning of require would not show.
+func TestOpenVerifyFullChecksTheServiceFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "pg_service.conf")
+	if err := os.WriteFile(file, []byte("[mcp]\nsslmode=require\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pgEnv(t, map[string]string{"PGSSLMODE": "verify-full", "PGSERVICEFILE": file, "PGSERVICE": "mcp"})
+	if err := openPG(t, Options{SSLMode: "verify-full"}); err == nil || !strings.Contains(err.Error(), "does not verify the server") {
+		t.Fatalf("service file with sslmode=require: err = %v", err)
+	}
+}
+
+// verify-full passes the check. The connection then fails, because nothing
+// answers on port 1.
+func TestOpenVerifyFullAccepted(t *testing.T) {
+	pgEnv(t, map[string]string{"PGSSLMODE": "verify-full"})
+	err := openPG(t, Options{SSLMode: "verify-full"})
+	if err == nil || strings.Contains(err.Error(), "does not verify the server") || strings.Contains(err.Error(), "without TLS") {
+		t.Fatalf("verify-full: err = %v", err)
+	}
+}
+
+// With SSLMode require, the server is not verified, and that is expected:
+// the check of verify-full does not run.
+func TestOpenRequireSkipsTheVerifyCheck(t *testing.T) {
+	pgEnv(t, map[string]string{"PGSSLMODE": "require"})
+	err := openPG(t, Options{SSLMode: "require"})
+	if err == nil || strings.Contains(err.Error(), "does not verify the server") {
+		t.Fatalf("require: err = %v", err)
+	}
+}
+
+// The chart sets verify-full with a CA bundle (PGSSLROOTCERT). pgx keeps the
+// verification on, so the check passes.
+func TestOpenVerifyFullWithRootCert(t *testing.T) {
+	pgEnv(t, map[string]string{"PGSSLMODE": "verify-full", "PGSSLROOTCERT": writeCA(t)})
+	err := openPG(t, Options{SSLMode: "verify-full"})
+	if err == nil || strings.Contains(err.Error(), "does not verify the server") || strings.Contains(err.Error(), "without TLS") {
+		t.Fatalf("verify-full with PGSSLROOTCERT: err = %v", err)
+	}
+}
+
+// writeCA writes a throwaway self-signed CA certificate and returns its path.
+func writeCA(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "test CA"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(file, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file
 }

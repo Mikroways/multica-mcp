@@ -200,6 +200,7 @@ El MCP usa Postgres con TLS. `database.tls.mode` define `PGSSLMODE` del servidor
 - `channelBinding: disable`: **riesgo:** un equipo en el camino de red puede hacerse pasar por la base. Al arrancar, el MCP escribe un log `warn`.
 - El chart falla con otro modo u otro `channelBinding`, y también si `PGSSLMODE`, `PGSSLROOTCERT` o `PGCHANNELBINDING` están en `config.env`, `config.secretEnv` o `env`.
 - El MCP no arranca si la configuración efectiva de la conexión tiene un intento sin TLS, por ejemplo por un archivo de servicio (`PGSERVICE`).
+- Con `PGSSLMODE=verify-full`, el MCP tampoco arranca si la configuración efectiva no verifica el servidor, por ejemplo por un archivo de servicio con `sslmode=require`.
 
 ### Ingress
 
