@@ -104,8 +104,8 @@ func contains(t *testing.T, text string, wants ...string) {
 	}
 }
 
-// voiceReady checks criterion 4: at most 5 elements, one line each. An
-// element is a line that starts with "- ".
+// voiceReady checks criterion 4 (changed in LABSMW-192): at most 20
+// elements, one line each. An element is a line that starts with "- ".
 func voiceReady(t *testing.T, text string) {
 	t.Helper()
 	items := 0
@@ -114,8 +114,8 @@ func voiceReady(t *testing.T, text string) {
 			items++
 		}
 	}
-	if items > 5 {
-		t.Errorf("%d elements, want at most 5: %q", items, text)
+	if items > 20 {
+		t.Errorf("%d elements, want at most 20: %q", items, text)
 	}
 }
 
@@ -394,9 +394,12 @@ func TestListIssues(t *testing.T) {
 		e.fake.AddIssue("ws-1", multicatest.Issue{Title: fmt.Sprintf("Extra %d", i)})
 	}
 	text, _, st = e.tool(t, "listar_issues", map[string]any{})
-	contains(t, text, "Hay 8 issues abiertos", "y 3 más.")
+	contains(t, text, "Hay 8 issues abiertos", "- MW-8: Extra 5", "- MW-1: Login")
 	voiceReady(t, text)
-	if n := len(st["issues"].([]any)); n != 5 {
+	if strings.Contains(text, "más") {
+		t.Fatalf("one page talks about more: %q", text)
+	}
+	if n := len(st["issues"].([]any)); n != 8 {
 		t.Fatalf("%d issues in the output", n)
 	}
 }

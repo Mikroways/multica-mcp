@@ -124,11 +124,11 @@ func TestListarWorkspacesIsShort(t *testing.T) {
 	le.Fake.AddUser(oauthtest.Email, ws...)
 	linkAccount(t, cs, le.Fake)
 	text, st := callTool(t, cs, "listar_workspaces")
-	if !strings.HasPrefix(text, "Tenés 7 workspaces.") || !strings.Contains(text, "y 2 más") {
+	if !strings.HasPrefix(text, "Tenés 7 workspaces.") || strings.Contains(text, "más") {
 		t.Fatalf("text %q", text)
 	}
-	if n := strings.Count(text, "\n- "); n != 5 {
-		t.Fatalf("%d lines, want 5: %q", n, text)
+	if n := strings.Count(text, "\n- "); n != 7 {
+		t.Fatalf("%d lines, want 7: %q", n, text)
 	}
 	list, _ := st["workspaces"].([]any)
 	if len(list) != 7 {

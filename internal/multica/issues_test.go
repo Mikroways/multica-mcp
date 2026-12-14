@@ -75,14 +75,14 @@ func TestListIssues(t *testing.T) {
 	})
 	got, err := c.ListIssues(context.Background(), "mul_x", "ws-1", multica.IssueFilter{
 		Categories: []string{"unstarted", "started"}, AssigneeType: "member", AssigneeID: "u-1",
-		ProjectID: "p-1", Limit: 5,
+		ProjectID: "p-1", Limit: 5, Offset: 20,
 	})
 	if err != nil || got.Total != 12 || len(got.Issues) != 1 || !reflect.DeepEqual(got.Issues[0], wantIssue) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 	_, uri, h, _ := w.last()
 	for _, part := range []string{"status_categories=unstarted%2Cstarted", "assignee_types=member", "assignee_id=u-1",
-		"project_id=p-1", "limit=5", "sort=updated_at", "direction=desc"} {
+		"project_id=p-1", "limit=5", "offset=20", "sort=updated_at", "direction=desc"} {
 		if !strings.Contains(uri, part) {
 			t.Errorf("query %q has no %q", uri, part)
 		}
@@ -92,7 +92,8 @@ func TestListIssues(t *testing.T) {
 	}
 
 	_, _ = c.ListIssues(context.Background(), "mul_x", "ws-1", multica.IssueFilter{Statuses: []string{"todo"}, Limit: 5})
-	if _, uri, _, _ := w.last(); !strings.Contains(uri, "statuses=todo") || strings.Contains(uri, "status_categories") {
+	if _, uri, _, _ := w.last(); !strings.Contains(uri, "statuses=todo") || strings.Contains(uri, "status_categories") ||
+		strings.Contains(uri, "offset") {
 		t.Errorf("status filter: %s", uri)
 	}
 }
