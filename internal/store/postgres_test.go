@@ -12,7 +12,7 @@ import (
 func init() {
 	openTest = func(t *testing.T) *Store {
 		t.Helper()
-		s, err := Open(context.Background(), DriverPostgres, "")
+		s, err := Open(context.Background(), DriverPostgres, "", Options{AllowInsecure: true})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -31,7 +31,7 @@ func key(b byte) string { return base64.StdEncoding.EncodeToString(bytes.Repeat(
 func New(t *testing.T, log *slog.Logger) *Env {
 	t.Helper()
 	fake := multicatest.New(t)
-	st, err := store.Open(context.Background(), store.DriverSQLite, filepath.Join(t.TempDir(), "links.db"))
+	st, err := store.Open(context.Background(), store.DriverSQLite, filepath.Join(t.TempDir(), "links.db"), store.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

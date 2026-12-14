@@ -191,10 +191,16 @@ Para rotar la clave de cifrado:
 
 ### Base de datos
 
-El MCP usa Postgres con `sslmode=verify-full`.
+El MCP usa Postgres con TLS. `database.tls.mode` define `PGSSLMODE` del servidor y del job de limpieza.
 
 - Credenciales: `database.dbOperator.create: true` crea el recurso `Database` de db-operator. Otra opción: `database.secretName` y `database.configMapName` con el formato de db-operator.
-- CA: `database.tls.caConfigMap` es un ConfigMap con el bundle de CA del servidor de Postgres. La clave es `database.tls.caKey`.
+- Modo `verify-full` (por defecto): el MCP verifica el certificado y el nombre del servidor de Postgres. `database.tls.caConfigMap` es un ConfigMap con el bundle de CA del servidor. La clave es `database.tls.caKey`.
+- Modo `require`: la conexión está cifrada, pero el MCP no verifica el certificado de Postgres. El chart no usa `database.tls.caConfigMap`. Por defecto, el chart define `PGCHANNELBINDING=require` (`database.tls.channelBinding`): la autenticación SCRAM queda atada al certificado TLS, y un equipo en el camino de red no puede hacerse pasar por la base.
+- **Requisito de `channelBinding: require`:** Postgres 11 o más nuevo y la contraseña del usuario guardada como SCRAM-SHA-256. Si no se cumple, el MCP no arranca.
+- `channelBinding: disable`: **riesgo:** un equipo en el camino de red puede hacerse pasar por la base. Al arrancar, el MCP escribe un log `warn`.
+- El chart falla con otro modo u otro `channelBinding`, y también si `PGSSLMODE`, `PGSSLROOTCERT` o `PGCHANNELBINDING` están en `config.env`, `config.secretEnv` o `env`.
+- El MCP no arranca si la configuración efectiva de la conexión tiene un intento sin TLS, por ejemplo por un archivo de servicio (`PGSERVICE`).
+- Con `PGSSLMODE=verify-full`, el MCP tampoco arranca si la configuración efectiva no verifica el servidor, por ejemplo por un archivo de servicio con `sslmode=require`.
 
 ### Ingress
 
@@ -249,10 +255,11 @@ Si los usuarios reciben ese mensaje muchas veces, pedí al administrador de Mult
 | `MCP_KEYS_DIR` | `/etc/multica-mcp/keys` | Directorio con `encryption_keys`, `confirmation_hmac_key` y `email_hmac_key`. |
 | `STORE_DRIVER` | `postgres` | `postgres` (variables `PG*` de libpq) o `sqlite` (sólo desarrollo). |
 | `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` | | Conexión a Postgres. |
-| `PGSSLMODE` | (obligatoria con `postgres`) | Debe ser `verify-full`. |
-| `PGSSLROOTCERT` | | Bundle de CA del servidor de Postgres. |
+| `PGSSLMODE` | (obligatoria con `postgres`) | `verify-full` o `require`. Con `require`, la conexión está cifrada, pero el MCP no verifica el servidor de Postgres. |
+| `PGSSLROOTCERT` | | Bundle de CA del servidor de Postgres, con `verify-full`. |
+| `PGCHANNELBINDING` | | `require` o `disable`. Con `require`, el MCP exige SCRAM con channel binding (Postgres 11 o más nuevo, contraseña SCRAM-SHA-256). |
 | `SQLITE_PATH` | | Archivo de SQLite, con `STORE_DRIVER=sqlite`. |
-| `MCP_ALLOW_INSECURE` | `false` | Permite `http://` y otro `PGSSLMODE`. Sólo para pruebas locales. |
+| `MCP_ALLOW_INSECURE` | `false` | Permite `http://`, otro `PGSSLMODE` y una conexión a Postgres sin TLS. Sólo para pruebas locales. |
 
 ## Logs
 
@@ -309,7 +316,7 @@ El chart sale del starter `multiple-containers` de [mw-helm-starter](https://git
 ## Imagen
 
 ```bash
-docker build --build-arg VERSION=0.3.0 -t multica-mcp:0.3.0 .
+docker build --build-arg VERSION=0.4.0 -t multica-mcp:0.4.0 .
 ```
 
 La imagen es distroless y corre con el usuario `65532`.

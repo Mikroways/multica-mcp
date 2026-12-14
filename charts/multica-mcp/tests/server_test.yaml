@@ -28,8 +28,6 @@ tests:
             MULTICA_API_URL: https://api-multica.example.com
             MCP_KEYS_DIR: /etc/multica-mcp/keys
             STORE_DRIVER: postgres
-            PGSSLMODE: verify-full
-            PGSSLROOTCERT: /etc/multica-mcp/db-ca/rds-ca.pem
 
   - it: MCP_CONFIRMATION_FALLBACK is off by default and accepts signed
     template: templates/configmap.yaml
@@ -76,6 +74,10 @@ tests:
                 secretKeyRef:
                   name: multica-mcp-db
                   key: POSTGRES_PASSWORD
+            - name: PGSSLMODE
+              value: verify-full
+            - name: PGSSLROOTCERT
+              value: /etc/multica-mcp/db-ca/rds-ca.pem
 
   - it: database.host and database.port replace the ConfigMap of db-operator
     template: templates/deployment.yaml
@@ -127,7 +129,7 @@ tests:
           value: 1
       - equal:
           path: spec.template.spec.containers[0].image
-          value: ghcr.io/mikroways/multica-mcp:0.3.0
+          value: ghcr.io/mikroways/multica-mcp:0.4.0
       - equal:
           path: spec.template.spec.containers[0].ports
           value:

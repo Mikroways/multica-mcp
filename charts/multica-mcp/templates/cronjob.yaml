@@ -93,7 +93,9 @@ spec:
             {{- include "multica-mcp.tmpVolume" (dict "root" $ "volumesHolder" $volumesHolder "extraVolumes" $cronjobValues.extraVolumes "objectDescription" "CronJob" "objectName" (include "multica-mcp.cronjobName" (dict "root" $ "cronjob" $cronjobName))) | nindent 12 }}
             {{- end }}
             {{- range $cronjobValues.extraVolumes }}
+            {{- if include "multica-mcp.keepVolume" (dict "root" $ "name" .name) }}
             - {{ tpl (toYaml .) $ | nindent 14 }}
+            {{- end }}
             {{- end }}
           {{- end }}
 {{- end }}

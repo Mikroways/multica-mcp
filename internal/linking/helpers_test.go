@@ -69,7 +69,7 @@ func ring(t *testing.T, active string, ids ...string) *keyring.Keyring {
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	fake := multicatest.New(t)
-	st, err := store.Open(context.Background(), store.DriverSQLite, filepath.Join(t.TempDir(), "l.db"))
+	st, err := store.Open(context.Background(), store.DriverSQLite, filepath.Join(t.TempDir(), "l.db"), store.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

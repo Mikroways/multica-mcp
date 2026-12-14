@@ -73,7 +73,9 @@ volumeMounts:
     mountPath: /tmp
 {{- end }}
 {{- range $extraMount := .container.extraVolumeMounts }}
+{{- if include "multica-mcp.keepVolume" (dict "root" $.root "name" $extraMount.name) }}
   - {{- toYaml $extraMount | nindent 4 }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

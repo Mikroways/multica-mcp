@@ -30,6 +30,7 @@ Para actualizar el chart con una versión nueva del starter, aplicá estos cambi
 |---|---|---|
 | `templates/_container.tpl` | Clave `extraEnv`: lista YAML de variables, con `tpl`. | El starter no tiene `valueFrom`. Las credenciales de db-operator llegan con `secretKeyRef` y `configMapKeyRef`. |
 | `templates/deployment.yaml`, `cronjob.yaml`, `job.yaml`, `extra_deployment.yaml` | `extraVolumes` pasa por `tpl`. | El nombre del Secret de claves y del ConfigMap del CA de RDS sale de los values. |
+| `templates/deployment.yaml`, `cronjob.yaml`, `job.yaml`, `extra_deployment.yaml`, `_container.tpl` | Con `database.tls.mode: require`, no rinden el volumen ni el montaje `db-ca` (helper `multica-mcp.keepVolume`). | Con `require` no hay CA de RDS: el ConfigMap puede no existir. |
 | `templates/cronjob.yaml`, `job.yaml` | Labels `name`, `instance` y `component` en el pod. | La NetworkPolicy selecciona el pod del job de limpieza. El `component` es distinto del selector del Service. |
 | `templates/deployment.yaml` | Anotación `checksum/keys` con `keys.create: true`. | Un cambio de las claves reinicia el servidor. |
 | `templates/cronjob.yaml` | Clave `activeDeadlineSeconds` en el Job. | Con `concurrencyPolicy: Forbid`, un Job colgado bloquea las corridas siguientes. |
