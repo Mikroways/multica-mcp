@@ -552,7 +552,7 @@ func TestCreateIssueInAWorkspaceWithoutProjects(t *testing.T) {
 	if st["hecho"] != true || st["identificador"] != "MW-1" {
 		t.Fatalf("%q %v", text, st)
 	}
-	contains(t, text, "Creé el issue MW-1.")
+	contains(t, text, "Creé el issue.\n"+fixedLine+"\nIssue: MW-1.")
 	if strings.Contains(text, "proyecto") {
 		t.Fatalf("asked for a project: %q", text)
 	}
