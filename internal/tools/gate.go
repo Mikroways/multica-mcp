@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -56,10 +55,22 @@ func (p preview) agentNames() string {
 	return strings.Join(names, ", ")
 }
 
-// question is the text of the confirmation.
+// msgConfirmQuestion is the fixed text at the start of the confirmation question.
+const msgConfirmQuestion = "¿Confirmás? Esta acción arranca agentes."
+
+// data is the fixed line and the names of Multica in the preview, one per line.
+// The names go after the fixed line: a name cannot look like text of the server.
+func (p preview) data() string {
+	return untrustedHeader +
+		"\n- Agentes: " + p.agentNames() +
+		"\n- Workspace: " + clean(p.Workspace) +
+		"\n- Acción: " + clean(p.Action)
+}
+
+// question is the text of the confirmation. The client shows it to the user.
+// The fixed text of the server goes first, then the data of Multica.
 func (p preview) question() string {
-	return fmt.Sprintf("Esto va a arrancar a: %s, en el workspace %s (%s). ¿Confirmás?",
-		p.agentNames(), clean(p.Workspace), clean(p.Action))
+	return msgConfirmQuestion + "\n" + p.data()
 }
 
 // pendingText is the answer of the signed mode. The instruction and the value are text of
@@ -69,10 +80,7 @@ func pendingText(pv preview, tok string) string {
 	return "Esta acción arranca agentes. Preguntale al usuario si confirma. " +
 		"Si dice que sí, llamá de nuevo con los mismos datos y este valor en confirmacion. No leas el valor en voz alta." +
 		"\nconfirmacion: " + tok +
-		"\n" + untrustedHeader +
-		"\n- Agentes: " + pv.agentNames() +
-		"\n- Workspace: " + clean(pv.Workspace) +
-		"\n- Acción: " + clean(pv.Action)
+		"\n" + pv.data()
 }
 
 // gate decides whether an action that starts agents runs.

@@ -180,7 +180,8 @@ func (h *handlers) accountStatus(ctx context.Context, req *mcp.CallToolRequest, 
 	if err != nil {
 		return failure(err), AccountStatus{}, nil
 	}
-	out := AccountStatus{Name: id.DisplayName(), Elicitation: supportsElicitation(req)}
+	// The name comes from Keycloak. clean() makes it one line, like a text of Multica.
+	out := AccountStatus{Name: clean(id.DisplayName()), Elicitation: supportsElicitation(req)}
 	msg := "Sos " + out.Name + "."
 	switch st {
 	case linking.StateActive:
