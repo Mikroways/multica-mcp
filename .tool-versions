@@ -1,2 +1,3 @@
 golang 1.27.5
 helm 4.2.3
+helm-docs 1.15.1

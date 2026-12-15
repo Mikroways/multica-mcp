@@ -555,3 +555,5 @@ docker build --build-arg VERSION=0.4.0 -t multica-mcp:0.4.0 .
 La imagen es distroless y corre con el usuario `65532`.
 
 Las versiones publicadas están en `ghcr.io/mikroways/multica-mcp` y el chart en `oci://ghcr.io/mikroways/charts/multica-mcp`. Sólo un tag `v*` sobre un commit de `main` publica, con la versión del tag (`v<MAJOR>.<MINOR>.<PATCH>`). Crear el tag es la confirmación humana de la publicación. Un pull request construye la imagen y el chart, pero no publica.
+
+El inventario de las imágenes publicadas, con el digest y el resultado del último scan de `trivy`, está en [`docs/images.md`](docs/images.md).
