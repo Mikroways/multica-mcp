@@ -338,7 +338,11 @@ Detalle: [documentación de Keycloak 26.8.1, *Revocation policy*](https://www.ke
 
 El MCP no tiene un comando para desvincular a otro usuario. `desvincular_cuenta` actúa sólo sobre el usuario del token. Por eso, esta sección escribe en la base y después corre el job de limpieza. Las consultas son para Postgres.
 
-Para conectarte a la base, creás un Job temporal con `psql`, desde el CronJob de limpieza. El Job usa la misma conexión que el MCP: el host, el usuario y la contraseña salen del Secret y del ConfigMap de la base, con TLS. La contraseña no aparece en ningún comando. El Job no monta las claves de cifrado del MCP, y termina solo a los 30 minutos.
+Para conectarte a la base, creás un Job temporal con `psql`, desde el CronJob de limpieza. El Job usa la misma conexión que el MCP: el host, el usuario y la contraseña salen del Secret y del ConfigMap de la base, con TLS. La contraseña no aparece en ningún comando. El Job no tiene las claves de cifrado del MCP. Termina solo a los 30 minutos, y Kubernetes lo borra 5 minutos después.
+
+La imagen de `psql` está fijada por digest. Con un registry propio, usá el mirror de esa imagen, con su digest.
+
+**Aviso:** quien puede crear Jobs o hacer `exec` en el namespace del MCP puede leer sus Secrets: la contraseña de la base y las claves de cifrado. Dá esos permisos sólo a quien administra el MCP.
 
 1. Después de deshabilitar al usuario en Keycloak, esperá la vida del access token + 30 s: 6 minutos con la vida recomendada de 5 minutos. Antes, el access token que tiene Claude todavía sirve, y el usuario puede vincular su cuenta otra vez.
 2. Buscá el nombre del CronJob de limpieza. Empieza con `cleanup-`:
@@ -347,15 +351,18 @@ Para conectarte a la base, creás un Job temporal con `psql`, desde el CronJob d
    kubectl -n <namespace> get cronjobs
    ```
 
-3. Creá el Job `psql-baja`. Reemplazá `<namespace>` y `<nombre del CronJob>`. Con `database.tls.mode: require`, cambiá el valor de la última línea del parche, `[{"name":"db-ca",...}]`, por `[]`.
+3. Creá el Job `psql-baja`. Reemplazá `<namespace>` y `<nombre del CronJob>`. Con `database.tls.mode: require`, cambiá el valor de la última línea del parche, `[{"name":"db-ca","mountPath":"/etc/multica-mcp/db-ca","readOnly":true}]`, por `[]`. Si `kubectl` responde `test failed`, el chart tiene otros volúmenes y el comando no crea el Job. No sigas: pedí ayuda a quien mantiene el chart.
 
    ```bash
    kubectl -n <namespace> create job psql-baja --from=cronjob/<nombre del CronJob> --dry-run=client -o yaml \
      | kubectl patch --local -f - --type=json -o yaml -p '[
-         {"op":"replace","path":"/spec/template/spec/containers/0/image","value":"docker.io/library/postgres:17-alpine"},
+         {"op":"replace","path":"/spec/template/spec/containers/0/image","value":"docker.io/library/postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67"},
          {"op":"add","path":"/spec/template/spec/containers/0/command","value":["sleep","1800"]},
          {"op":"remove","path":"/spec/template/spec/containers/0/args"},
          {"op":"add","path":"/spec/template/spec/containers/0/securityContext/runAsUser","value":70},
+         {"op":"add","path":"/spec/ttlSecondsAfterFinished","value":300},
+         {"op":"test","path":"/spec/template/spec/volumes/1/name","value":"keys"},
+         {"op":"remove","path":"/spec/template/spec/volumes/1"},
          {"op":"replace","path":"/spec/template/spec/containers/0/volumeMounts","value":[{"name":"db-ca","mountPath":"/etc/multica-mcp/db-ca","readOnly":true}]}
        ]' \
      | kubectl -n <namespace> apply -f -
@@ -427,6 +434,8 @@ Para conectarte a la base, creás un Job temporal con `psql`, desde el CronJob d
     ```bash
     kubectl -n <namespace> delete job psql-baja cleanup-manual
     ```
+
+    Si Kubernetes ya borró `psql-baja`, `kubectl` responde `NotFound` para ese Job. Es correcto.
 
 **Nota:** el job de limpieza también borra las otras vinculaciones inválidas o sin uso durante 90 días, igual que en su horario.
 
