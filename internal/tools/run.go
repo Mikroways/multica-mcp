@@ -20,6 +20,7 @@ type API interface {
 	Me(ctx context.Context, bearer string) (multica.User, error)
 	ListWorkspaces(ctx context.Context, bearer string) ([]multica.Workspace, error)
 	ListIssues(ctx context.Context, bearer, workspace string, f multica.IssueFilter) (multica.IssueList, error)
+	SearchIssues(ctx context.Context, bearer, workspace string, f multica.SearchFilter) ([]multica.FoundIssue, error)
 	GetIssue(ctx context.Context, bearer, workspace, ref string) (multica.Issue, error)
 	ListComments(ctx context.Context, bearer, workspace, issueID string, n int) ([]multica.Comment, error)
 	CreateIssue(ctx context.Context, bearer, workspace string, in multica.NewIssue) (multica.Issue, error)

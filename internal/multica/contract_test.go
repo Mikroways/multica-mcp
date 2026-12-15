@@ -288,6 +288,83 @@ func TestContractIssues(t *testing.T) {
 		}
 	})
 
+	// buscar_issues asks for one page with limit+1 and offset: the search has no total.
+	t.Run("search", func(t *testing.T) {
+		mk := func(in multica.NewIssue) multica.Issue {
+			t.Helper()
+			is, err := c.CreateIssue(ctx, u.pat, u.ws, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return is
+		}
+		inTitle := mk(multica.NewIssue{Title: "Contrato buscable en título", Status: "todo"})
+		inDesc := mk(multica.NewIssue{Title: "Contrato descripción", Description: "Texto buscable acá", Status: "todo", ProjectID: u.project})
+		closed := mk(multica.NewIssue{Title: "Contrato buscable cerrado", Status: "done"})
+		inComment := mk(multica.NewIssue{Title: "Contrato comentario", Status: "todo"})
+		if _, _, err := c.AddComment(ctx, u.pat, u.ws, inComment.ID, "Un comentario buscable", "contract-key-search"); err != nil {
+			t.Fatal(err)
+		}
+		source := func(list []multica.FoundIssue) map[string]string {
+			m := map[string]string{}
+			for _, f := range list {
+				m[f.ID] = f.MatchSource
+			}
+			return m
+		}
+
+		open, err := c.SearchIssues(ctx, u.pat, u.ws, multica.SearchFilter{Query: "buscable", Limit: 21})
+		got := source(open)
+		if err != nil || len(open) != 3 || got[inTitle.ID] != "title" || got[inDesc.ID] != "description" ||
+			got[inComment.ID] != "comment" || open[0].Identifier == "" || open[0].Status == "" {
+			t.Fatalf("open: %+v %v", open, err)
+		}
+		if _, ok := got[closed.ID]; ok {
+			t.Fatalf("a done issue without include_closed: %+v", open)
+		}
+		all, err := c.SearchIssues(ctx, u.pat, u.ws, multica.SearchFilter{Query: "buscable", IncludeClosed: true, Limit: 21})
+		if err != nil || len(all) != 4 || source(all)[closed.ID] != "title" {
+			t.Fatalf("include_closed: %+v %v", all, err)
+		}
+
+		// limit and offset make pages in a stable order.
+		first, err := c.SearchIssues(ctx, u.pat, u.ws, multica.SearchFilter{Query: "buscable", IncludeClosed: true, Limit: 3})
+		if err != nil || len(first) != 3 {
+			t.Fatalf("page 1: %+v %v", first, err)
+		}
+		second, err := c.SearchIssues(ctx, u.pat, u.ws, multica.SearchFilter{Query: "buscable", IncludeClosed: true, Limit: 3, Offset: 3})
+		if err != nil || len(second) != 1 || slices.ContainsFunc(first, func(f multica.FoundIssue) bool { return f.ID == second[0].ID }) {
+			t.Fatalf("page 2: %+v %v", second, err)
+		}
+		// Multica takes at most 50 (issue.go:1328-1330): a larger limit is not an error.
+		if _, err := c.SearchIssues(ctx, u.pat, u.ws, multica.SearchFilter{Query: "buscable", Limit: 51}); err != nil {
+			t.Fatalf("limit 51: %v", err)
+		}
+
+		inProject, err := c.SearchIssues(ctx, u.pat, u.ws, multica.SearchFilter{Query: "buscable", ProjectID: u.project, Limit: 21})
+		if err != nil || len(inProject) != 1 || inProject[0].ID != inDesc.ID {
+			t.Fatalf("project: %+v %v", inProject, err)
+		}
+
+		// An identifier finds that issue; with an offset, nothing.
+		byID, err := c.SearchIssues(ctx, u.pat, u.ws, multica.SearchFilter{Query: strings.ToLower(inComment.Identifier), Limit: 21})
+		if err != nil || len(byID) != 1 || byID[0].ID != inComment.ID {
+			t.Fatalf("identifier: %+v %v", byID, err)
+		}
+		byID, err = c.SearchIssues(ctx, u.pat, u.ws, multica.SearchFilter{Query: inComment.Identifier, Limit: 21, Offset: 20})
+		if err != nil || len(byID) != 0 {
+			t.Fatalf("identifier, page 2: %+v %v", byID, err)
+		}
+
+		none, err := c.SearchIssues(ctx, u.pat, u.ws, multica.SearchFilter{Query: "inexistente-zzz", Limit: 21})
+		if err != nil || len(none) != 0 {
+			t.Fatalf("no results: %+v %v", none, err)
+		}
+		if _, err := c.SearchIssues(ctx, u.pat, u.ws, multica.SearchFilter{Query: "buscable", ProjectID: "not-a-uuid"}); multica.StatusOf(err) != 400 {
+			t.Fatalf("bad project: %v", err)
+		}
+	})
+
 	t.Run("other workspace", func(t *testing.T) {
 		if _, err := c.ListIssues(ctx, u.pat, "00000000-0000-0000-0000-000000000000", multica.IssueFilter{}); multica.StatusOf(err) != 404 {
 			t.Fatalf("not a member: %v", err)

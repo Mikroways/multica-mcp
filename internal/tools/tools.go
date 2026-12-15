@@ -135,6 +135,7 @@ func Register(s *mcp.Server, links *linking.Service, opts Options) error {
 	registerAccount(s, h)
 	registerWorkspaces(s, h)
 	registerRead(s, h)
+	registerSearch(s, h)
 	registerWrite(s, h)
 	return nil
 }

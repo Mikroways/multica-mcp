@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -222,6 +223,7 @@ func (s *Server) prefixLocked(ws string) string {
 func (s *Server) registerIssues(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/issues", s.wsAuth(s.listIssues))
 	mux.HandleFunc("POST /api/issues", s.wsAuth(s.createIssue))
+	mux.HandleFunc("GET /api/issues/search", s.wsAuth(s.searchIssues))
 	mux.HandleFunc("GET /api/issues/child-progress", s.wsAuth(s.childProgress))
 	mux.HandleFunc("POST /api/issues/preview-trigger", s.wsAuth(s.previewTrigger))
 	mux.HandleFunc("GET /api/issues/{id}", s.wsAuth(s.getIssue))
@@ -343,6 +345,75 @@ func (s *Server) listIssues(w http.ResponseWriter, r *http.Request, d *directory
 		match = []map[string]any{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"issues": match, "total": total})
+}
+
+// searchIssues is a simple GET /api/issues/search of Multica v0.14.3
+// (server/internal/handler/issue.go:1310-1456). The text matches as one
+// substring, without case, in the title, the description or a comment. An
+// identifier finds only that issue, on the first page. A number matches the
+// issue with that number first. Then title, description and comment matches,
+// the newest first. Without include_closed, no done or cancelled issues.
+// limit is 20 by default and 50 at most. There is no total.
+func (s *Server) searchIssues(w http.ResponseWriter, r *http.Request, d *directory) {
+	q := r.URL.Query()
+	text := strings.ToLower(q.Get("q"))
+	if text == "" {
+		writeError(w, http.StatusBadRequest, "q parameter is required")
+		return
+	}
+	limit, offset := 20, 0
+	if v, err := strconv.Atoi(q.Get("limit")); err == nil && v > 0 {
+		limit = min(v, 50)
+	}
+	if v, err := strconv.Atoi(q.Get("offset")); err == nil && v >= 0 {
+		offset = v
+	}
+	closed := q.Get("include_closed") != "true"
+	project := q.Get("project_id")
+	skip := func(is *Issue) bool {
+		return project != "" && is.ProjectID != project || closed && (is.Status == "done" || is.Status == "cancelled")
+	}
+	s.mu.Lock()
+	var byNumber, byTitle, byDescription, byComment []map[string]any
+	found := func(is *Issue, source string) map[string]any {
+		m := issueJSON(is)
+		m["match_source"] = source
+		return m
+	}
+	if is := s.findIssueLocked(d, text); is != nil && is.ID != text {
+		// An identifier: that issue or nothing.
+		if !skip(is) && offset == 0 {
+			byNumber = append(byNumber, found(is, "title"))
+		}
+	} else {
+		for i := len(d.issues) - 1; i >= 0; i-- { // the newest first
+			is := d.issues[i]
+			_, number, _ := strings.Cut(strings.ToLower(is.Identifier), "-")
+			switch {
+			case skip(is):
+			case number == text:
+				byNumber = append(byNumber, found(is, "title"))
+			case strings.Contains(strings.ToLower(is.Title), text):
+				byTitle = append(byTitle, found(is, "title"))
+			case strings.Contains(strings.ToLower(is.Description), text):
+				byDescription = append(byDescription, found(is, "description"))
+			case slices.ContainsFunc(d.comments, func(c *Comment) bool {
+				return c.IssueID == is.ID && strings.Contains(strings.ToLower(c.Content), text)
+			}):
+				byComment = append(byComment, found(is, "comment"))
+			}
+		}
+	}
+	s.mu.Unlock()
+	match := slices.Concat(byNumber, byTitle, byDescription, byComment)
+	match = match[min(offset, len(match)):]
+	if len(match) > limit {
+		match = match[:limit]
+	}
+	if match == nil {
+		match = []map[string]any{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"issues": match})
 }
 
 func (s *Server) getIssue(w http.ResponseWriter, r *http.Request, d *directory) {

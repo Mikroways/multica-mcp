@@ -127,7 +127,7 @@ func TestToolAnnotations(t *testing.T) {
 		got[tool.Name] = tool
 	}
 	for _, name := range []string{"estado_cuenta", "probar_confirmacion", "listar_workspaces",
-		"listar_issues", "ver_issue", "ver_estado"} {
+		"listar_issues", "ver_issue", "ver_estado", "buscar_issues"} {
 		tool := got[name]
 		if tool == nil {
 			t.Fatalf("tool %s not listed", name)
@@ -157,8 +157,8 @@ func TestToolAnnotations(t *testing.T) {
 			t.Errorf("%s: annotations", name)
 		}
 	}
-	if len(res.Tools) != 12 {
-		t.Errorf("expected 12 tools, got %d", len(res.Tools))
+	if len(res.Tools) != 13 {
+		t.Errorf("expected 13 tools, got %d", len(res.Tools))
 	}
 }
 

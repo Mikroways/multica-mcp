@@ -256,3 +256,63 @@ func TestIssueToolsLogsNeverContainSecrets(t *testing.T) {
 		}
 	}
 }
+
+// TestSearchLogsNeverContainTheText covers buscar_issues: the search text is
+// not in the logs, also when Multica fails with the text in the body.
+func TestSearchLogsNeverContainTheText(t *testing.T) {
+	e := newEnvLog(t, true)
+	fake := e.linking.Fake
+	fake.AddUser(oauthtest.Email, multicatest.Workspace{ID: "ws-1", Name: "Acme", Slug: "acme", IssuePrefix: "MW"})
+	fake.AddProject("ws-1", "proj-1", "Multica MCP")
+	fake.AddIssue("ws-1", multicatest.Issue{Title: "Acceso texto-buscado-de-prueba", ProjectID: "proj-1"})
+	token := e.signer.Token("user-a", nil)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(context.Background(),
+		&mcp.StreamableClientTransport{Endpoint: e.public.URL + "/mcp",
+			HTTPClient: &http.Client{Transport: bearer{token}, Timeout: 10 * time.Second}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	callT := func(args map[string]any) string {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "buscar_issues", Arguments: args})
+		if err != nil {
+			t.Fatalf("buscar_issues: %v", err)
+		}
+		return res.Content[0].(*mcp.TextContent).Text
+	}
+	if res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "vincular_cuenta"}); err != nil || res.IsError {
+		t.Fatalf("vincular_cuenta: %v", err)
+	}
+	if res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "confirmar_codigo",
+		Arguments: map[string]any{"codigo": fake.Code(oauthtest.Email)}}); err != nil || res.IsError {
+		t.Fatalf("confirmar_codigo: %v", err)
+	}
+
+	const text = "texto-buscado-de-prueba"
+	if got := callT(map[string]any{"texto": text, "proyecto": "multica"}); !strings.Contains(got, "Encontré 1 issue abierto.") {
+		t.Fatalf("search: %q", got)
+	}
+	callT(map[string]any{"texto": text, "pagina": 2})
+	callT(map[string]any{"texto": "otro-texto-sin-resultados"})
+	// Error paths: Multica fails with the text in the body.
+	fake.FailNext("GET /api/issues/search", 500, `{"error":"`+text+`","code":"`+text+`"}`)
+	callT(map[string]any{"texto": text})
+	fake.FailNext("GET /api/issues/search", 400, `{"error":"bad `+text+`"}`)
+	callT(map[string]any{"texto": text, "incluir_cerrados": true})
+	fake.FailNext("GET /api/projects", 503, `{"error":"`+text+`"}`)
+	callT(map[string]any{"texto": text, "proyecto": "multica"})
+
+	logs := e.logs.String()
+	for _, want := range []string{`"tool":"buscar_issues"`, `"msg":"tool error"`, `"multica_status":500`,
+		`"multica_status":400`, `"multica_route":"/api/issues/search"`, `"multica_route":"/api/projects"`} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("logs do not contain %s (the test needs real log lines):\n%s", want, logs)
+		}
+	}
+	for _, s := range []string{text, "otro-texto-sin-resultados", "texto-buscado", "q=", "Multica MCP"} {
+		if strings.Contains(logs, s) {
+			t.Fatalf("logs contain a test value %q", s)
+		}
+	}
+}
