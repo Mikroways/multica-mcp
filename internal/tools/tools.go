@@ -171,6 +171,18 @@ func identity(req *mcp.CallToolRequest) (oauth.Identity, error) {
 	return id, nil
 }
 
+// displayName returns the name to show to the user. The name comes from
+// Keycloak: clean() makes it one line, like a text of Multica. clean() runs
+// before the choice, so a claim with only control characters is not chosen.
+func displayName(id oauth.Identity) string {
+	for _, name := range []string{id.Name, id.PreferredUsername} {
+		if n := clean(name); n != "" {
+			return n
+		}
+	}
+	return "usuario"
+}
+
 func (h *handlers) accountStatus(ctx context.Context, req *mcp.CallToolRequest, _ NoInput) (*mcp.CallToolResult, AccountStatus, error) {
 	id, err := identity(req)
 	if err != nil {
@@ -180,8 +192,7 @@ func (h *handlers) accountStatus(ctx context.Context, req *mcp.CallToolRequest, 
 	if err != nil {
 		return failure(err), AccountStatus{}, nil
 	}
-	// The name comes from Keycloak. clean() makes it one line, like a text of Multica.
-	out := AccountStatus{Name: clean(id.DisplayName()), Elicitation: supportsElicitation(req)}
+	out := AccountStatus{Name: displayName(id), Elicitation: supportsElicitation(req)}
 	msg := "Sos " + out.Name + "."
 	switch st {
 	case linking.StateActive:

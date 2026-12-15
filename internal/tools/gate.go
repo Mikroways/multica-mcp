@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -29,6 +31,11 @@ const (
 	msgConfirmExpird = "La confirmación venció. Pedí la acción de nuevo, sin confirmacion."
 )
 
+// maxAgentsLine is the maximum number of characters of the names in the
+// "Agentes" line of the preview, summary included. A name has at most 80
+// characters (clean), so the first name always fits.
+const maxAgentsLine = 200
+
 // agentRef is an agent that an action starts.
 type agentRef struct{ ID, Name string }
 
@@ -47,13 +54,35 @@ func (p preview) agentIDs() []string {
 	return out
 }
 
+// agentNames returns the names of the agents, separated by ", ", in at most
+// maxAgentsLine characters. When a name does not fit, the line ends with the
+// number of agents not shown, for example "A, B y 3 más".
 func (p preview) agentNames() string {
-	names := make([]string, 0, len(p.Agents))
-	for _, a := range p.Agents {
-		names = append(names, clean(a.Name))
+	var line string
+	shown := 0
+	for i, a := range p.Agents {
+		next := clean(a.Name)
+		if shown > 0 {
+			next = ", " + next
+		}
+		room := maxAgentsLine
+		if rest := len(p.Agents) - i - 1; rest > 0 {
+			room -= utf8.RuneCountInString(moreAgents(rest))
+		}
+		if utf8.RuneCountInString(line+next) > room {
+			break
+		}
+		line += next
+		shown++
 	}
-	return strings.Join(names, ", ")
+	if rest := len(p.Agents) - shown; rest > 0 {
+		line += moreAgents(rest)
+	}
+	return line
 }
+
+// moreAgents is the end of the Agentes line when n agents are not shown.
+func moreAgents(n int) string { return fmt.Sprintf(" y %d más", n) }
 
 // msgConfirmQuestion is the fixed text at the start of the confirmation question.
 const msgConfirmQuestion = "¿Confirmás? Esta acción arranca agentes."

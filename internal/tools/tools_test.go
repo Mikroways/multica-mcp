@@ -246,3 +246,30 @@ func TestEstadoCuentaCleansTheName(t *testing.T) {
 		t.Errorf("nombre %q", st["nombre"])
 	}
 }
+
+// LABSMW-201, criterion 1: a name with only control or format characters is
+// empty after clean(). estado_cuenta uses the next available name.
+func TestEstadoCuentaSkipsAnEmptyCleanName(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(map[string]any)
+		want   string
+	}{
+		{"name empty after clean", func(c map[string]any) { c["name"] = "\n\t\u202e\u200b" }, "aperez"},
+		{"both empty after clean", func(c map[string]any) {
+			c["name"] = "\u200b\r\n"
+			c["preferred_username"] = "\u2066\u2069\x00"
+		}, "usuario"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			text, st := callTool(t, connect(t, tc.mutate, nil), "estado_cuenta")
+			if want := "Sos " + tc.want + "."; !strings.HasPrefix(text, want) {
+				t.Errorf("text %q does not start with %q", text, want)
+			}
+			if st["nombre"] != tc.want {
+				t.Errorf("nombre %q, want %q", st["nombre"], tc.want)
+			}
+		})
+	}
+}
