@@ -86,7 +86,12 @@ func failure(err error) *mcp.CallToolResult {
 // and at most 80 characters.
 func clean(s string) string { return cleanN(s, 80) }
 
-// cleanN is clean with a limit of n characters.
+// oneLine is clean with no limit. It is for a value of the structured output
+// that the client can send back to a tool (a name, a slug, an identifier): a
+// cut value does not match.
+func oneLine(s string) string { return cleanN(s, 0) }
+
+// cleanN is clean with a limit of n characters. With n <= 0 there is no limit.
 func cleanN(s string, n int) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == ' ' || r == ' ' {
@@ -95,7 +100,7 @@ func cleanN(s string, n int) string {
 		return r
 	}, s)
 	s = strings.Join(strings.Fields(s), " ")
-	if r := []rune(s); len(r) > n {
+	if r := []rune(s); n > 0 && len(r) > n {
 		s = string(r[:n-1]) + "…"
 	}
 	return s
