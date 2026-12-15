@@ -365,14 +365,26 @@ func containsKind(kinds []string, k string) bool {
 	return false
 }
 
+// loadProjects reads the projects of the workspace once per call.
+func (c *call) loadProjects(ctx context.Context) error {
+	if c.projects != nil {
+		return nil
+	}
+	p, err := c.api.Projects(ctx, c.pat, c.ws.ID)
+	if err != nil {
+		return err
+	}
+	if p == nil {
+		p = []multica.Project{}
+	}
+	c.projects = p
+	return nil
+}
+
 // resolveProject resolves a project name.
 func (c *call) resolveProject(ctx context.Context, in string) (candidate, error) {
-	if c.projects == nil {
-		p, err := c.api.Projects(ctx, c.pat, c.ws.ID)
-		if err != nil {
-			return candidate{}, err
-		}
-		c.projects = p
+	if err := c.loadProjects(ctx); err != nil {
+		return candidate{}, err
 	}
 	cands := make([]candidate, 0, len(c.projects))
 	for _, p := range c.projects {

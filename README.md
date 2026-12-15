@@ -105,7 +105,7 @@ Sólo puede operar un usuario con el email verificado en el servidor de autoriza
 | `buscar_issues` | Busca issues por palabras o por identificador. Mira el título, la descripción y los comentarios. Por defecto, sólo los abiertos. Hasta 20 por página. Parámetros opcionales: `proyecto`, `incluir_cerrados` y `pagina`. | "Buscá los issues de la VPN." | No |
 | `ver_issue` | Título, estado, asignado, descripción y los 2 últimos comentarios. | "Leeme el 182." | No |
 | `ver_estado` | Con un issue: los agentes que trabajan en él y el progreso de los sub-issues. Sin issue: los agentes que trabajan en el workspace. Hasta 20 tareas o agentes por página; el progreso de los sub-issues va sólo en la página 1. Parámetro opcional: `pagina`. | "¿Cómo va el 182?" | No |
-| `crear_issue` | Crea un issue. Puede asignarlo a una persona, un agente o un squad. | "Creá un issue: revisar el backup." | Sí |
+| `crear_issue` | Crea un issue. Puede asignarlo a una persona, un agente o un squad. Si no decís el proyecto, te pregunta (ver [Proyecto al crear un issue](#proyecto-al-crear-un-issue)). | "Creá un issue en Multica MCP: revisar el backup." | Sí |
 | `comentar_issue` | Agrega un comentario. | "Comentá en el 182 que ya está el deploy." | Sí |
 | `asignar_agente` | Asigna el issue a un agente o a un squad. | "Asigná el 182 al revisor." | Sí |
 
@@ -124,6 +124,18 @@ Reglas de las respuestas:
 - Workspace: si tenés uno solo, se usa ese. Si no, se usa el último que usaste. Si no hay ninguno elegido, Claude te pregunta.
 - Nombres: podés decir una parte del nombre, sin tildes. Si hay más de una coincidencia, Claude te pregunta.
 - Issues: podés decir el identificador (`ACME-182`) o sólo el número (`182`).
+
+### Proyecto al crear un issue
+
+Si no decís el proyecto, `crear_issue` te lo pregunta. Un issue sin proyecto puede ser confuso.
+
+- Si decís el proyecto, el MCP crea el issue en ese proyecto. No pregunta.
+- Si no decís el proyecto y el workspace tiene proyectos, el MCP no crea el issue. Te pregunta el proyecto y lista los proyectos del workspace.
+- Para crear el issue sin proyecto, decí "sin proyecto".
+- Si el workspace no tiene proyectos, el MCP crea el issue sin preguntar.
+- Si decís un proyecto y también "sin proyecto", el MCP no crea el issue. Te pregunta cuál vale.
+
+El MCP pregunta el proyecto antes de la confirmación de agentes. Un proyecto puede pasar los issues nuevos a un agente. Por eso el proyecto cambia qué agentes arrancan.
 
 ## Confirmación antes de arrancar agentes
 
