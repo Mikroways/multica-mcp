@@ -55,10 +55,34 @@ El MCP rechaza un token si falla uno de estos controles:
 
 ### `offline_access`
 
-Claude pide `offline_access` si el servidor de autorización lo publica en `scopes_supported` ([doc de Anthropic](https://claude.com/docs/connectors/building/authentication#pkce-and-requested-scopes)). Si el client no tiene ese scope, el servidor puede rechazar el login con `invalid_scope`. Hay dos opciones. Decide quien es responsable del despliegue:
+Claude pide `offline_access` si el servidor de autorización lo publica en `scopes_supported` ([doc de Anthropic](https://claude.com/docs/connectors/building/authentication#pkce-and-requested-scopes)). Keycloak lo publica por defecto. Si el client no tiene ese scope, el servidor puede rechazar el login con `invalid_scope`.
 
-- **Opción A.** Agregar `offline_access` al client como scope opcional. Claude recibe un refresh token de larga duración. Ese token sigue válido después de que vence la sesión, hasta que alguien lo revoca o vence.
-- **Opción B.** No publicar `offline_access` en `scopes_supported`. El cambio vale para todos los clients del servidor.
+Con `offline_access`, Claude recibe un token offline. Ese token no depende de la sesión SSO y sigue válido después de un logout. Sin un máximo, sólo vence si el usuario no lo usa durante Offline Session Idle (30 días por defecto en Keycloak).
+
+**Configuración del proyecto:** el client tiene `offline_access`, con un máximo de **15 días** para su sesión offline. El máximo va en el client, no en el realm.
+
+| | Sin `offline_access` | Con `offline_access` y máximo de 15 días |
+|---|---|---|
+| Login otra vez en Claude | Cuando vence la sesión SSO (SSO Session Max) | Cada 15 días, aunque el usuario use el conector todos los días |
+| Usuario dado de baja sólo en el IdP externo (por ejemplo, Google), sin acción en Keycloak | Opera hasta que vence la sesión SSO | **Opera hasta 15 días** desde su último login en Claude |
+| Usuario deshabilitado en Keycloak | Corta en la vida del access token + 30 s | Igual |
+
+Por la segunda fila, la baja de un usuario incluye deshabilitarlo en Keycloak. Ver [Dar de baja a un usuario](#dar-de-baja-a-un-usuario).
+
+Pasos en Keycloak. Los aplica un humano con permisos de administración del realm:
+
+1. Revisá qué otros clients del realm usan tokens offline. La documentación de Keycloak muestra los tokens offline de cada client en la pestaña **Offline Access** del client. El paso 2 cambia el vencimiento de esas sesiones.
+2. En **Realm settings > Sessions**, activá **Offline Session Max Limited**.
+3. En el mismo lugar, poné **Offline Session Max** en un valor amplio, mayor que 15 días. Ejemplo: 60 días, el valor por defecto de Keycloak. Guardá.
+4. En **Clients > `multica-mcp-claude` > Advanced > Advanced settings**, en **Client Offline Session Max**, elegí **Expires in** y poné 15 días. Guardá. La consola muestra este campo sólo después del paso 2.
+5. En **Clients > `multica-mcp-claude` > Client scopes**, agregá `offline_access` como **Optional**.
+6. Verificá que el rol de realm `offline_access` está en los roles por defecto del realm (`default-roles-<realm>`). Keycloak lo pone por defecto. Sin ese rol, Keycloak no emite el token offline.
+
+Fuentes (Keycloak 26.8.2):
+
+- "Client Offline Session Max" necesita el switch del realm. La [documentación](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_offline-access) dice: *"The option Client Offline Session Max is only evaluated in the client if Offline Session Max Limited is Enabled at the realm level."* La consola muestra el campo sólo con el switch activo (`js/apps/admin-ui/src/clients/advanced/AdvancedSettings.tsx:182`). Diferencia: desde Keycloak 22.0.2, el código del servidor también aplica un valor del client con el switch apagado (`server-spi-private/.../SessionExpirationUtils.java:82`). Este README sigue la documentación: no dependan de esa diferencia.
+- El vencimiento efectivo es el menor entre el valor del client y Offline Session Max del realm (`SessionExpirationUtils.java:90-94`).
+- Al activar el switch, vencen las sesiones offline existentes más viejas que el máximo. La documentación no lo dice de forma explícita. El código calcula el vencimiento en cada refresh, con el inicio de la sesión y el valor actual del realm (`services/.../AuthenticationManager.java:225-233`). Si la sesión ya pasó el máximo, Keycloak rechaza el refresh y revoca la sesión offline (`services/.../TokenManager.java:190-199`). El usuario tiene que hacer login otra vez en esa aplicación.
 
 ## Agregar el conector en Claude
 
@@ -255,6 +279,86 @@ Recomendado: configurá `MULTICA_API_URL` con el Service interno de Multica en e
 Multica limita `send-code` y `verify-code` por IP de origen. Si el egress del cluster es compartido, otros sistemas de esa IP usan los mismos límites. Si Multica responde `429`, el usuario recibe "Probá de nuevo en un minuto.".
 
 Si los usuarios reciben ese mensaje muchas veces, pedí al administrador de Multica un límite más alto para las IP de salida del cluster.
+
+## Dar de baja a un usuario
+
+Aplicá este procedimiento cuando una persona deja la organización o pierde el acceso. Lo hacen humanos con permisos en Keycloak, en la base del MCP y en Multica. Hacé los pasos en este orden.
+
+Deshabilitar al usuario sólo en el IdP externo (por ejemplo, Google) no alcanza: Keycloak no se entera, y el usuario sigue operando hasta 15 días con `offline_access` ([`offline_access`](#offline_access)).
+
+### 1. Keycloak
+
+1. En **Users > (usuario) > Details**, anotá el **ID** del usuario. Es el `sub` del token. El paso 2 lo usa.
+2. En el mismo lugar, poné **Enabled** en Off. Keycloak rechaza el login y el refresh de un usuario deshabilitado, también con un token offline (`TokenManager.java:227-228`, Keycloak 26.8.2).
+3. En **Users > (usuario) > Sessions**, cerrá todas las sesiones del usuario.
+4. En **Users > (usuario) > Consents**, revocá el consentimiento del client `multica-mcp-claude`. Esto revoca los tokens offline del usuario para ese client ([documentación de Keycloak](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_offline-access)).
+
+No uses **Sessions > Revocation** ("Not before" y "Push") para dar de baja a un usuario:
+
+- El push llega sólo a clients con el adaptador OIDC de Keycloak y una Admin URL ([documentación de Keycloak](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_revocation-policy)). El MCP no recibe el push.
+- El MCP valida el access token en local y no lee el not-before de Keycloak (`internal/oauth/verifier.go`).
+- El not-before del realm invalida los tokens de todos los usuarios del realm, no de uno.
+
+### 2. Vínculo en la base del MCP
+
+El MCP no tiene un comando para desvincular a otro usuario. `desvincular_cuenta` actúa sólo sobre el usuario del token. Por eso, este paso es una escritura manual en la base, seguida del job de limpieza.
+
+1. Conectate a la base Postgres del MCP con un usuario con permiso de escritura en la tabla `account_links`.
+2. Buscá el vínculo. Reemplazá `<OIDC_ISSUER>` por el valor de `OIDC_ISSUER` del despliegue, y `<ID del usuario>` por el ID del paso 1.1:
+
+   ```sql
+   SELECT keycloak_sub, status, last_used_at
+   FROM account_links
+   WHERE keycloak_iss = '<OIDC_ISSUER>'
+     AND keycloak_sub = '<ID del usuario>';
+   ```
+
+   Si no hay filas, el usuario no tiene un vínculo. Seguí con el paso 3.
+3. Marcá el vínculo como inválido:
+
+   ```sql
+   UPDATE account_links
+   SET status = 'invalid', updated_at = now()
+   WHERE keycloak_iss = '<OIDC_ISSUER>'
+     AND keycloak_sub = '<ID del usuario>';
+   ```
+
+   Verificá que Postgres responde `UPDATE 1`. Desde ese momento, el MCP no usa el PAT del usuario (`internal/linking/maintenance.go:44-46`).
+4. Corré el job de limpieza ahora, sin esperar su horario (`cronjobs.cleanup.schedule`, por defecto todos los días a las 03:17). Buscá el nombre del CronJob, que empieza con `cleanup-`, y creá un Job desde él:
+
+   ```bash
+   kubectl -n <namespace> get cronjobs
+   kubectl -n <namespace> create job cleanup-manual --from=cronjob/<nombre del CronJob>
+   ```
+
+5. Leé el log del Job:
+
+   ```bash
+   kubectl -n <namespace> logs job/cleanup-manual
+   ```
+
+6. Verificá que el log tiene la línea `"msg":"cleanup finished"` con `"ok":true`. El job revoca el PAT en Multica y borra la fila (`internal/linking/maintenance.go:174-203`). Si `ok` es `false`, el job no revocó un PAT, por ejemplo porque Multica no respondió. La fila queda y el próximo job la procesa otra vez.
+7. Borrá el Job: `kubectl -n <namespace> delete job cleanup-manual`.
+
+El job también borra los otros vínculos inválidos o sin uso durante 90 días, igual que en su horario.
+
+No consultes ni copies las columnas `pat_ciphertext` y `pat_id_ciphertext`.
+
+### 3. Multica
+
+1. En la web de Multica, un `owner` o `admin` de cada workspace saca al usuario de los miembros. En Multica `v0.14.3`, la API permite esa acción sólo a esos roles (`DELETE /api/workspaces/{id}/members/{memberId}`). La CLI de Multica no tiene un comando de baja.
+2. Las otras credenciales del usuario en Multica (sesión web, CLI, otros PAT) no dependen del MCP. En Multica `v0.14.3`, `/api/tokens` actúa sólo sobre los tokens del usuario autenticado: un admin no revoca con esa API los PAT de otro usuario. Sin membresía, esos PAT no tienen acceso a los workspaces.
+
+### Tiempos de corte
+
+| Situación | Qué corta | Cuándo |
+|---|---|---|
+| Baja sólo en el IdP externo, sin acción en Keycloak | Nada | Con `offline_access`: hasta 15 días desde el último login en Claude. Sin `offline_access`: hasta SSO Session Max. |
+| Paso 1: usuario deshabilitado en Keycloak | El refresh de Claude | Inmediato. |
+| Paso 1: usuario deshabilitado en Keycloak | El access token que ya tiene Claude | Cuando vence: vida del access token (recomendado: 5 min) + 30 s de tolerancia del MCP. |
+| Paso 2: vínculo `invalid` | El uso del PAT desde el MCP | Inmediato, en el próximo request. |
+| Paso 2: job de limpieza | El PAT en Multica | Cuando termina el job con `"ok":true`. |
+| Paso 3: membresía borrada | El acceso a ese workspace, con cualquier credencial del usuario | Inmediato. |
 
 ## Endpoints
 
