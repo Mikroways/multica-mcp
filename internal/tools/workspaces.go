@@ -17,21 +17,27 @@ type WorkspaceItem struct {
 	Slug string `json:"slug"`
 }
 
-// WorkspaceList is the structured output of listar_workspaces.
+// WorkspaceList is the structured output of listar_workspaces: one page.
 type WorkspaceList struct {
+	Page
 	Workspaces []WorkspaceItem `json:"workspaces"`
+}
+
+// ListWorkspacesInput is the input of listar_workspaces.
+type ListWorkspacesInput struct {
+	Pagina *int `json:"pagina,omitempty" jsonschema:"Número de página, desde 1. Por defecto 1. Cada página trae hasta 20."`
 }
 
 func registerWorkspaces(s *mcp.Server, h *handlers) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "listar_workspaces",
 		Title:       "Listar workspaces",
-		Description: "Lista tus workspaces de Multica. No cambia nada.",
+		Description: "Lista tus workspaces de Multica, hasta 20 por página. Para ver más, pedí la página siguiente. No cambia nada.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(true)},
 	}, h.listWorkspaces)
 }
 
-func (h *handlers) listWorkspaces(ctx context.Context, req *mcp.CallToolRequest, _ NoInput) (*mcp.CallToolResult, WorkspaceList, error) {
+func (h *handlers) listWorkspaces(ctx context.Context, req *mcp.CallToolRequest, in ListWorkspacesInput) (*mcp.CallToolResult, WorkspaceList, error) {
 	id, err := identity(req)
 	if err != nil {
 		return nil, WorkspaceList{}, err
@@ -46,10 +52,16 @@ func (h *handlers) listWorkspaces(ctx context.Context, req *mcp.CallToolRequest,
 		return failure(err), WorkspaceList{}, nil
 	}
 
-	out := WorkspaceList{Workspaces: make([]WorkspaceItem, 0, len(ws))}
-	for _, w := range ws {
-		out.Workspaces = append(out.Workspaces, WorkspaceItem{ID: w.ID, Name: w.Name, Slug: w.Slug})
+	// Multica v0.14.3 gives all the workspaces in one response: the server
+	// makes the pages.
+	pg := newPager(in.Pagina)
+	pg.total = len(ws)
+	if !pg.inRange() {
+		return &mcp.CallToolResult{Content: text(pg.outOfRange())},
+			WorkspaceList{Page: pg.out(0), Workspaces: []WorkspaceItem{}}, nil
 	}
+	lo, hi := pg.bounds()
+	out := WorkspaceList{Workspaces: make([]WorkspaceItem, 0, hi-lo)}
 	var b strings.Builder
 	switch len(ws) {
 	case 0:
@@ -59,15 +71,15 @@ func (h *handlers) listWorkspaces(ctx context.Context, req *mcp.CallToolRequest,
 	default:
 		fmt.Fprintf(&b, "Tenés %d workspaces.", len(ws))
 	}
+	b.WriteString(pg.title())
 	if len(ws) > 0 {
 		b.WriteString("\n" + untrustedHeader)
 	}
-	for i, w := range ws {
-		if i == maxItems {
-			fmt.Fprintf(&b, "\ny %d más.", len(ws)-maxItems)
-			break
-		}
+	for _, w := range ws[lo:hi] {
+		out.Workspaces = append(out.Workspaces, WorkspaceItem{ID: w.ID, Name: w.Name, Slug: w.Slug})
 		fmt.Fprintf(&b, "\n- %s (%s)", clean(w.Name), clean(w.Slug))
 	}
+	b.WriteString(pg.more(hi - lo))
+	out.Page = pg.out(hi - lo)
 	return &mcp.CallToolResult{Content: text(b.String())}, out, nil
 }

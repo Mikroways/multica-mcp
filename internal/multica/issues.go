@@ -41,6 +41,7 @@ type IssueFilter struct {
 	AssigneeID   string
 	ProjectID    string
 	Limit        int // 1 to 100
+	Offset       int // issues to skip; the order is stable (internal/handler/issue.go:1933-1940)
 }
 
 // Comment is the part of CommentResponse that the tools use.
@@ -176,6 +177,9 @@ func (c *Client) ListIssues(ctx context.Context, bearer, workspace string, f Iss
 	}
 	if f.Limit > 0 {
 		q.Set("limit", strconv.Itoa(f.Limit))
+	}
+	if f.Offset > 0 {
+		q.Set("offset", strconv.Itoa(f.Offset))
 	}
 	q.Set("sort", "updated_at")
 	q.Set("direction", "desc")

@@ -261,6 +261,33 @@ func TestContractIssues(t *testing.T) {
 		}
 	})
 
+	// The tools ask for one page with limit and offset, and use total.
+	t.Run("pages", func(t *testing.T) {
+		var made []string // the newest first, as the list
+		for i := range 3 {
+			is, err := c.CreateIssue(ctx, u.pat, u.ws, multica.NewIssue{Title: fmt.Sprintf("Contrato página %d", i), Status: "cancelled"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			made = append([]string{is.ID}, made...)
+		}
+		f := multica.IssueFilter{Statuses: []string{"cancelled"}, Limit: 2}
+		first, err := c.ListIssues(ctx, u.pat, u.ws, f)
+		if err != nil || first.Total != 3 || len(first.Issues) != 2 || first.Issues[0].ID != made[0] || first.Issues[1].ID != made[1] {
+			t.Fatalf("page 1: %+v %v", first, err)
+		}
+		f.Offset = 2
+		second, err := c.ListIssues(ctx, u.pat, u.ws, f)
+		if err != nil || second.Total != 3 || len(second.Issues) != 1 || second.Issues[0].ID != made[2] {
+			t.Fatalf("page 2: %+v %v", second, err)
+		}
+		f.Offset = 4
+		out, err := c.ListIssues(ctx, u.pat, u.ws, f)
+		if err != nil || out.Total != 3 || len(out.Issues) != 0 {
+			t.Fatalf("out of range: %+v %v", out, err)
+		}
+	})
+
 	t.Run("other workspace", func(t *testing.T) {
 		if _, err := c.ListIssues(ctx, u.pat, "00000000-0000-0000-0000-000000000000", multica.IssueFilter{}); multica.StatusOf(err) != 404 {
 			t.Fatalf("not a member: %v", err)

@@ -326,10 +326,17 @@ func (s *Server) listIssues(w http.ResponseWriter, r *http.Request, d *directory
 		match = append(match, issueJSON(is))
 	}
 	s.mu.Unlock()
+	// As Multica v0.14.3: limit 1 to 100 (100 by default), offset, and the
+	// total of the filter (internal/handler/issue.go:1638-1652, :1954).
 	total := len(match)
-	var limit int
+	limit, offset := 100, 0
 	_, _ = fmt.Sscan(q.Get("limit"), &limit)
-	if limit > 0 && len(match) > limit {
+	_, _ = fmt.Sscan(q.Get("offset"), &offset)
+	if limit < 1 || limit > 100 {
+		limit = 100
+	}
+	match = match[min(max(offset, 0), len(match)):]
+	if len(match) > limit {
 		match = match[:limit]
 	}
 	if match == nil {

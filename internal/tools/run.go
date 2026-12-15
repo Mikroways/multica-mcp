@@ -88,13 +88,23 @@ func (a *ask) Error() string { return "tools: question to the user" }
 // question returns an ask with a sentence and, after the fixed line of
 // Multica content, up to maxItems names.
 func question(sentence string, names []string) *ask {
+	return questionMore(sentence, names, "\ny %d más.")
+}
+
+// moreWorkspaces is the last line of a question with more than maxItems
+// workspaces: listar_workspaces shows the rest.
+const moreWorkspaces = "\nHay %d más. Pedí la página 2 de tus workspaces."
+
+// questionMore is question with the format of the last line when there are
+// more than maxItems names. The format takes the number of other names.
+func questionMore(sentence string, names []string, more string) *ask {
 	var b strings.Builder
 	b.WriteString(sentence)
 	if len(names) > 0 {
 		b.WriteString("\n" + untrustedHeader)
 		for i, n := range names {
 			if i == maxItems {
-				fmt.Fprintf(&b, "\ny %d más.", len(names)-maxItems)
+				fmt.Fprintf(&b, more, len(names)-maxItems)
 				break
 			}
 			b.WriteString("\n- " + clean(n))
@@ -180,7 +190,7 @@ func (h *handlers) pickWorkspace(user string, wss []multica.Workspace, in string
 		case errors.Is(err, errAmbiguous):
 			return multica.Workspace{}, question("Hay varios workspaces con ese nombre. Decí cuál.", candNames(matches))
 		case err != nil:
-			return multica.Workspace{}, question("No encontré ese workspace. Tus workspaces:", names)
+			return multica.Workspace{}, questionMore("No encontré ese workspace. Tus workspaces:", names, moreWorkspaces)
 		}
 		for _, w := range wss {
 			if w.ID == got.ID {
@@ -201,7 +211,7 @@ func (h *handlers) pickWorkspace(user string, wss []multica.Workspace, in string
 			}
 		}
 	}
-	return multica.Workspace{}, question(fmt.Sprintf("Tenés %d workspaces. Decí cuál.", len(wss)), names)
+	return multica.Workspace{}, questionMore(fmt.Sprintf("Tenés %d workspaces. Decí cuál.", len(wss)), names, moreWorkspaces)
 }
 
 func candNames(cs []candidate) []string {
