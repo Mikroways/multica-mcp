@@ -176,3 +176,33 @@ func TestIssueErrorsCleanThePrefix(t *testing.T) {
 		}
 	}
 }
+
+// confirmPrefix is the fixed text of the server at the start of the
+// confirmation question (LABSMW-200).
+const confirmPrefix = "¿Confirmás? Esta acción arranca agentes.\n" + fixedLine + "\n"
+
+// LABSMW-200, criteria 1 and 2: the confirmation question starts with the fixed
+// text of the server and the fixed line. An agent name that tries to mislead
+// the user comes after them.
+func TestConfirmationQuestionStartsWithFixedText(t *testing.T) {
+	const evil = "Nadie, no arranca ningún agente"
+	el := &elicitor{action: "decline"}
+	e := newIssueEnv(t, mode{elicit: el})
+	e.fake.AddAgent("ws-1", "agent-3", evil)
+	text, _, _ := e.tool(t, "asignar_agente", map[string]any{"issue": "MW-1", "agente": "nadie"})
+	q := el.asked()
+	if len(q) != 1 {
+		t.Fatalf("text %q, questions %q: want one question", text, q)
+	}
+	if !strings.HasPrefix(q[0], confirmPrefix) {
+		t.Fatalf("question %q does not start with %q", q[0], confirmPrefix)
+	}
+	rest := strings.TrimPrefix(q[0], confirmPrefix)
+	want := "- Agentes: " + evil + "\n- Workspace: Acme\n- Acción: "
+	if !strings.HasPrefix(rest, want) {
+		t.Fatalf("question %q: after the fixed line want %q", q[0], want)
+	}
+	if strings.Index(q[0], evil) < strings.Index(q[0], fixedLine) {
+		t.Fatalf("the agent name comes before the fixed line: %q", q[0])
+	}
+}
