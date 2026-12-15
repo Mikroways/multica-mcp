@@ -4,9 +4,9 @@
 
 # -- Fixed scale used when autoscaling is disabled.
 # Sessions of MCP Streamable HTTP live in memory. Keep one replica.
-# The local limits are per replica:
-#   - send-code: 1 per user every 60 s, and 4 per minute in total;
-#   - verify-code (confirmar_codigo): 3 per user per minute, and 15 per minute in total.
+# The local limits are per replica. send-code: 1 per user every 60 s, and 4
+# per minute in total. verify-code (`confirmar_codigo`): 3 per user per
+# minute, and 15 per minute in total.
 # Multica limits send-code to 5 and verify-code to 20 per minute per IP, and
 # all the replicas share the IP. With more than one replica, the global
 # limits stop working: N replicas allow N times the global limit.
@@ -66,6 +66,7 @@ containers:
     env: {}
 
     # -- Container configuration using Configmap and / or Secret
+    # @default -- See `config.env`
     config:
       # @schema
       # additionalProperties: true
@@ -91,41 +92,50 @@ containers:
       # check `extraEnv` and `extraEnvFrom`.
       # @default -- See values.yaml
       env:
-        # Public URL of the MCP endpoint. Required. It must start with
+        # -- Public URL of the MCP endpoint. Required. It must start with
         # https:// and end in /mcp.
         MCP_RESOURCE_URL: ""
-        # Issuer of the authorization server (the realm of Keycloak), for
+        # -- Issuer of the authorization server (the realm of Keycloak), for
         # example https://idp.example.com/realms/acme. Required.
         OIDC_ISSUER: ""
-        # Default: <issuer>/protocol/openid-connect/certs
+        # -- JWKS URL of the issuer. Empty: `<issuer>/protocol/openid-connect/certs`.
         OIDC_JWKS_URL: ""
+        # -- Audience (`aud`) that the access token must have.
         OIDC_AUDIENCE: multica-mcp
-        # Client IDs (azp) allowed, separated by commas. Must be different
+        # -- Client IDs (`azp`) allowed, separated by commas. Must be different
         # from the audience.
         OIDC_ALLOWED_AZP: multica-mcp-claude
+        # -- Signature algorithms allowed for the access token, separated by
+        # commas. The server does not accept `none` or `HS*`.
         OIDC_ALLOWED_ALGS: RS256
+        # -- `scopes_supported` of the protected resource metadata, separated
+        # by commas.
         MCP_SCOPES_SUPPORTED: openid,email,multica-mcp
+        # -- Log level: debug, info, warn or error.
         LOG_LEVEL: info
+        # -- Maximum time of an MCP session without use.
         MCP_SESSION_TIMEOUT: 30m
-        # Confirmation before an action that starts an agent. The server asks
+        # -- Confirmation before an action that starts an agent. The server asks
         # with MCP elicitation when the Claude client supports it. This is the
-        # mode for clients without elicitation:
-        #   off:    the actions that start agents do not run (default).
-        #   signed: preview and a signed `confirmacion` of one use. The model can
-        #           confirm without the user. Text of Multica (a description or a
-        #           comment by any member or agent) can tell the model to call the
-        #           tool again with the `confirmacion` it got: then an agent starts
-        #           another agent and no person confirms. Turn it on only with a
-        #           written decision of the project owner that accepts this risk.
+        # mode for clients without elicitation.
+        # `off`: the actions that start agents do not run (default).
+        # `signed`: preview and a signed `confirmacion` of one use. The model can
+        # confirm without the user. Text of Multica (a description or a
+        # comment by any member or agent) can tell the model to call the
+        # tool again with the `confirmacion` it got: then an agent starts
+        # another agent and no person confirms. Turn it on only with a
+        # written decision of the project owner that accepts this risk.
         # The server fails at start with any other value.
         MCP_CONFIRMATION_FALLBACK: "off"
-        # Multica API, for example https://api-multica.example.com. The server
+        # -- Multica API, for example https://api-multica.example.com. The server
         # calls it with the PAT of each user. Required.
         MULTICA_API_URL: ""
-        # Do not change: the chart mounts the keys (keys) in this path.
+        # -- Do not change: the chart mounts the keys (`keys`) in this path.
         # PGSSLMODE and PGSSLROOTCERT are not here: the chart sets them from
-        # database.tls.mode, and fails if they are set here.
+        # `database.tls.mode`, and fails if they are set here.
         MCP_KEYS_DIR: /etc/multica-mcp/keys
+        # -- Store of the server: `postgres`. `sqlite` is only for development:
+        # the chart has no volume for it.
         STORE_DRIVER: postgres
 
       # @schema
@@ -356,8 +366,7 @@ httpRoute:
   # for `port:` which is an integer
   parentRefs: []
 
-  # Allows gotpl expressions.
-  # -- Array of strings, specifying hostnames
+  # -- Array of strings, specifying hostnames. Allows gotpl expressions.
   hostnames: []
 
   # -- Array of objects, specifying `matches:` and `filters:`. Each one is an
@@ -382,9 +391,13 @@ autoscaling:
   # -- Not supported: the MCP sessions live in memory. The chart fails if it is
   # true.
   enabled: false
+  # -- Not used: autoscaling is not supported.
   minReplicas: 1
+  # -- Not used: autoscaling is not supported.
   maxReplicas: 1
+  # -- Not used: autoscaling is not supported.
   targetCPUUtilizationPercentage: 80
+  # -- Not used: autoscaling is not supported.
   targetMemoryUtilizationPercentage: 80
 
 # @ignored
@@ -399,8 +412,8 @@ affinity: {}
 # -- Array of extra volumes to be added to the pod. Each element can use fields
 # as explained by `kubectl explain pod.spec.volumes`. It is rendered with tpl
 # (change made to the starter).
-# Default: the Secret of the keys and the ConfigMap with the CA bundle of RDS.
 # If you change this list, change `cronjobs.cleanup.extraVolumes` too.
+# @default -- The Secret of the keys (`keys`) and the ConfigMap with the CA bundle of RDS (`db-ca`). See values.yaml
 extraVolumes: &volumes
   # The keys are files, never environment variables.
   # Mode 0444: without fsGroup the files belong to root:root, and the image
@@ -449,6 +462,7 @@ extraDeployments: {}
 cronjobs:
   # -- Removes invalid links and links not used for 90 days, and revokes their
   # PATs in Multica. Use `suspend: true` to stop it.
+  # @default -- Every day at 03:17, with the image, the ConfigMap, the database and the keys of the server. See values.yaml
   cleanup:
     schedule: "17 3 * * *"
     suspend: false
@@ -487,9 +501,9 @@ cronjobs:
         extraVolumeMounts: *volumeMounts
     extraVolumes: *volumes
 
-# ---------------------------------------------------------------------------
+# ===========================================================================
 # Keys of multica-mcp. They are not part of the starter.
-# ---------------------------------------------------------------------------
+# ===========================================================================
 
 # Keys of the server. They go in a Secret of their own,
 # separate from the database credentials, mounted as files.
@@ -501,9 +515,12 @@ keys:
   existingSecret: ""
   # -- Or create the Secret from these values (helmfile + SOPS: never in clear in git).
   create: false
-  # -- JSON: {"active":"<id>","keys":{"<id>":"<base64 of 32 bytes>"}}
+  # -- Encryption keys of the Multica PATs, with `create`. JSON:
+  # `{"active":"<id>","keys":{"<id>":"<base64 of 32 bytes>"}}`
   encryptionKeys: ""
+  # -- HMAC key of the confirmations, with `create`. Base64 of 32 bytes.
   confirmationHMACKey: ""
+  # -- HMAC key of the emails, with `create`. Base64 of 32 bytes.
   emailHMACKey: ""
 
 # External Postgres (RDS) with db-operator. The chart has no Postgres of its own.
@@ -513,11 +530,15 @@ database:
     create: false
     # -- Name of the DbInstance (RDS) of db-operator. Required with create.
     instance: ""
+    # -- Value of `deletionProtected` in the Database resource of db-operator.
     deletionProtected: true
+    # -- Value of `cleanup` in the Database resource of db-operator.
     cleanup: false
   # -- Secret and ConfigMap with the credentials, in the format of db-operator.
   # Default with dbOperator.create: <fullname>-db-credentials.
   secretName: ""
+  # -- ConfigMap with the host and port, in the format of db-operator.
+  # Default with dbOperator.create: <fullname>-db-credentials.
   configMapName: ""
   # -- Keys inside the Secret and the ConfigMap.
   keys:
@@ -528,35 +549,38 @@ database:
     port: DB_PORT
   # -- If set, the host and port are these values, not the ConfigMap.
   host: ""
+  # -- See `database.host`.
   port: ""
   # TLS of the connection to Postgres.
   tls:
     # -- PGSSLMODE of the server and of the cleanup job: verify-full or require.
-    #   verify-full: the server verifies the certificate and the host name of
-    #                Postgres. It needs caConfigMap.
-    #   require:     the connection is encrypted, but the server does not verify
-    #                the certificate of Postgres. The chart does not mount the CA
-    #                bundle. See channelBinding.
+    # `verify-full`: the server verifies the certificate and the host name of
+    # Postgres. It needs caConfigMap.
+    # `require`: the connection is encrypted, but the server does not verify
+    # the certificate of Postgres. The chart does not mount the CA
+    # bundle. See channelBinding.
     # The chart fails with another mode.
     mode: verify-full
     # -- PGCHANNELBINDING with mode require: require or disable. Not used with
     # verify-full.
-    #   require: SCRAM authentication is tied to the TLS certificate that the
-    #            server sent, so a host on the network path cannot act as the
-    #            database. It needs Postgres 11 or later and a password stored
-    #            as SCRAM-SHA-256. If not, the server does not start.
-    #   disable: a host on the network path can act as the database. The
-    #            server logs a warning at start.
+    # `require`: SCRAM authentication is tied to the TLS certificate that the
+    # server sent, so a host on the network path cannot act as the
+    # database. It needs Postgres 11 or later and a password stored
+    # as SCRAM-SHA-256. If not, the server does not start.
+    # `disable`: a host on the network path can act as the database. The
+    # server logs a warning at start.
     channelBinding: require
     # -- ConfigMap with the CA bundle of RDS (for example global-bundle.pem from
     # https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem).
     # Required with mode verify-full.
     caConfigMap: ""
+    # -- Key of the CA bundle in `caConfigMap`.
     caKey: global-bundle.pem
 
 # NetworkPolicy. Check that the CNI of the cluster applies
 # NetworkPolicy, also for egress, before you enable it.
 networkPolicy:
+  # -- Create the NetworkPolicy of the server and of the cleanup job.
   enabled: false
   # -- Namespaces that can reach the public port (8080): the ingress controller.
   ingressFrom:
@@ -583,6 +607,10 @@ networkPolicy:
 
 metrics:
   serviceMonitor:
+    # -- Create a ServiceMonitor (Prometheus Operator) for `/metrics` on the
+    # internal port.
     enabled: false
+    # -- Scrape interval.
     interval: 30s
+    # -- Extra labels of the ServiceMonitor, for the selector of Prometheus.
     labels: {}

@@ -25,6 +25,9 @@ env:
   HADOLINT_SHA256: a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244
   HELM_UNITTEST_VERSION: 1.3.0
   HELM_UNITTEST_SHA256: 086174ce86e866266a70d1144764a8eac7dc04b9825141df09df0900773b040a
+  # Same version as .tool-versions.
+  HELM_DOCS_VERSION: 1.15.1
+  HELM_DOCS_SHA256: cf91a800baa3da3443ffb0842317b0f9d2ecffb2deb598ddefd2bc53cd634b88
   TRIVY_VERSION: 0.77.0
   TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
 
@@ -46,6 +49,20 @@ jobs:
         with:
           version-file: .tool-versions
           checksum-policy: required
+      # Fails if charts/*/README.md is not the output of helm-docs. The binary
+      # goes to RUNNER_TEMP: the check sees only the files of the repo.
+      - name: helm-docs
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/helm-docs.tar.gz" "https://github.com/norwoodj/helm-docs/releases/download/v${HELM_DOCS_VERSION}/helm-docs_${HELM_DOCS_VERSION}_Linux_x86_64.tar.gz"
+          echo "${HELM_DOCS_SHA256}  $RUNNER_TEMP/helm-docs.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/helm-docs.tar.gz" -C "$RUNNER_TEMP" helm-docs
+          "$RUNNER_TEMP/helm-docs" --chart-search-root charts
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --porcelain
+            git --no-pager diff
+            echo "::error::The README of the chart is not the output of helm-docs ${HELM_DOCS_VERSION}. Run 'helm-docs --chart-search-root charts' and commit the result."
+            exit 1
+          fi
       - name: gofmt
         run: test -z "$(gofmt -l .)"
       - name: go vet
