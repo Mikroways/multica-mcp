@@ -215,7 +215,7 @@ Con `MCP_CONFIRMATION_FALLBACK=signed`, un cliente sin pregunta en pantalla reci
 
 El chart está en `charts/multica-mcp`. Cada valor tiene su comentario en `charts/multica-mcp/values.yaml`. El servidor está en `containers.app` y el job de limpieza en `cronjobs.cleanup`.
 
-La configuración de cada despliegue (los values del repo GitOps) y los runbooks de operación (logs, estado de los pods y rollback) están en un repositorio privado de la organización. Este repo es público y no los tiene. Ver [Excepciones al marco de contenedores](#excepciones-al-marco-de-contenedores).
+La configuración de cada despliegue (los values del repo GitOps) y los runbooks de operación (logs, estado de los pods y rollback) están en un repositorio privado de la organización. Este repo es público y no los tiene. Pedilos a quien mantiene el despliegue. Ver [Excepciones al marco de contenedores](#excepciones-al-marco-de-contenedores).
 
 ### Valores obligatorios
 
@@ -275,12 +275,16 @@ El MCP usa Postgres con TLS. `database.tls.mode` define `PGSSLMODE` del servidor
 
 #### Migraciones
 
-El MCP aplica las migraciones de la base al arrancar. El chart no tiene un Job de migración con hook de Helm. Lo mismo hacen `multica-mcp rekey` y `multica-mcp cleanup`.
+El MCP aplica las migraciones de la base al arrancar. El chart no tiene un Job de migración con hook de Helm. `multica-mcp rekey` y `multica-mcp cleanup` también aplican las migraciones al arrancar.
+
+Con una sola réplica, dos procesos pueden arrancar al mismo tiempo: el pod nuevo de un rolling update y el CronJob `cleanup`, o un `rekey` o `cleanup` manual.
 
 - Todas las migraciones pendientes corren en una sola transacción. Si una falla, ninguna queda aplicada y el MCP no arranca.
-- En Postgres, la transacción toma un advisory lock (`pg_advisory_xact_lock`) antes de leer `schema_migrations`. Si varios pods arrancan al mismo tiempo, sólo uno migra. Los demás esperan el lock y después no encuentran migraciones pendientes.
+- En Postgres, la transacción toma un advisory lock (`pg_advisory_xact_lock`) antes de leer `schema_migrations`. Si varios procesos arrancan al mismo tiempo, sólo uno migra. Los demás esperan el lock y después no encuentran migraciones pendientes.
 - La transacción es `READ COMMITTED`, también si la base tiene otro nivel por defecto.
 - Volver a arrancar sobre una base migrada no cambia nada.
+
+Si una migración falla, el proceso termina con código 1. El pod no queda `Ready` y Kubernetes lo reinicia (`CrashLoopBackOff`). La salida de error del contenedor tiene la línea `multica-mcp: store: migration <N>: ...`, o `multica-mcp: store: migrate ...` si falla el lock o la lectura de `schema_migrations`.
 
 Durante un rolling update, el pod viejo sigue con el esquema nuevo hasta que termina. Por eso, una migración nueva tiene que ser compatible con la versión anterior del MCP: agregar tablas o columnas con valor por defecto, y borrar o renombrar en una versión siguiente.
 
@@ -571,16 +575,16 @@ Las versiones publicadas están en `ghcr.io/mikroways/multica-mcp` y el chart en
 
 Antes del push, el job de publicación escanea la imagen con `trivy`. Si hay una vulnerabilidad HIGH o CRITICAL con versión corregida, el job falla y no publica la imagen ni el chart. Un pull request aplica la misma regla.
 
-La imagen no tiene firma de `cosign`. El cluster de destino no verifica firmas con Kyverno (decisión del 2026-12-11).
+La imagen no tiene firma de `cosign`. No hay firma que verificar. Si tu cluster verifica imágenes con Kyverno, excluí esta imagen de esa política.
 
 El inventario de las imágenes publicadas, con el digest y el resultado del último scan de `trivy`, está en [`docs/images.md`](docs/images.md).
 
 ## Excepciones al marco de contenedores
 
-El repo sigue el marco técnico de contenedores, Helm y desarrollo de Mikroways, con estas excepciones. El responsable del proyecto las aprueba al aprobar el pull request que las agrega o las cambia:
+El repo sigue el marco técnico de contenedores, Helm y desarrollo de Mikroways, con estas excepciones:
 
 | Criterio | Qué pide el marco | Excepción |
 |---|---|---|
 | O1, O2 | Runbook con logs, estado de los pods y rollback. | Los runbooks están en un repositorio privado de la organización. Este repo es público. |
-| R3 | Referencia al repo GitOps. | El repo GitOps es privado. Este README no lo nombra. Ver [Desplegar con Helm](#desplegar-con-helm). |
+| R3 | Referencia al repo GitOps. | El repo GitOps es privado. |
 | H8 | Migraciones en un Job con hook `post-install,post-upgrade`. | El MCP migra al arrancar, con un advisory lock y una sola transacción. Ver [Migraciones](#migraciones). |
