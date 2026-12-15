@@ -215,7 +215,7 @@ Con `MCP_CONFIRMATION_FALLBACK=signed`, un cliente sin pregunta en pantalla reci
 
 El chart está en `charts/multica-mcp`. Cada valor tiene su comentario en `charts/multica-mcp/values.yaml`. El servidor está en `containers.app` y el job de limpieza en `cronjobs.cleanup`.
 
-La configuración de cada despliegue (los values del repo GitOps) y los runbooks de operación (logs, estado de los pods y rollback) están en un repositorio privado de la organización. Este repo es público y no los tiene. Pedilos a quien mantiene el despliegue. Ver [Excepciones al marco de contenedores](#excepciones-al-marco-de-contenedores).
+La configuración de cada despliegue (los values del repo GitOps) está en un repositorio privado de la organización. Este repo es público y no la tiene. Pedila a quien mantiene el despliegue. Para ver los logs, ver el estado de los pods y hacer rollback, leé [Operación](#operación).
 
 ### Valores obligatorios
 
@@ -319,6 +319,49 @@ Recomendado: configurá `MULTICA_API_URL` con el Service interno de Multica en e
 Multica limita `send-code` y `verify-code` por IP de origen. Si el egress del cluster es compartido, otros sistemas de esa IP usan los mismos límites. Si Multica responde `429`, el usuario recibe "Probá de nuevo en un minuto.".
 
 Si los usuarios reciben ese mensaje muchas veces, pedí al administrador de Multica un límite más alto para las IP de salida del cluster.
+
+## Operación
+
+En los comandos, reemplazá `<namespace>` por el namespace del MCP y `<release>` por el nombre del release de Helm. El Deployment se llama `<release>-multica-mcp`. Si el nombre del release ya tiene `multica-mcp`, el Deployment se llama `<release>`. Con `fullnameOverride`, el Deployment usa ese valor.
+
+### Estado de los pods
+
+```bash
+kubectl -n <namespace> get deployments,pods -l app.kubernetes.io/instance=<release>
+```
+
+- El pod del servidor está `Running` y `READY` es `1/1`.
+- Los pods del job de limpieza (`cronjobs.cleanup`) terminan en `Completed`.
+- Un pod en `CrashLoopBackOff` no arranca. Leé sus logs ([Leer los logs](#leer-los-logs)).
+
+### Leer los logs
+
+```bash
+kubectl -n <namespace> logs deployment/<release>-multica-mcp -c app --tail=200
+```
+
+- Si el pod se reinició, agregá `--previous` para leer los logs del arranque que falló.
+- El formato de los logs está en [Logs](#logs). Un error al arrancar (por ejemplo, una migración) va a la salida de error, con el prefijo `multica-mcp:`.
+
+### Rollback
+
+1. Buscá la revisión anterior:
+
+   ```bash
+   helm -n <namespace> history <release>
+   ```
+
+2. Volvé a esa revisión:
+
+   ```bash
+   helm -n <namespace> rollback <release> <revisión>
+   ```
+
+3. Verificá el estado de los pods (sección [Estado de los pods](#estado-de-los-pods)).
+
+Si un controlador GitOps aplica el chart, `helm rollback` no alcanza: el controlador vuelve a aplicar la versión del repo GitOps. En ese caso, volvé a la versión anterior en los values del repo GitOps.
+
+El rollback no revierte las migraciones de la base. La versión anterior funciona con el esquema nuevo: ver [Migraciones](#migraciones).
 
 ## Dar de baja a un usuario
 
@@ -585,6 +628,5 @@ El repo sigue el marco técnico de contenedores, Helm y desarrollo de Mikroways,
 
 | Criterio | Qué pide el marco | Excepción |
 |---|---|---|
-| O1, O2 | Runbook con logs, estado de los pods y rollback. | Los runbooks están en un repositorio privado de la organización. Este repo es público. |
 | R3 | Referencia al repo GitOps. | El repo GitOps es privado. |
 | H8 | Migraciones en un Job con hook `post-install,post-upgrade`. | El MCP migra al arrancar, con un advisory lock y una sola transacción. Ver [Migraciones](#migraciones). |
