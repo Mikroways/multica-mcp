@@ -196,13 +196,39 @@ jobs:
           # Only the exact version: tags are immutable for GitOps. No "latest".
           tags: type=raw,value=${{ steps.version.outputs.version }}
           flavor: latest=false
-      - name: Build and push the image
+      # The image is built and scanned before the push. The push step builds
+      # again with the cache of this build. The base images are pinned by
+      # digest and the Go modules by go.sum, so the pushed image has the
+      # packages that trivy scanned.
+      - name: Build the image (without pushing)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          push: false
+          load: true
+          no-cache: true
+          build-args: VERSION=${{ steps.version.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+      - name: Install trivy
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/trivy.tar.gz" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  $RUNNER_TEMP/trivy.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP" trivy
+      # Same rule as the build of the pull requests: a HIGH or CRITICAL
+      # vulnerability with a fix fails the job, and nothing is published.
+      - name: trivy image
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          "$RUNNER_TEMP/trivy" image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --no-progress "${IMAGE}:${VERSION}"
+      - name: Push the image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64
           push: true
-          no-cache: true
           build-args: VERSION=${{ steps.version.outputs.version }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
