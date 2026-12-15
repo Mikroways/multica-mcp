@@ -25,7 +25,7 @@ func TestCleanRemovesFormatCharacters(t *testing.T) {
 // LABSMW-195: "aviso" is the first key of every structured output with text of
 // Multica, so a client that shows the JSON shows the fixed line first.
 func TestAvisoIsTheFirstKey(t *testing.T) {
-	for _, v := range []any{WorkspaceList{}, IssueListOutput{}, IssueOutput{}, StatusOutput{}, WriteOutput{}} {
+	for _, v := range []any{WorkspaceList{}, IssueListOutput{}, IssueOutput{}, StatusOutput{}, WriteOutput{}, SearchOutput{}} {
 		b, err := json.Marshal(v)
 		if err != nil {
 			t.Fatal(err)

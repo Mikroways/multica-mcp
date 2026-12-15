@@ -44,6 +44,7 @@ func TestMulticaTextComesAfterTheFixedLine(t *testing.T) {
 	}{
 		{"listar_workspaces", "listar_workspaces", map[string]any{}},
 		{"listar_issues", "listar_issues", map[string]any{}},
+		{"buscar_issues", "buscar_issues", map[string]any{"texto": "Login"}},
 		{"ver_issue", "ver_issue", map[string]any{"issue": "MW-1"}},
 		{"ver_estado/issue", "ver_estado", map[string]any{"issue": "MW-2"}},
 		{"ver_estado/workspace", "ver_estado", map[string]any{}},
@@ -78,6 +79,7 @@ func TestStructuredOutputIsMarked(t *testing.T) {
 	}{
 		{"listar_workspaces", "listar_workspaces", map[string]any{}},
 		{"listar_issues", "listar_issues", map[string]any{}},
+		{"buscar_issues", "buscar_issues", map[string]any{"texto": "Login"}},
 		{"ver_issue", "ver_issue", map[string]any{"issue": "MW-1"}},
 		{"ver_estado/issue", "ver_estado", map[string]any{"issue": "MW-2"}},
 		{"ver_estado/workspace", "ver_estado", map[string]any{}},
@@ -142,6 +144,11 @@ func TestStructuredOutputIsClean(t *testing.T) {
 	item := st["issues"].([]any)[0].(map[string]any)
 	oneLine(t, "identificador", item["identificador"])
 	oneLine(t, "titulo", item["titulo"])
+	oneLine(t, "estado", item["estado"])
+
+	_, _, st = e.tool(t, "buscar_issues", map[string]any{"texto": "Login", "incluir_cerrados": true})
+	item = st["issues"].([]any)[0].(map[string]any)
+	oneLine(t, "identificador", item["identificador"])
 	oneLine(t, "estado", item["estado"])
 
 	_, _, st = e.tool(t, "ver_issue", map[string]any{"issue": is.ID})
