@@ -19,18 +19,6 @@ type Identity struct {
 // The MCP SDK uses it to bind a session to one user.
 func UserID(iss, sub string) string { return iss + "|" + sub }
 
-// DisplayName returns the name to show to the user.
-func (id Identity) DisplayName() string {
-	switch {
-	case id.Name != "":
-		return id.Name
-	case id.PreferredUsername != "":
-		return id.PreferredUsername
-	default:
-		return "usuario"
-	}
-}
-
 // IdentityFromTokenInfo returns the Identity that the Verifier put in ti.
 func IdentityFromTokenInfo(ti *auth.TokenInfo) (Identity, bool) {
 	if ti == nil || ti.Extra == nil {
