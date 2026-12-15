@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"unicode"
@@ -18,5 +19,27 @@ func TestCleanRemovesFormatCharacters(t *testing.T) {
 	}
 	if !strings.HasPrefix(got, "Revisor odagerf") {
 		t.Fatalf("clean(%q) = %q", in, got)
+	}
+}
+
+// LABSMW-195: "aviso" is the first key of every structured output with text of
+// Multica, so a client that shows the JSON shows the fixed line first.
+func TestAvisoIsTheFirstKey(t *testing.T) {
+	for _, v := range []any{WorkspaceList{}, IssueListOutput{}, IssueOutput{}, StatusOutput{}, WriteOutput{}} {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(string(b), `{"aviso":`) {
+			t.Errorf("%T: %s", v, b)
+		}
+	}
+}
+
+// oneLine does not cut: the client sends a name or a slug back to a tool.
+func TestOneLineDoesNotCut(t *testing.T) {
+	in := strings.Repeat("a", 200) + "‮\nb"
+	if got := oneLine(in); got != strings.Repeat("a", 200)+" b" {
+		t.Fatalf("oneLine(%q) = %q", in, got)
 	}
 }
