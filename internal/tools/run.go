@@ -92,6 +92,12 @@ func question(sentence string, names []string) *ask {
 	return questionMore(sentence, names, "\ny %d más.")
 }
 
+// questionWith returns an ask with a sentence of the server and, after the
+// fixed line of Multica content, one value of Multica: "label: value.".
+func questionWith(sentence, label, value string) *ask {
+	return &ask{res: plain(sentence + "\n" + untrustedHeader + "\n" + label + ": " + clean(value) + ".")}
+}
+
 // moreWorkspaces is the last line of a question with more than maxItems
 // workspaces: listar_workspaces shows the rest.
 const moreWorkspaces = "\nHay %d más. Pedí la página 2 de tus workspaces."
@@ -404,20 +410,17 @@ func (c *call) resolveProject(ctx context.Context, in string) (candidate, error)
 func (c *call) getIssue(ctx context.Context, in string) (multica.Issue, error) {
 	ref, ok := issueRef(in, c.ws.IssuePrefix)
 	if !ok {
-		return multica.Issue{}, question("No entendí el issue. Decilo como "+exampleRef(c.ws.IssuePrefix)+".", nil)
+		if c.ws.IssuePrefix == "" {
+			return multica.Issue{}, question("No entendí el issue. Decilo como PREFIJO-123.", nil)
+		}
+		return multica.Issue{}, questionWith("No entendí el issue. Decilo como en este ejemplo.", "Ejemplo", c.ws.IssuePrefix+"-123")
 	}
 	is, err := c.api.GetIssue(ctx, c.pat, c.ws.ID, ref)
 	if multica.StatusOf(err) == 404 {
-		return multica.Issue{}, question("No encontré el issue "+ref+" en este workspace.", nil)
+		// ref can carry the issue prefix of the workspace: text of Multica.
+		return multica.Issue{}, questionWith("No encontré ese issue en este workspace.", "Issue", ref)
 	}
 	return is, err
-}
-
-func exampleRef(prefix string) string {
-	if prefix == "" {
-		return "PREFIJO-123"
-	}
-	return clean(prefix) + "-123"
 }
 
 // inputSchema returns the input schema of In. Without the signed mode it removes

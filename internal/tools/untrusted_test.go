@@ -53,6 +53,9 @@ func TestMulticaTextComesAfterTheFixedLine(t *testing.T) {
 		{"comentar_issue/sin agente", "comentar_issue", map[string]any{"issue": "MW-1", "texto": "Listo"}},
 		{"comentar_issue/con agente", "comentar_issue", map[string]any{"issue": "MW-2", "texto": "¿Cómo va?"}},
 		{"asignar_agente", "asignar_agente", map[string]any{"issue": "MW-1", "agente": "revisor"}},
+		// Errors: the issue prefix of the workspace is text of Multica.
+		{"ver_issue/no entendí", "ver_issue", map[string]any{"issue": "no es un issue"}},
+		{"ver_issue/no encontré", "ver_issue", map[string]any{"issue": "99"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -154,4 +157,20 @@ func TestStructuredOutputIsClean(t *testing.T) {
 	_, _, st = e.tool(t, "ver_issue", map[string]any{"issue": is.ID})
 	oneLine(t, "identificador", st["identificador"])
 	oneLine(t, "estado", st["estado"])
+}
+
+// The issue prefix in an error is clean: a format character of the prefix
+// does not reach the model.
+func TestIssueErrorsCleanThePrefix(t *testing.T) {
+	cs, le := connectEnv(t, nil, nil)
+	le.Fake.AddUser(oauthtest.Email, multicatest.Workspace{ID: "ws-1", Name: "Acme", Slug: "acme", IssuePrefix: "MW\u202e"})
+	linkAccount(t, cs, le.Fake)
+	e := &env{cs: cs, fake: le.Fake}
+	for _, issue := range []string{"no es un issue", "99"} {
+		text, _, _ := e.tool(t, "ver_issue", map[string]any{"issue": issue})
+		oneLine(t, "text of "+issue, strings.ReplaceAll(text, "\n", " "))
+		if line, mw := strings.Index(text, fixedLine), strings.Index(text, "MW"); line < 0 || mw < line {
+			t.Errorf("the prefix is not after the fixed line: %q", text)
+		}
+	}
 }

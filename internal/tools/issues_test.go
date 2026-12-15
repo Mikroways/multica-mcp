@@ -427,9 +427,9 @@ func TestViewIssueMarksMulticaText(t *testing.T) {
 		t.Fatalf("out %v", st)
 	}
 	text, _, _ = e.tool(t, "ver_issue", map[string]any{"issue": "MW-99"})
-	contains(t, text, "No encontré el issue MW-99")
+	contains(t, text, "No encontré ese issue en este workspace.\n"+fixedLine+"\nIssue: MW-99.")
 	text, _, _ = e.tool(t, "ver_issue", map[string]any{"issue": "../../api/tokens"})
-	contains(t, text, "No entendí el issue")
+	contains(t, text, "No entendí el issue. Decilo como en este ejemplo.\n"+fixedLine+"\nEjemplo: MW-123.")
 }
 
 func TestViewStatus(t *testing.T) {
