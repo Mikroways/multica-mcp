@@ -575,7 +575,7 @@ Las versiones publicadas están en `ghcr.io/mikroways/multica-mcp` y el chart en
 
 Antes del push, el job de publicación escanea la imagen con `trivy`. Si hay una vulnerabilidad HIGH o CRITICAL con versión corregida, el job falla y no publica la imagen ni el chart. Un pull request aplica la misma regla.
 
-La imagen no tiene firma de `cosign`. No hay firma que verificar. Si tu cluster verifica imágenes con Kyverno, excluí esta imagen de esa política.
+El cluster donde se despliega este MCP no verifica firmas con Kyverno. La imagen no tiene firma de `cosign`. No hay firma que verificar. Si tu cluster verifica imágenes con Kyverno, excluí esta imagen de esa política.
 
 El inventario de las imágenes publicadas, con el digest y el resultado del último scan de `trivy`, está en [`docs/images.md`](docs/images.md).
 
