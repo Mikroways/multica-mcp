@@ -1,0 +1,131 @@
+# Scans the last published image with trivy every week. The report is an
+# artifact of the run. docs/images.md explains how to read it.
+# This workflow does not commit, push or publish: it only reads the public
+# image of ghcr.io and the repository.
+name: image-scan
+
+on:
+  schedule:
+    - cron: "23 6 * * 1" # Monday 06:23 UTC
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag to scan (for example 0.4.0). Empty: the last published version."
+        required: false
+        default: ""
+  # A change to this workflow runs it in the pull request.
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/image-scan.yml
+
+permissions: {}
+
+env:
+  IMAGE: ghcr.io/mikroways/multica-mcp
+  REGISTRY_REPOSITORY: mikroways/multica-mcp
+  # Same version and SHA-256 as build-and-publish.yml.
+  TRIVY_VERSION: 0.77.0
+  TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+
+jobs:
+  scan:
+    name: Scan the last published image
+    # The weekly scan runs only in the organization repo, not in forks.
+    if: github.event_name != 'schedule' || github.repository == 'Mikroways/multica-mcp'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read # checkout of the tag, to read the base image
+    steps:
+      # The image is public: an anonymous pull token lists the tags.
+      # Only a version without pre-release is "published".
+      - name: Find the tag to scan
+        id: tag
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          if [ -n "$INPUT_TAG" ]; then
+            tag="$INPUT_TAG"
+          else
+            token="$(curl -fsS "https://ghcr.io/token?scope=repository:${REGISTRY_REPOSITORY}:pull" | jq -r .token)"
+            echo "::add-mask::$token"
+            tag="$(curl -fsS -H "Authorization: Bearer $token" "https://ghcr.io/v2/${REGISTRY_REPOSITORY}/tags/list?n=1000" \
+              | jq -r '.tags[]' \
+              | grep -E '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' \
+              | sort -V | tail -n 1)"
+          fi
+          if ! [[ "$tag" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::No valid image tag to scan: '$tag'"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: v${{ steps.tag.outputs.tag }}
+      - name: Install trivy
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/trivy.tar.gz" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  $RUNNER_TEMP/trivy.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP" trivy
+      # All the severities go to the report. The job fails later, after the
+      # upload of the report.
+      - name: trivy image
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/report"
+          "$RUNNER_TEMP/trivy" image --no-progress --format json \
+            --output "$RUNNER_TEMP/report/trivy-${TAG}.json" "${IMAGE}:${TAG}"
+          "$RUNNER_TEMP/trivy" convert --format table --scanners vuln \
+            --output "$RUNNER_TEMP/report/trivy-${TAG}.txt" "$RUNNER_TEMP/report/trivy-${TAG}.json"
+      - name: Summary
+        id: summary
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          report="$RUNNER_TEMP/report/trivy-${TAG}.json"
+          digest="$(jq -r '.Metadata.RepoDigests[0] // "" | sub("^.*@"; "")' "$report")"
+          scanned_at="$(jq -r '.CreatedAt' "$report")"
+          high="$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "HIGH")] | length' "$report")"
+          critical="$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL")] | length' "$report")"
+          fixable="$(jq '[.Results[]?.Vulnerabilities[]? | select((.Severity == "HIGH" or .Severity == "CRITICAL") and ((.FixedVersion // "") != ""))] | length' "$report")"
+          echo "fixable=$fixable" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Scan of ${IMAGE}:${TAG}"
+            echo
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Image | \`${IMAGE}\` |"
+            echo "| Tag | \`${TAG}\` |"
+            echo "| Digest | \`${digest}\` |"
+            echo "| Scan date | ${scanned_at} |"
+            echo "| trivy | ${TRIVY_VERSION} |"
+            echo "| HIGH | ${high} |"
+            echo "| CRITICAL | ${critical} |"
+            echo "| HIGH or CRITICAL with a fix | ${fixable} |"
+            echo
+            echo "Base images (\`FROM\` of the Dockerfile at \`v${TAG}\`):"
+            echo
+            echo '```'
+            grep -E '^FROM ' Dockerfile
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-${{ steps.tag.outputs.tag }}
+          path: ${{ runner.temp }}/report/
+          if-no-files-found: error
+          retention-days: 90
+      # Same rule as the build of the pull requests: a HIGH or CRITICAL
+      # vulnerability with a fix fails the job.
+      - name: Fail with HIGH or CRITICAL vulnerabilities that have a fix
+        env:
+          FIXABLE: ${{ steps.summary.outputs.fixable }}
+        run: |
+          if [ "$FIXABLE" != "0" ]; then
+            echo "::error::${FIXABLE} HIGH or CRITICAL vulnerabilities with a fix. See the artifact of this run."
+            exit 1
+          fi
