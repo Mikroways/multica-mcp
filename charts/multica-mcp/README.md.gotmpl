@@ -1,10 +1,9 @@
+{{- /* helm-docs generates README.md from this file. Do not edit README.md: edit this file or values.yaml and run helm-docs. */ -}}
 # Chart `multica-mcp`
 
 Esta página es para quien mantiene el chart de Helm del servidor MCP remoto para Multica. Dice de dónde sale el chart y qué cambia sobre el starter.
 
 Para desplegar, leé el [README del repo](../../README.md#desplegar-con-helm): tiene los valores obligatorios, las claves y el Ingress. La sección [Values](#values) lista cada valor con su comentario de [`values.yaml`](values.yaml).
-
-`helm-docs` genera este archivo desde `README.md.gotmpl` y los comentarios `# --` de `values.yaml`. No edites `README.md`: editá `README.md.gotmpl` o `values.yaml` y corré `helm-docs` (sección [Tests](#tests)).
 
 ## Origen
 
@@ -43,7 +42,6 @@ Para actualizar el chart con una versión nueva del starter, aplicá estos cambi
 | `values.yaml` | Valores de multica-mcp en las claves del starter: `containers.app` (imagen, `config.env`, `extraEnv`, puertos, probes, `extraVolumeMounts`, `resources`), `cronjobs.cleanup`, `extraVolumes`, `service.ports`, `ingress.hosts`, `httpRoute.rules`. Se quita el sidecar `nginx`. Claves propias: `keys`, `database`, `networkPolicy` y `metrics`. | El starter trae valores de ejemplo. |
 | `tests/` | Reemplazado por los tests de este chart. | Los tests del starter usan sus propios values (sidecar nginx). |
 | `README.md`, `README.md.gotmpl` | `README.md` lo genera `helm-docs` desde `README.md.gotmpl`. | El CI falla si `README.md` no coincide con la salida de `helm-docs`. |
-| `values.yaml` (comentarios) | Comentarios en formato `# --` de `helm-docs`, en inglés. | `helm-docs` genera la tabla de la sección [Values](#values). |
 
 Templates propios (no son del starter): `_multica.tpl`, `validate.yaml`, `database.yaml`, `secret-keys.yaml`, `networkpolicy.yaml` y `servicemonitor.yaml`.
 
@@ -68,4 +66,8 @@ helm-docs --chart-search-root charts
 
 La versión de `helm-docs` está en `.tool-versions`. El job "Tests and lint" del CI corre la misma versión y falla si `README.md` cambia.
 
-{{ template "chart.valuesSection" . }}
+{{ template "chart.valuesHeader" . }}
+
+Las descripciones de la tabla están en inglés: salen de los comentarios de `values.yaml`.
+
+{{ template "chart.valuesTable" . }}

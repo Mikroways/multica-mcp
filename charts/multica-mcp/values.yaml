@@ -50,6 +50,7 @@ containers:
     # and the JWKS cache. Check the values with `kubectl top pod` after the first
     # deployment. No CPU limit: it throttles the server even when the node has
     # free CPU.
+    # @default -- See values.yaml
     resources:
       requests:
         cpu: 50m
@@ -163,6 +164,7 @@ containers:
 
     # -- Array of container ports. Each element can use fields as explained by
     # `kubectl explain pod.spec.containers[].ports`
+    # @default -- See values.yaml
     ports:
       # /mcp and /.well-known/oauth-protected-resource (public).
       - name: http
@@ -183,6 +185,7 @@ containers:
     # -- Array of extra volume mounts to be added to the container. Each element can use
     # fields as explained by `kubectl explain pod.spec.containers[].volumeMounts`.
     # Default: the keys of the server and the CA bundle of RDS, read-only.
+    # @default -- See values.yaml
     extraVolumeMounts: &volumeMounts
       - name: keys
         mountPath: /etc/multica-mcp/keys
@@ -203,6 +206,7 @@ containers:
     # additionalProperties: true
     # @schema
     # -- livenessProbe of the server, on the internal port.
+    # @default -- See values.yaml
     livenessProbe:
       httpGet:
         path: /healthz
@@ -213,6 +217,7 @@ containers:
     # @schema
     # -- readinessProbe of the server: 200 only when the JWKS of Keycloak is
     # loaded and Postgres answers.
+    # @default -- See values.yaml
     readinessProbe:
       httpGet:
         path: /readyz
@@ -264,6 +269,7 @@ podAnnotations: {}
 # -- Pod securityContext of the Deployment, jobs, cronjobs and extraDeployments.
 # The defaults meet the PodSecurity `restricted` profile. The image sets
 # `USER 65532:65532`: do not set `runAsUser`.
+# @default -- See values.yaml
 podSecurityContext:
   runAsNonRoot: true
   seccompProfile:
@@ -277,6 +283,7 @@ podSecurityContext:
 # like `capabilities`, replaces the default as a whole. The defaults meet
 # the PodSecurity `restricted` profile. The root filesystem is read-only: the
 # containers can write only to `/tmp` (see `tmpVolume`) and to their volumes.
+# @default -- See values.yaml
 containerSecurityContext:
   allowPrivilegeEscalation: false
   readOnlyRootFilesystem: true
@@ -304,6 +311,7 @@ service:
 
   # -- Array of service ports. Each element can use fields as explained by
   # `kubectl explain service.spec.ports`
+  # @default -- See values.yaml
   ports:
     - name: http
       port: 8080
@@ -332,6 +340,7 @@ ingress:
   # -- Array of objects, specifying `host:` and `paths:`. Allows gotpl
   # expressions. Set the host: an empty host accepts every host, and the chart
   # fails. Publish only /mcp and /.well-known/oauth-protected-resource.
+  # @default -- See values.yaml
   hosts:
     - host: ""
       paths:
@@ -371,6 +380,7 @@ httpRoute:
 
   # -- Array of objects, specifying `matches:` and `filters:`. Each one is an
   # array of objects. Publish only /mcp and /.well-known/oauth-protected-resource.
+  # @default -- See values.yaml
   rules:
     - matches:
         - path:
@@ -535,12 +545,13 @@ database:
     # -- Value of `cleanup` in the Database resource of db-operator.
     cleanup: false
   # -- Secret and ConfigMap with the credentials, in the format of db-operator.
-  # Default with dbOperator.create: <fullname>-db-credentials.
+  # Default with dbOperator.create: `<fullname>-db-credentials`.
   secretName: ""
   # -- ConfigMap with the host and port, in the format of db-operator.
-  # Default with dbOperator.create: <fullname>-db-credentials.
+  # Default with dbOperator.create: `<fullname>-db-credentials`.
   configMapName: ""
   # -- Keys inside the Secret and the ConfigMap.
+  # @default -- See values.yaml
   keys:
     database: POSTGRES_DB
     user: POSTGRES_USER
@@ -583,11 +594,13 @@ networkPolicy:
   # -- Create the NetworkPolicy of the server and of the cleanup job.
   enabled: false
   # -- Namespaces that can reach the public port (8080): the ingress controller.
+  # @default -- See values.yaml
   ingressFrom:
     - namespaceSelector:
         matchLabels:
           kubernetes.io/metadata.name: ingress-nginx
   # -- Namespaces that can reach the internal port (9090): monitoring.
+  # @default -- See values.yaml
   metricsFrom:
     - namespaceSelector:
         matchLabels:
@@ -595,6 +608,7 @@ networkPolicy:
   # -- Other egress: Keycloak (443), Multica (443) and RDS (5432).
   # DNS is always allowed (kube-system, port 53).
   # Use the CIDRs of your network when you know them.
+  # @default -- See values.yaml
   egress:
     - to:
         - ipBlock:

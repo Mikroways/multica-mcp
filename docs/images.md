@@ -4,14 +4,35 @@ Esta página lista las imágenes de contenedor que publica este repo, con su ver
 
 ## Imágenes
 
-| Imagen | Tag | Digest | Imagen base | Digest de la imagen base | Último scan | Resultado (HIGH / CRITICAL) |
-|---|---|---|---|---|---|---|
-| `ghcr.io/mikroways/multica-mcp` | `0.4.0` | `sha256:cd3579ff88d74dad039138bf0c3497faec1526229f037a5e987e99fd868e1cde` | `gcr.io/distroless/static-debian13:nonroot` | `sha256:89e00a7e78df216bcbf495e7f43135f03ddbd3e98024a4104731872d6c8cf3c6` | 2026-12-15 | 0 / 0 |
+| Imagen | Tag | Último scan | HIGH / CRITICAL |
+|---|---|---|---|
+| `ghcr.io/mikroways/multica-mcp` | `0.4.0` | 2026-12-15 | 0 / 0 |
+
+Digests de `0.4.0`:
+
+- Digest:
+
+  ```text
+  sha256:cd3579ff88d74dad039138bf0c3497faec1526229f037a5e987e99fd868e1cde
+  ```
+
+- Imagen base:
+
+  ```text
+  gcr.io/distroless/static-debian13:nonroot
+  ```
+
+- Digest de la imagen base:
+
+  ```text
+  sha256:89e00a7e78df216bcbf495e7f43135f03ddbd3e98024a4104731872d6c8cf3c6
+  ```
+
+Notas:
 
 - La tabla tiene sólo la última versión publicada. La versión anterior publicada es `0.3.0`. El scan semanal no la escanea.
-- La imagen base es la del stage final del `Dockerfile`, en el tag `v<versión>`. El stage de build usa `docker.io/library/golang:1.27.5-trixie@sha256:523e75d7317f946a01ec5c2be132f9b54a7440a23c82cc1c05410652921e8001`. Esa imagen no queda en la imagen final.
+- La imagen base es la del stage final del `Dockerfile` en el tag Git `v0.4.0`. El stage de build usa `docker.io/library/golang:1.27.5-trixie@sha256:523e75d7317f946a01ec5c2be132f9b54a7440a23c82cc1c05410652921e8001`. Esa imagen no queda en la imagen final.
 - El digest es el del índice de la imagen en `ghcr.io` (el que muestra `docker buildx imagetools inspect`).
-- El scan de `0.4.0` del 2026-12-15 se corrió en local con `trivy` 0.77.0, la misma versión del CI. Los scans siguientes salen del workflow `image-scan`.
 
 ## Scan semanal
 
@@ -36,14 +57,16 @@ Para escanear otra versión, corré el workflow a mano: **Actions** > **image-sc
 
 Una corrida en rojo dice que hay al menos una vulnerabilidad HIGH o CRITICAL con versión corregida. Para corregirla, actualizá la imagen base o la dependencia de Go y publicá una versión nueva.
 
+Una corrida en verde puede tener HIGH o CRITICAL sin versión corregida. La tabla los cuenta igual.
+
 ## Quién actualiza la tabla
 
 La persona que crea el tag `v*` de una versión actualiza la tabla en el mismo release:
 
 1. Esperá a que el job "Publish image and chart" de `build-and-publish` termine.
 2. Corré `image-scan` a mano con el tag nuevo.
-3. Copiá a la tabla el tag, el digest, la fecha y el resultado del resumen de la corrida.
-4. Copiá la imagen base y su digest de la última línea `FROM` del resumen.
+3. Copiá a la tabla el tag, la fecha y el resultado del resumen de la corrida.
+4. Copiá el digest, la imagen base y su digest del resumen de la corrida. La imagen base está en la última línea `FROM`.
 5. Abrí un pull request con el cambio de esta página.
 
 Si el scan semanal de una versión ya publicada cambia el resultado, actualizá la fecha y el resultado de la tabla con un pull request.
