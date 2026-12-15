@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 )
 
@@ -52,8 +53,15 @@ var migrations = []migration{
 
 // migrate applies the pending migrations in one transaction.
 // In Postgres, an advisory lock stops two replicas from migrating at the same time.
+// The transaction is READ COMMITTED: after the lock, the read of
+// schema_migrations sees the migrations of the replica that had the lock,
+// also when the database default is REPEATABLE READ or SERIALIZABLE.
 func (s *Store) migrate(ctx context.Context) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	var opts *sql.TxOptions
+	if s.driver == DriverPostgres {
+		opts = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+	}
+	tx, err := s.db.BeginTx(ctx, opts)
 	if err != nil {
 		return fmt.Errorf("store: migrate: %w", err)
 	}
