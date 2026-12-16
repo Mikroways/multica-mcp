@@ -595,6 +595,8 @@ Tests de contrato contra la versión de Multica fijada en `test/contract/multica
 ./test/contract/run.sh
 ```
 
+El workflow `.github/workflows/multica-contract-upstream.yml` corre los mismos tests todos los días contra el último release de Multica. Si fallan 2 veces, abre un issue con el label `upstream-contract`. Qué hace y qué hacer con el issue: [`docs/multica-contract-upstream.md`](docs/multica-contract-upstream.md).
+
 ### Probar el chart
 
 ```bash
