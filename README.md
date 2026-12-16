@@ -11,7 +11,7 @@ Licencia: Apache 2.0 ([LICENSE](LICENSE)).
 - Validación local del access token: firma, `iss`, `exp`, `typ`, `aud`, `azp` y `email_verified`.
 - Vinculación única con Multica: login por código al email del access token. El MCP guarda el PAT de Multica cifrado (AES-256-GCM) y asociado al `sub` del token. Nunca guarda el email ni el JWT de Multica.
 - Herramientas de issues, con confirmación antes de arrancar agentes.
-- Validado contra Multica `v0.14.3` (tests de contrato en el CI).
+- Validado contra Multica `v0.16.1` (tests de contrato en el CI).
 
 ## Requisitos del servidor de autorización
 
