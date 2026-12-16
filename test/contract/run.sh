@@ -11,7 +11,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 
-# shellcheck source=multica.env
+# shellcheck source-path=SCRIPTDIR source=multica.env
 . "$here/multica.env"
 MULTICA_CONTRACT_IMAGE="${MULTICA_CONTRACT_IMAGE:-$MULTICA_PINNED_IMAGE}"
 MULTICA_CONTRACT_COMMIT="${MULTICA_CONTRACT_COMMIT:-$MULTICA_PINNED_COMMIT}"

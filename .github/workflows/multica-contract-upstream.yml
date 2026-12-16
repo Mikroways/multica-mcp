@@ -1,0 +1,196 @@
+# Runs the contract tests against the last release of Multica, once a day.
+# If the tests fail 2 times, it opens an issue (label upstream-contract) or
+# comments on the open issue of the same release.
+# docs/multica-contract-upstream.md explains what to do with the issue.
+# It reads the public data of multica-ai/multica and ghcr.io. It does not
+# commit, push or publish anything, and it uses no secret: only GITHUB_TOKEN.
+name: multica-contract-upstream
+
+on:
+  schedule:
+    - cron: "37 7 * * *" # every day, 07:37 UTC
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Multica release to test (for example v0.16.1). Empty: the last release. A tag here runs the tests also when it is the pinned version."
+        required: false
+        default: ""
+      commit:
+        description: "Expected commit (7 to 40 hex characters). Only to simulate a failure. Empty: the label of the image."
+        required: false
+        default: ""
+
+permissions: {}
+
+# One run at a time: 2 runs at the same time could open 2 issues.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash # bash -eo pipefail
+
+env:
+  UPSTREAM_REPO: multica-ai/multica
+  BACKEND_REPOSITORY: multica-ai/multica-backend
+  LABEL: upstream-contract
+
+jobs:
+  contract:
+    name: Contract tests against the last Multica release
+    # The daily run happens only in the organization repo, not in forks.
+    if: github.event_name != 'schedule' || github.repository == 'Mikroways/multica-mcp'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read # checkout
+      issues: write # open the issue or comment on it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Find the release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          . test/contract/multica.env
+          if [ -n "$INPUT_TAG" ]; then
+            tag="$INPUT_TAG"
+          else
+            tag="$(gh api "repos/${UPSTREAM_REPO}/releases/latest" --jq .tag_name)"
+          fi
+          if ! [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Not a valid release tag: '$tag'"
+            exit 1
+          fi
+          echo "Release: $tag. Pinned version: $MULTICA_PINNED_TAG."
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ -z "$INPUT_TAG" ] && [ "$tag" = "$MULTICA_PINNED_TAG" ]; then
+            echo "::notice::The last release ($tag) is the pinned version. Nothing to test."
+            echo "test=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "test=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The image is public: an anonymous pull token reads the manifest. The
+      # digest fixes the image for the 2 tries.
+      - name: Find the image and its commit
+        id: image
+        if: steps.release.outputs.test == 'true'
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          INPUT_COMMIT: ${{ inputs.commit }}
+        run: |
+          token="$(curl -fsS "https://ghcr.io/token?scope=repository:${BACKEND_REPOSITORY}:pull" | jq -r .token)"
+          echo "::add-mask::$token"
+          accept='application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'
+          status="$(curl -sS -o /dev/null -w '%{http_code}' -I -H "Authorization: Bearer $token" -H "Accept: $accept" "https://ghcr.io/v2/${BACKEND_REPOSITORY}/manifests/${TAG}")"
+          if [ "$status" = "404" ]; then
+            echo "::warning::The image ghcr.io/${BACKEND_REPOSITORY}:${TAG} does not exist yet. The next run tries again."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          digest="$(curl -fsSI -H "Authorization: Bearer $token" -H "Accept: $accept" "https://ghcr.io/v2/${BACKEND_REPOSITORY}/manifests/${TAG}" \
+            | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" {print $2}')"
+          if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::No valid digest for ghcr.io/${BACKEND_REPOSITORY}:${TAG}: '$digest'"
+            exit 1
+          fi
+          image="ghcr.io/${BACKEND_REPOSITORY}@${digest}"
+          docker pull -q "$image"
+          revision="$(docker image inspect "$image" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
+          if ! [[ "$revision" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The image has no valid label org.opencontainers.image.revision: '$revision'"
+            exit 1
+          fi
+          commit="${INPUT_COMMIT:-${revision:0:9}}"
+          if ! [[ "$commit" =~ ^[0-9a-f]{7,40}$ ]]; then
+            echo "::error::Not a valid commit: '$commit'"
+            exit 1
+          fi
+          if [ -n "$INPUT_COMMIT" ]; then
+            echo "::warning::Expected commit from the input ($commit), not from the image ($revision)."
+          fi
+          echo "Image: $image (revision $revision). Expected commit: $commit."
+          {
+            echo "ready=true"
+            echo "image=$image"
+            echo "commit=$commit"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.image.outputs.ready == 'true'
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Contract tests (try 1)
+        id: try1
+        if: steps.image.outputs.ready == 'true'
+        continue-on-error: true
+        env:
+          MULTICA_CONTRACT_IMAGE: ${{ steps.image.outputs.image }}
+          MULTICA_CONTRACT_COMMIT: ${{ steps.image.outputs.commit }}
+        run: ./test/contract/run.sh 2>&1 | tee "$RUNNER_TEMP/try1.log"
+
+      # A slow pull or a slow start can fail one try. Only 2 failures count.
+      - name: Contract tests (try 2)
+        id: try2
+        if: steps.try1.outcome == 'failure'
+        continue-on-error: true
+        env:
+          MULTICA_CONTRACT_IMAGE: ${{ steps.image.outputs.image }}
+          MULTICA_CONTRACT_COMMIT: ${{ steps.image.outputs.commit }}
+        run: ./test/contract/run.sh 2>&1 | tee "$RUNNER_TEMP/try2.log"
+
+      # The issue has the tag, the image, the commit, the link to the run and
+      # the names of the failed tests. It has no line of the log.
+      - name: Open the issue or comment on it
+        if: steps.try2.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+          IMAGE: ${{ steps.image.outputs.image }}
+          COMMIT: ${{ steps.image.outputs.commit }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DOC_URL: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/docs/multica-contract-upstream.md
+        run: |
+          failed="$(cat "$RUNNER_TEMP"/try*.log \
+            | sed -nE 's/^ *--- FAIL: ([A-Za-z0-9_/,.:()+-]+).*/\1/p' | sort -u)"
+          if [ -n "$failed" ]; then
+            failed_md="$(while IFS= read -r name; do echo "- \`$name\`"; done <<< "$failed")"
+          else
+            failed_md="- El log no tiene tests fallidos: Multica no arrancó o la compilación falló. Ver el log del run."
+          fi
+          title="Contrato con la API de Multica roto en ${TAG}"
+          body="$RUNNER_TEMP/body.md"
+          cat > "$body" <<EOF
+          Los tests de contrato fallaron 2 veces contra Multica \`${TAG}\`.
+
+          - Release: https://github.com/${UPSTREAM_REPO}/releases/tag/${TAG}
+          - Imagen: \`${IMAGE}\`
+          - Commit esperado: \`${COMMIT}\`
+          - Run: ${RUN_URL}
+
+          Tests que fallaron:
+
+          ${failed_md}
+
+          Qué hacer: ${DOC_URL}
+          EOF
+
+          gh label create "$LABEL" --repo "$GITHUB_REPOSITORY" --color B60205 \
+            --description "Un release de Multica rompe el contrato con la API" --force
+          number="$(gh issue list --repo "$GITHUB_REPOSITORY" --label "$LABEL" --state open --limit 100 --json number,title \
+            | jq -r --arg title "$title" 'map(select(.title == $title)) | .[0].number // empty')"
+          if [ -z "$number" ]; then
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label "$LABEL" --body-file "$body"
+          else
+            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body-file "$body"
+          fi
+          echo "::error::The contract tests failed 2 times against Multica ${TAG}."
+          exit 1
