@@ -1,6 +1,6 @@
-# Multica v0.14.3 (the production version) for the contract tests.
-# Start it with run.sh: it generates the secrets of each run. Never put a
-# secret or a code in this file.
+# Multica for the contract tests. The pinned version is in multica.env.
+# Start it with run.sh: it sets the image and generates the secrets of each
+# run. Never put a secret or a code in this file.
 name: multica-mcp-contract
 
 services:
@@ -18,8 +18,8 @@ services:
       retries: 30
 
   backend:
-    # ghcr.io/multica-ai/multica-backend:v0.14.3 (commit 5258ad93a)
-    image: ghcr.io/multica-ai/multica-backend@sha256:686227573a03c26172b35d9caedf4323fecc39e6ce43d8dfbfe2a007dd601f17
+    # MULTICA_PINNED_IMAGE of multica.env, or MULTICA_CONTRACT_IMAGE.
+    image: ${MULTICA_CONTRACT_IMAGE:?run.sh sets it}
     depends_on:
       postgres:
         condition: service_healthy
