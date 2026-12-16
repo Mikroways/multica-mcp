@@ -1,6 +1,9 @@
 # Runs the contract tests against the last release of Multica, once a day.
 # If the tests fail 2 times, it opens an issue (label upstream-contract) or
 # comments on the open issue of the same release.
+# 2 jobs: "test" runs the image of upstream with contents: read only. "report"
+# has issues: write only and runs no code of upstream: the token that writes
+# issues is never on the machine that runs the image.
 # docs/multica-contract-upstream.md explains what to do with the issue.
 # It reads the public data of multica-ai/multica and ghcr.io. It does not
 # commit, push or publish anything, and it uses no secret: only GITHUB_TOKEN.
@@ -37,15 +40,20 @@ env:
   LABEL: upstream-contract
 
 jobs:
-  contract:
+  test:
     name: Contract tests against the last Multica release
     # The daily run happens only in the organization repo, not in forks.
     if: github.event_name != 'schedule' || github.repository == 'Mikroways/multica-mcp'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
-      contents: read # checkout
-      issues: write # open the issue or comment on it
+      contents: read # checkout and read of the public releases
+    outputs:
+      broken: ${{ steps.failed.outputs.broken }}
+      tag: ${{ steps.release.outputs.tag }}
+      image: ${{ steps.image.outputs.image }}
+      commit: ${{ steps.image.outputs.commit }}
+      failed: ${{ steps.failed.outputs.failed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -147,23 +155,56 @@ jobs:
           MULTICA_CONTRACT_COMMIT: ${{ steps.image.outputs.commit }}
         run: ./test/contract/run.sh 2>&1 | tee "$RUNNER_TEMP/try2.log"
 
-      # The issue has the tag, the image, the commit, the link to the run and
-      # the names of the failed tests. It has no line of the log.
-      - name: Open the issue or comment on it
+      # Only the names of the failed tests leave this job, one line with the
+      # names separated by spaces. The regular expression allows no space,
+      # backtick or "@".
+      - name: Collect the failed tests
+        id: failed
         if: steps.try2.outcome == 'failure'
+        run: |
+          failed="$(cat "$RUNNER_TEMP"/try*.log \
+            | sed -nE 's/^ *--- FAIL: ([A-Za-z0-9_/,.:()+-]+).*/\1/p' | sort -u | tr '\n' ' ')"
+          echo "Failed tests: ${failed:-none in the log}"
+          {
+            echo "broken=true"
+            echo "failed=${failed% }"
+          } >> "$GITHUB_OUTPUT"
+
+  # The issue has the tag, the image, the commit, the link to the run and the
+  # names of the failed tests. It has no line of the log. This job has no
+  # checkout and runs no code of the repo or of upstream: only gh and jq.
+  report:
+    name: Open the issue or comment on it
+    needs: test
+    if: needs.test.outputs.broken == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write # create the label, the issue and the comment
+    steps:
+      - name: Open the issue or comment on it
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.release.outputs.tag }}
-          IMAGE: ${{ steps.image.outputs.image }}
-          COMMIT: ${{ steps.image.outputs.commit }}
+          TAG: ${{ needs.test.outputs.tag }}
+          IMAGE: ${{ needs.test.outputs.image }}
+          COMMIT: ${{ needs.test.outputs.commit }}
+          FAILED: ${{ needs.test.outputs.failed }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           DOC_URL: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/docs/multica-contract-upstream.md
         run: |
-          failed="$(cat "$RUNNER_TEMP"/try*.log \
-            | sed -nE 's/^ *--- FAIL: ([A-Za-z0-9_/,.:()+-]+).*/\1/p' | sort -u)"
-          if [ -n "$failed" ]; then
-            failed_md="$(while IFS= read -r name; do echo "- \`$name\`"; done <<< "$failed")"
-          else
+          # The values come from the job that ran the image: check them again.
+          if ! [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+            || ! [[ "$IMAGE" =~ ^ghcr\.io/${BACKEND_REPOSITORY}@sha256:[0-9a-f]{64}$ ]] \
+            || ! [[ "$COMMIT" =~ ^[0-9a-f]{7,40}$ ]] \
+            || ! [[ "$FAILED" =~ ^[A-Za-z0-9_/,.:()+\ -]*$ ]]; then
+            echo "::error::An output of the job test is not valid."
+            exit 1
+          fi
+          failed_md=""
+          for name in $FAILED; do
+            failed_md+="- \`$name\`"$'\n'
+          done
+          if [ -z "$failed_md" ]; then
             failed_md="- El log no tiene tests fallidos: Multica no arrancó o la compilación falló. Ver el log del run."
           fi
           title="Contrato con la API de Multica roto en ${TAG}"
