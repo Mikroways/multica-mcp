@@ -26,9 +26,9 @@ type dateRange struct {
 	hasStart, hasEnd bool
 }
 
-// DateInput holds the date parameters of the issue tools.
+// DateInput holds the date parameters of listar_issues and contar_issues.
 type DateInput struct {
-	Fecha string `json:"fecha,omitempty" jsonschema:"Qué fecha filtra desde y hasta: actualizado (por defecto) o creado. Una sola por consulta."`
+	Fecha string `json:"fecha,omitempty" jsonschema:"Qué fecha filtran desde y hasta: actualizado (por defecto) o creado. Una sola por consulta."`
 	Desde string `json:"desde,omitempty" jsonschema:"Desde esta fecha y hora, incluida. RFC 3339 con zona, por ejemplo 2026-12-07T00:00:00-03:00."`
 	Hasta string `json:"hasta,omitempty" jsonschema:"Hasta esta fecha y hora, sin incluirla. RFC 3339 con zona, por ejemplo 2026-12-14T00:00:00-03:00."`
 }

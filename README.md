@@ -185,7 +185,7 @@ Reglas de las respuestas:
 - Podés mandar sólo `desde` o sólo `hasta`. Con `fecha` y sin `desde` ni `hasta`, la respuesta pide el rango.
 - Las respuestas dan las fechas en UTC: en el texto, a minuto (`2026-12-09 15:00 UTC`); en el resultado estructurado, en RFC 3339 (`2026-12-09T15:00:00Z`).
 
-Con fecha, `listar_issues` lee la tabla de issues de Multica (`POST /api/issues/table/rows`). Esa tabla no tiene páginas por número: la página siguiente se pide con el `cursor`. Con `pagina` mayor que 1 y sin `cursor`, la respuesta lo dice. Sin fecha, `listar_issues` lee `GET /api/issues`, como antes, y acepta `pagina` y `cursor`.
+Con fecha, `listar_issues` lee la tabla de issues de Multica (`POST /api/issues/table/rows`). Esa tabla no tiene páginas por número: la página siguiente se pide con el `cursor`. Con `pagina` mayor que 1 y sin `cursor`, la respuesta lo dice. Multica da el total sólo en la primera página: desde la página 2, el `total` es el de la página 1 y el cursor lo guarda. Si la lista cambió entre páginas, ese total puede no estar al día. Sin fecha, `listar_issues` lee `GET /api/issues`, como antes, y acepta `pagina` y `cursor`.
 
 Ejemplo: "¿Qué issues abiertos se actualizaron esta semana?". Texto de la respuesta:
 
@@ -264,7 +264,7 @@ Resultado estructurado:
 
 ### Reintentos
 
-Una lectura de Multica que falla con un 5xx o sin respuesta (por ejemplo, un timeout) se intenta de nuevo: hasta 3 intentos, con una espera de 300 ms que se duplica en cada intento, hasta 2 s. Un encabezado `Retry-After` alarga la espera, con el mismo límite. Una escritura (crear, comentar, asignar) no se intenta de nuevo: Multica puede haberla hecho antes del error.
+Una lectura de Multica que falla con un 5xx o sin respuesta (por ejemplo, un timeout) se intenta de nuevo: hasta 3 intentos, con una espera de 300 ms que se duplica en cada intento, hasta 2 s. Un encabezado `Retry-After` alarga la espera, con el mismo límite. Una lectura no empieza un intento nuevo después de 20 s desde el primero. Una escritura (crear, comentar, asignar) no se intenta de nuevo: Multica puede haberla hecho antes del error.
 
 ### Proyecto al crear un issue
 

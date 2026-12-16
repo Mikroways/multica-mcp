@@ -66,19 +66,22 @@ type Workspace struct{ ID, Name, Slug, IssuePrefix string }
 
 // Client calls the Multica API.
 type Client struct {
-	base      string
-	hc        *http.Client
-	version   string
-	retryWait time.Duration
+	base        string
+	hc          *http.Client
+	version     string
+	retryWait   time.Duration
+	retryBudget time.Duration
 }
 
 // Retries of a read: after a 5xx or no response (for example a timeout),
 // a read tries again. Writes never try again: Multica can have done the
-// write before the error.
+// write before the error. A read starts no new attempt after the budget,
+// or when the wait does not fit in the deadline of the context.
 const (
-	readAttempts     = 3
-	defaultRetryWait = 300 * time.Millisecond
-	maxRetryWait     = 2 * time.Second
+	readAttempts       = 3
+	defaultRetryWait   = 300 * time.Millisecond
+	maxRetryWait       = 2 * time.Second
+	defaultRetryBudget = 20 * time.Second
 )
 
 // New returns a client for the API at baseURL (for example https://api-multica.example.com).
@@ -87,7 +90,15 @@ func New(baseURL string, hc *http.Client, version string) *Client {
 	if hc == nil {
 		hc = &http.Client{Timeout: 15 * time.Second}
 	}
-	return &Client{base: strings.TrimSuffix(baseURL, "/"), hc: hc, version: version, retryWait: defaultRetryWait}
+	return &Client{base: strings.TrimSuffix(baseURL, "/"), hc: hc, version: version,
+		retryWait: defaultRetryWait, retryBudget: defaultRetryBudget}
+}
+
+// WithRetryBudget sets the time after which a read starts no new attempt.
+// It returns c.
+func (c *Client) WithRetryBudget(d time.Duration) *Client {
+	c.retryBudget = d
+	return c
 }
 
 // WithRetryWait sets the first wait between two attempts of a read. Each
@@ -139,7 +150,7 @@ func (c *Client) send(ctx context.Context, cl call, in, out any) error {
 	if cl.read || cl.method == http.MethodGet {
 		attempts = readAttempts
 	}
-	wait := c.retryWait
+	wait, start := c.retryWait, time.Now()
 	for i := 1; ; i++ {
 		err := c.sendOnce(ctx, cl, payload, in != nil, out)
 		if err == nil || i == attempts || !IsUnavailable(err) || ctx.Err() != nil {
@@ -150,7 +161,14 @@ func (c *Client) send(ctx context.Context, cl call, in, out any) error {
 		if errors.As(err, &ae) && ae.RetryAfter > d {
 			d = ae.RetryAfter
 		}
-		t := time.NewTimer(min(d, maxRetryWait))
+		d = min(d, maxRetryWait)
+		if time.Since(start)+d > c.retryBudget {
+			return err
+		}
+		if dl, ok := ctx.Deadline(); ok && time.Until(dl) < d {
+			return err
+		}
+		t := time.NewTimer(d)
 		select {
 		case <-ctx.Done():
 			t.Stop()

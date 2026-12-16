@@ -20,15 +20,9 @@ type ListIssuesInput struct {
 	Estado    string `json:"estado,omitempty" jsonschema:"Estado: abiertos (por defecto), todos, cerrados, backlog, pendiente, en curso, en revisión, bloqueado, hecho o cancelado."`
 	Asignado  string `json:"asignado,omitempty" jsonschema:"Nombre de la persona, agente o squad asignado. 'yo' para tus issues."`
 	Proyecto  string `json:"proyecto,omitempty" jsonschema:"Nombre del proyecto."`
-	Fecha     string `json:"fecha,omitempty" jsonschema:"Qué fecha filtran desde y hasta: actualizado (por defecto) o creado. Una sola por consulta."`
-	Desde     string `json:"desde,omitempty" jsonschema:"Desde esta fecha y hora, incluida. RFC 3339 con zona, por ejemplo 2026-12-07T00:00:00-03:00."`
-	Hasta     string `json:"hasta,omitempty" jsonschema:"Hasta esta fecha y hora, sin incluirla. RFC 3339 con zona, por ejemplo 2026-12-14T00:00:00-03:00."`
-	Pagina    *int   `json:"pagina,omitempty" jsonschema:"Número de página, desde 1. Por defecto 1. Cada página trae hasta 20. Con fecha, usá cursor para la página siguiente."`
-	Cursor    string `json:"cursor,omitempty" jsonschema:"El cursor de la respuesta anterior, para la página siguiente. Mandá los mismos filtros. Con cursor, pagina no se usa."`
-}
-
-func (in ListIssuesInput) dates() DateInput {
-	return DateInput{Fecha: in.Fecha, Desde: in.Desde, Hasta: in.Hasta}
+	DateInput
+	Pagina *int   `json:"pagina,omitempty" jsonschema:"Número de página, desde 1. Por defecto 1. Cada página trae hasta 20. Con fecha, usá cursor para la página siguiente."`
+	Cursor string `json:"cursor,omitempty" jsonschema:"El cursor de la respuesta anterior, para la página siguiente. Mandá los mismos filtros. Con cursor, pagina no se usa."`
 }
 
 // IssueItem is one issue in the structured output.
@@ -204,7 +198,7 @@ func (h *handlers) listIssues(ctx context.Context, req *mcp.CallToolRequest, in 
 		if !ok {
 			return nil, question("No conozco ese estado. Probá con abiertos, pendiente, en curso, en revisión, bloqueado, hecho o todos.", nil)
 		}
-		dates, err := in.dates().parse()
+		dates, err := in.DateInput.parse()
 		if err != nil {
 			return nil, err
 		}

@@ -114,3 +114,57 @@ func patOf(t *testing.T, f interface{ Code(string) string }, c *multica.Client) 
 	}
 	return tok.Secret
 }
+
+// Retry-After makes the wait longer.
+func TestRetryAfterMakesTheWaitLonger(t *testing.T) {
+	var n atomic.Int32
+	var first, second time.Time
+	srv := newRawServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		if n.Add(1) == 1 {
+			first = time.Now()
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(503)
+			return
+		}
+		second = time.Now()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[]`))
+	})
+	c := multica.New(srv, nil, "test").WithRetryWait(time.Millisecond)
+	if _, err := c.ListWorkspaces(context.Background(), "mul_x"); err != nil {
+		t.Fatal(err)
+	}
+	if d := second.Sub(first); d < time.Second {
+		t.Fatalf("waited %v, want at least 1 s", d)
+	}
+}
+
+// The retries stop when the next wait does not fit in the deadline of the context.
+func TestRetryRespectsTheDeadline(t *testing.T) {
+	f, c := setup(t)
+	c.WithRetryWait(500 * time.Millisecond)
+	for range 3 {
+		f.FailNext("GET /api/workspaces", 503, "")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	_, err := c.ListWorkspaces(ctx, "mul_x")
+	if multica.StatusOf(err) != 503 || f.Calls("GET /api/workspaces") != 1 {
+		t.Fatalf("err %v, calls %d", err, f.Calls("GET /api/workspaces"))
+	}
+}
+
+// The retries of one read stop after the budget, also without a deadline.
+func TestRetryBudget(t *testing.T) {
+	var n atomic.Int32
+	srv := newRawServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		n.Add(1)
+		time.Sleep(150 * time.Millisecond)
+		w.WriteHeader(503)
+	})
+	c := multica.New(srv, nil, "test").WithRetryWait(time.Millisecond).WithRetryBudget(200 * time.Millisecond)
+	_, err := c.ListWorkspaces(context.Background(), "mul_x")
+	if multica.StatusOf(err) != 503 || n.Load() != 2 {
+		t.Fatalf("err %v, %d calls, want 2", err, n.Load())
+	}
+}

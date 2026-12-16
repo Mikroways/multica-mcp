@@ -15,14 +15,12 @@ import (
 type CountIssuesInput struct {
 	Workspace  string `json:"workspace,omitempty" jsonschema:"Nombre o slug del workspace. Opcional si tenés uno solo o ya elegiste uno."`
 	AgruparPor string `json:"agrupar_por,omitempty" jsonschema:"Cómo agrupar: estado (por defecto), asignado, tipo_asignado o proyecto."`
-	Fecha      string `json:"fecha,omitempty" jsonschema:"Qué fecha filtran desde y hasta: actualizado (por defecto) o creado. Una sola por consulta."`
-	Desde      string `json:"desde,omitempty" jsonschema:"Desde esta fecha y hora, incluida. RFC 3339 con zona, por ejemplo 2026-12-07T00:00:00-03:00."`
-	Hasta      string `json:"hasta,omitempty" jsonschema:"Hasta esta fecha y hora, sin incluirla. RFC 3339 con zona, por ejemplo 2026-12-14T00:00:00-03:00."`
+	DateInput
 }
 
 // CountGroup is one group of contar_issues.
 type CountGroup struct {
-	Key   string `json:"clave" jsonschema:"Clave del grupo: la clave del estado, el ID del asignado o del proyecto, el tipo, sin_asignar o sin_proyecto."`
+	Key   string `json:"clave" jsonschema:"Clave del grupo: la clave del estado, el ID del asignado o del proyecto, el tipo, sin_asignar, sin_proyecto, otro o <tipo>_sin_nombre."`
 	Name  string `json:"nombre" jsonschema:"Nombre del grupo."`
 	Kind  string `json:"tipo,omitempty" jsonschema:"Con agrupar_por asignado: persona, agente o squad."`
 	Count int    `json:"cantidad"`
@@ -76,7 +74,7 @@ func (h *handlers) countIssues(ctx context.Context, req *mcp.CallToolRequest, in
 		if !ok {
 			return nil, question("No puedo agrupar por eso. Usá estado, asignado, tipo de asignado o proyecto.", nil)
 		}
-		dates, err := DateInput{Fecha: in.Fecha, Desde: in.Desde, Hasta: in.Hasta}.parse()
+		dates, err := in.DateInput.parse()
 		if err != nil {
 			return nil, err
 		}
@@ -161,8 +159,12 @@ func orTotal(label string) string {
 	return label
 }
 
+// unnamed are the names of assigneeName when it does not find the assignee.
+var unnamed = map[string]bool{"una persona": true, "un agente": true, "un squad": true}
+
 // assigneeGroups makes the groups of the assignee facet (key "type:id"), by
-// assignee or by type.
+// assignee or by type. Assignees without a name (for example, a removed
+// member) are one group per type. An unknown type is "otro".
 func assigneeGroups(ctx context.Context, c *call, values []multica.FacetCount, byType bool) []CountGroup {
 	byKey := map[string]*CountGroup{}
 	var order []string
@@ -175,17 +177,27 @@ func assigneeGroups(ctx context.Context, c *call, values []multica.FacetCount, b
 		order = append(order, key)
 	}
 	for _, v := range values {
+		if v.Key == facetNone {
+			add("sin_asignar", CountGroup{Key: "sin_asignar", Name: "sin asignar", Count: v.Count})
+			continue
+		}
 		typ, id, _ := strings.Cut(v.Key, ":")
 		kind, ok := assigneeKind[typ]
-		if v.Key == facetNone || !ok || id == "" {
-			add("sin_asignar", CountGroup{Key: "sin_asignar", Name: "sin asignar", Count: v.Count})
+		if !ok || id == "" {
+			add("otro", CountGroup{Key: "otro", Name: "otro", Count: v.Count})
 			continue
 		}
 		if byType {
 			add(kind, CountGroup{Key: kind, Name: kind, Count: v.Count})
 			continue
 		}
-		add(v.Key, CountGroup{Key: oneLine(id), Name: clean(c.assigneeName(ctx, typ, id)), Kind: kind, Count: v.Count})
+		name := c.assigneeName(ctx, typ, id)
+		if unnamed[name] {
+			key := kind + "_sin_nombre"
+			add(key, CountGroup{Key: key, Name: name, Kind: kind, Count: v.Count})
+			continue
+		}
+		add(v.Key, CountGroup{Key: oneLine(id), Name: clean(name), Kind: kind, Count: v.Count})
 	}
 	out := make([]CountGroup, 0, len(order))
 	for _, k := range order {

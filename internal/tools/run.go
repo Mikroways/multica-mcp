@@ -80,6 +80,11 @@ type call struct {
 	squads   []multica.Squad
 	projects []multica.Project
 	statuses []multica.IssueStatus
+
+	// The first error of each directory. A later lookup of a name in the
+	// same call does not read again: one failed read per call, not one per
+	// issue. A lookup that resolves a name of the user still reads again.
+	agentsErr, membersErr, squadsErr, projectsErr, statusesErr error
 }
 
 func (c *call) user() string { return oauth.UserID(c.id.Issuer, c.id.Subject) }
@@ -281,7 +286,7 @@ func (c *call) loadSquads(ctx context.Context) error {
 
 // agentName returns the name of an agent ID, or "un agente".
 func (c *call) agentName(ctx context.Context, id string) string {
-	if c.loadAgents(ctx) == nil {
+	if once(ctx, &c.agentsErr, c.loadAgents) == nil {
 		for _, a := range c.agents {
 			if a.ID == id {
 				return a.Name
@@ -297,7 +302,7 @@ func (c *call) assigneeName(ctx context.Context, typ, id string) string {
 	case "agent":
 		return c.agentName(ctx, id)
 	case "member":
-		if c.loadMembers(ctx) == nil {
+		if once(ctx, &c.membersErr, c.loadMembers) == nil {
 			for _, m := range c.members {
 				if m.UserID == id {
 					return m.Name
@@ -306,7 +311,7 @@ func (c *call) assigneeName(ctx context.Context, typ, id string) string {
 		}
 		return "una persona"
 	case "squad":
-		if c.loadSquads(ctx) == nil {
+		if once(ctx, &c.squadsErr, c.loadSquads) == nil {
 			for _, s := range c.squads {
 				if s.ID == id {
 					return s.Name
@@ -454,7 +459,7 @@ func slicesDelete(xs []string, x string) []string {
 // projectName returns the name of a project ID, or "un proyecto" (for
 // example, an archived project).
 func (c *call) projectName(ctx context.Context, id string) string {
-	if c.loadProjects(ctx) == nil {
+	if once(ctx, &c.projectsErr, c.loadProjects) == nil {
 		for _, p := range c.projects {
 			if p.ID == id {
 				return p.Title
@@ -533,7 +538,7 @@ func (c *call) statusName(ctx context.Context, key string) string {
 	if t, ok := statusText[key]; ok {
 		return t
 	}
-	if c.loadStatuses(ctx) == nil {
+	if once(ctx, &c.statusesErr, c.loadStatuses) == nil {
 		for _, st := range c.statuses {
 			if st.Key == key && st.Name != "" {
 				return st.Name
@@ -541,4 +546,17 @@ func (c *call) statusName(ctx context.Context, key string) string {
 		}
 	}
 	return key
+}
+
+// once runs load for a name lookup. After a first error in the call, it
+// returns that error and does not read again.
+func once(ctx context.Context, failed *error, load func(context.Context) error) error {
+	if *failed != nil {
+		return *failed
+	}
+	if err := load(ctx); err != nil {
+		*failed = err
+		return err
+	}
+	return nil
 }

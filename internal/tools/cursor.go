@@ -46,7 +46,8 @@ func decodeCursor(s string) (listCursor, bool) {
 	}
 	b, err := base64.RawURLEncoding.DecodeString(s)
 	if err != nil || json.Unmarshal(b, &c) != nil || c.Version != 1 || c.Page < 2 || c.Page > maxPage ||
-		(c.Mode != cursorOffset && c.Mode != cursorTable) || (c.Mode == cursorTable && c.Multica == "") {
+		(c.Mode != cursorOffset && c.Mode != cursorTable) ||
+		(c.Mode == cursorTable && (c.Multica == "" || c.Total <= (c.Page-1)*maxItems)) {
 		return listCursor{}, false
 	}
 	return c, true

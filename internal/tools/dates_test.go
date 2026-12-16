@@ -1,6 +1,7 @@
 package tools_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -390,3 +391,57 @@ func TestDateToolsSchema(t *testing.T) {
 		t.Fatalf("found %d tools", found)
 	}
 }
+
+// A directory that fails is read once per call: the names fall back, and
+// Multica does not get one read per issue.
+func TestNamesFailOncePerCall(t *testing.T) {
+	e := newIssueEnv(t, mode{})
+	for i := range 20 {
+		e.fake.AddIssue("ws-1", multicatest.Issue{Title: fmt.Sprintf("Extra %d", i), AssigneeType: "member", AssigneeID: e.user, ProjectID: "proj-1"})
+	}
+	for range 100 {
+		e.fake.FailNext("GET /api/workspaces/{wsid}/members", 503, "")
+		e.fake.FailNext("GET /api/projects", 503, "")
+	}
+	text, isErr, _ := e.tool(t, "listar_issues", map[string]any{})
+	if isErr {
+		t.Fatal(text)
+	}
+	contains(t, text, "asignado a una persona (persona), proyecto un proyecto")
+	if m, p := e.fake.Calls("GET /api/workspaces/{wsid}/members"), e.fake.Calls("GET /api/projects"); m > 3 || p > 3 {
+		t.Fatalf("%d reads of members and %d of projects in one call", m, p)
+	}
+}
+
+// A cursor with a bad total does not reach the output.
+func TestCursorWithABadTotal(t *testing.T) {
+	e := weekEnv(t)
+	for _, total := range []int{-5, 3} { // page 2 needs more than 20
+		c := map[string]any{"v": 1, "m": "t", "p": 2, "f": "x", "t": total, "c": "abc"}
+		b, _ := json.Marshal(c)
+		cur := base64URL(b)
+		text, _, _ := e.tool(t, "listar_issues", map[string]any{"desde": "2026-12-07T00:00:00Z", "cursor": cur})
+		contains(t, text, "Ese cursor no sirve. Pedí la página 1.")
+	}
+}
+
+// Assignees without a name (for example, a removed member) are one line per
+// type, and an unknown assignee type is "otro", not "sin asignar".
+func TestContarIssuesUnknownAssignees(t *testing.T) {
+	e := newIssueEnv(t, mode{})
+	e.fake.AddIssue("ws-1", multicatest.Issue{Title: "x", AssigneeType: "member", AssigneeID: "gone-1"})
+	e.fake.AddIssue("ws-1", multicatest.Issue{Title: "y", AssigneeType: "member", AssigneeID: "gone-2"})
+	e.fake.AddIssue("ws-1", multicatest.Issue{Title: "z", AssigneeType: "robot", AssigneeID: "r-1"})
+	text, _, st := e.tool(t, "contar_issues", map[string]any{"agrupar_por": "asignado"})
+	contains(t, text, "- una persona (persona): 2", "- otro: 1", "- Ana Pérez (persona): 1", "- Ingeniero (agente): 1")
+	if strings.Contains(text, "sin asignar") {
+		t.Errorf("unknown types are not unassigned: %q", text)
+	}
+	if list(st, "grupos") != 4 {
+		t.Errorf("groups %v", st["grupos"])
+	}
+	text, _, _ = e.tool(t, "contar_issues", map[string]any{"agrupar_por": "tipo_asignado"})
+	contains(t, text, "- persona: 3", "- otro: 1", "- agente: 1")
+}
+
+func base64URL(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
