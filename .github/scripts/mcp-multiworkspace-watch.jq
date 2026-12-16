@@ -104,7 +104,7 @@ def topic_releases:
     else null end),
     body: ([ "Este issue sigue el soporte de varios workspaces en el MCP oficial de Multica (`multica-ai/multica`).",
              "",
-             "El workflow `upstream-mcp-multiworkspace-watch` lo crea y lo actualiza una vez por día. Agrega un comentario sólo cuando hay movimiento upstream. Ver `docs/upstream-watch.md`.",
+             "El workflow `upstream-mcp-multiworkspace-watch` revisa upstream una vez por día. Agrega un comentario y actualiza este cuerpo sólo cuando hay movimiento. Ver `docs/upstream-watch.md`.",
              "",
              "Los links a `multica-ai/multica` van como texto: un link a un issue o a un PR agrega una referencia en el issue o PR de upstream.",
              "",
