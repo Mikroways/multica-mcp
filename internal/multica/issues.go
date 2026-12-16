@@ -2,6 +2,7 @@ package multica
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -25,6 +26,25 @@ type Issue struct {
 	AssigneeType string `json:"assignee_type"`
 	AssigneeID   string `json:"assignee_id"`
 	ProjectID    string `json:"project_id"`
+	CreatedAt    Time   `json:"created_at"`
+	UpdatedAt    Time   `json:"updated_at"`
+}
+
+// Time is a time of Multica (RFC 3339). An empty, null or bad value is the
+// zero time: one bad time does not break a whole list.
+type Time struct{ time.Time }
+
+// UnmarshalJSON reads an RFC 3339 string.
+func (t *Time) UnmarshalJSON(b []byte) error {
+	t.Time = time.Time{}
+	var s string
+	if json.Unmarshal(b, &s) != nil || s == "" {
+		return nil
+	}
+	if v, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		t.Time = v.UTC()
+	}
+	return nil
 }
 
 // IssueList is the response of GET /api/issues.
@@ -400,4 +420,189 @@ func (c *Client) Projects(ctx context.Context, bearer, workspace string) ([]Proj
 	err := c.send(ctx, c.ws(http.MethodGet, "/api/projects", "/api/projects?workspace_id="+url.QueryEscape(workspace),
 		bearer, workspace), nil, &out)
 	return out.Projects, err
+}
+
+// TableQuery is the query of the issue table of Multica v0.14.3
+// (POST /api/issues/table/rows and /facets,
+// server/internal/handler/issue_table_query.go). The scope is the whole
+// workspace. Empty fields are no filter.
+type TableQuery struct {
+	Statuses     []string // status keys
+	AssigneeType string   // member, agent or squad; with AssigneeID
+	AssigneeID   string
+	ProjectID    string
+	// DateField is created_at or updated_at. Multica filters by one date
+	// field per query: Start <= field < End. Both are required.
+	DateField  string
+	Start, End time.Time
+}
+
+// TablePage is one page of the issue table, the most recently updated first.
+// Multica gives Total only on the first page (no cursor): 0 after it
+// (issue_table_rows.go:466-476).
+type TablePage struct {
+	Issues     []Issue
+	Total      int
+	NextCursor string
+}
+
+// FacetCount is a value of a facet and its number of issues. The assignee key
+// is "type:id"; "__none__" is no assignee or no project.
+type FacetCount struct {
+	Key   string
+	Count int
+}
+
+// Facets holds the counts of the issue table, by facet kind.
+type Facets struct {
+	Total                     int
+	Status, Assignee, Project []FacetCount
+}
+
+// IssueStatus is a status of the workspace catalog.
+type IssueStatus struct {
+	Key      string `json:"key"`
+	Name     string `json:"name"`
+	// Category in v0.14.3 is the old seven-value behavior (backlog, todo,
+	// in_progress, in_review, blocked, done or cancelled), also for a custom
+	// status. A newer Multica can send the lifecycle category (unstarted,
+	// started, done or closed).
+	Category string `json:"category"`
+}
+
+type tableActor struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+}
+
+type tableDate struct {
+	Field string `json:"field"`
+	Start string `json:"start"`
+	End   string `json:"end"`
+}
+
+type tableFilters struct {
+	Statuses   []string     `json:"statuses,omitempty"`
+	Assignees  []tableActor `json:"assignees,omitempty"`
+	ProjectIDs []string     `json:"project_ids,omitempty"`
+	Date       *tableDate   `json:"date,omitempty"`
+}
+
+type tableSpec struct {
+	Scope   map[string]string `json:"scope"`
+	Filters tableFilters      `json:"filters"`
+	Sort    map[string]string `json:"sort"`
+}
+
+// spec is the "query" of a table request. Multica rejects unknown fields.
+func (q TableQuery) spec() tableSpec {
+	s := tableSpec{
+		Scope: map[string]string{"kind": "workspace"},
+		Sort:  map[string]string{"field": "updated_at", "direction": "desc"},
+	}
+	if len(q.Statuses) > 0 {
+		s.Filters.Statuses = q.Statuses
+	}
+	if q.AssigneeID != "" {
+		s.Filters.Assignees = []tableActor{{Type: q.AssigneeType, ID: q.AssigneeID}}
+	}
+	if q.ProjectID != "" {
+		s.Filters.ProjectIDs = []string{q.ProjectID}
+	}
+	if q.DateField != "" {
+		s.Filters.Date = &tableDate{Field: q.DateField,
+			Start: q.Start.UTC().Format(time.RFC3339Nano), End: q.End.UTC().Format(time.RFC3339Nano)}
+	}
+	return s
+}
+
+// IssueTableRows returns one page of the issue table, without groups and
+// without hierarchy. limit is 1 to 100. cursor is the NextCursor of the
+// page before, or "" for the first page.
+func (c *Client) IssueTableRows(ctx context.Context, bearer, workspace string, q TableQuery, limit int, cursor string) (TablePage, error) {
+	page := map[string]any{"limit": limit}
+	if cursor != "" {
+		page["cursor"] = cursor
+	}
+	in := map[string]any{
+		"query":     q.spec(),
+		"group":     map[string]string{"kind": "none"},
+		"hierarchy": map[string]bool{"enabled": false},
+		"page":      page,
+	}
+	var out struct {
+		Total int `json:"total"`
+		Rows  []struct {
+			Issue Issue `json:"issue"`
+		} `json:"rows"`
+		NextCursor *string `json:"next_cursor"`
+	}
+	const route = "/api/issues/table/rows"
+	cl := c.ws(http.MethodPost, route, route, bearer, workspace)
+	cl.read = true
+	if err := c.send(ctx, cl, in, &out); err != nil {
+		return TablePage{}, err
+	}
+	p := TablePage{Total: out.Total, Issues: make([]Issue, 0, len(out.Rows))}
+	for _, r := range out.Rows {
+		p.Issues = append(p.Issues, r.Issue)
+	}
+	if out.NextCursor != nil {
+		p.NextCursor = *out.NextCursor
+	}
+	return p, nil
+}
+
+// IssueTableFacets counts the issues of the table by each kind (status,
+// assignee or project), and gives the total. A facet does not apply its own
+// filter (issue_table_facets.go:44-100).
+func (c *Client) IssueTableFacets(ctx context.Context, bearer, workspace string, q TableQuery, kinds ...string) (Facets, error) {
+	facets := make([]map[string]string, 0, len(kinds))
+	for _, k := range kinds {
+		facets = append(facets, map[string]string{"kind": k})
+	}
+	in := map[string]any{"query": q.spec(), "facets": facets, "include_total": true}
+	var out struct {
+		Total  int `json:"total"`
+		Facets []struct {
+			Kind   string `json:"kind"`
+			Values []struct {
+				Key   string `json:"key"`
+				Count int    `json:"count"`
+			} `json:"values"`
+		} `json:"facets"`
+	}
+	const route = "/api/issues/table/facets"
+	cl := c.ws(http.MethodPost, route, route, bearer, workspace)
+	cl.read = true
+	if err := c.send(ctx, cl, in, &out); err != nil {
+		return Facets{}, err
+	}
+	f := Facets{Total: out.Total}
+	for _, fc := range out.Facets {
+		values := make([]FacetCount, 0, len(fc.Values))
+		for _, v := range fc.Values {
+			values = append(values, FacetCount{Key: v.Key, Count: v.Count})
+		}
+		switch fc.Kind {
+		case "status":
+			f.Status = values
+		case "assignee":
+			f.Assignee = values
+		case "project":
+			f.Project = values
+		}
+	}
+	return f, nil
+}
+
+// IssueStatuses returns the status catalog of the workspace, with the
+// archived statuses: issues can still have them (issue_status.sql:134-145).
+func (c *Client) IssueStatuses(ctx context.Context, bearer, workspace string) ([]IssueStatus, error) {
+	var out struct {
+		Statuses []IssueStatus `json:"statuses"`
+	}
+	const route = "/api/issue-statuses"
+	err := c.send(ctx, c.ws(http.MethodGet, route, route+"?include_archived=true", bearer, workspace), nil, &out)
+	return out.Statuses, err
 }
