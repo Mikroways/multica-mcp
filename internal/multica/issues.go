@@ -439,7 +439,7 @@ type TableQuery struct {
 
 // TablePage is one page of the issue table, the most recently updated first.
 // Multica gives Total only on the first page (no cursor): 0 after it
-// (issue_table_rows.go:466-476).
+// (issue_table_rows.go:468-478).
 type TablePage struct {
 	Issues     []Issue
 	Total      int
