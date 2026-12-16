@@ -95,11 +95,11 @@ jobs:
       - name: helm unittest
         run: helm unittest charts/multica-mcp
 
-  # Contract tests against Multica v0.14.3 (images pinned by digest). They use
-  # no secret: test/contract/run.sh generates the development code and the
-  # passwords of each run.
+  # Contract tests against the pinned Multica of test/contract/multica.env
+  # (images pinned by digest). They use no secret: test/contract/run.sh
+  # generates the development code and the passwords of each run.
   contract:
-    name: Contract tests (Multica v0.14.3)
+    name: Contract tests (pinned Multica)
     runs-on: ubuntu-24.04
     permissions:
       contents: read

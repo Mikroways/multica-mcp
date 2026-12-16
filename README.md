@@ -875,7 +875,7 @@ Tests del store contra Postgres (variables `PG*` de una base de prueba):
 go test -tags postgres ./internal/store/
 ```
 
-Tests de contrato contra Multica `v0.14.3`: la vinculación, los endpoints de issues y la tabla de issues (filtro por fecha, cursor y conteos). Usan imágenes fijadas por digest y un código de desarrollo generado en cada corrida. Necesitan Docker Compose. El workflow `.github/workflows/build-and-publish.yml` los corre en cada PR y antes de publicar una versión.
+Tests de contrato contra la versión de Multica fijada en `test/contract/multica.env`: la vinculación, los endpoints de issues y la tabla de issues (filtro por fecha, cursor y conteos). Usan imágenes fijadas por digest y un código de desarrollo generado en cada corrida. Necesitan Docker Compose. El workflow `.github/workflows/build-and-publish.yml` los corre en cada PR y antes de publicar una versión.
 
 ```bash
 ./test/contract/run.sh
