@@ -6,14 +6,14 @@ Esta página lista las imágenes de contenedor que publica este repo, con su ver
 
 | Imagen | Tag | Último scan | HIGH / CRITICAL |
 |---|---|---|---|
-| `ghcr.io/mikroways/multica-mcp` | `0.4.0` | 2026-12-15 | 0 / 0 |
+| `ghcr.io/mikroways/multica-mcp` | `0.5.0` | 2026-12-16 | 0 / 0 |
 
-Digests de `0.4.0`:
+Digests de `0.5.0`:
 
 - Digest:
 
   ```text
-  sha256:cd3579ff88d74dad039138bf0c3497faec1526229f037a5e987e99fd868e1cde
+  sha256:95b075a6aee512c61fcabf58cbb3cf70c5c3eb6ffd965cbb9093a4c7c32206ef
   ```
 
 - Imagen base:
@@ -30,8 +30,8 @@ Digests de `0.4.0`:
 
 Notas:
 
-- La tabla tiene sólo la última versión publicada. La versión anterior publicada es `0.3.0`. El scan semanal no la escanea.
-- La imagen base es la del stage final del `Dockerfile` en el tag Git `v0.4.0`. El stage de build usa `docker.io/library/golang:1.27.5-trixie@sha256:523e75d7317f946a01ec5c2be132f9b54a7440a23c82cc1c05410652921e8001`. Esa imagen no queda en la imagen final.
+- La tabla tiene sólo la última versión publicada. La versión anterior publicada es `0.4.0`. El scan semanal no la escanea.
+- La imagen base es la del stage final del `Dockerfile` en el tag Git `v0.5.0`. El stage de build usa `docker.io/library/golang:1.27.5-trixie@sha256:523e75d7317f946a01ec5c2be132f9b54a7440a23c82cc1c05410652921e8001`. Esa imagen no queda en la imagen final.
 - El digest es el del índice de la imagen en `ghcr.io` (el que muestra `docker buildx imagetools inspect`).
 
 ## Scan semanal
