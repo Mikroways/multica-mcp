@@ -158,6 +158,14 @@
       "html_url": "https://github.com/multica-ai/multica/releases/tag/v0.17.0"
     },
     {
+      "tag_name": "v0.16.5`@evil [x](https://github.com/multica-ai/multica/issues/1)`",
+      "name": "v0.16.5",
+      "draft": false,
+      "published_at": "2026-12-19T07:00:00Z",
+      "body": "* feat(mcp): all workspaces (#13001)",
+      "html_url": "https://github.com/multica-ai/multica/releases/tag/v0.16.5"
+    },
+    {
       "tag_name": "v0.16.4",
       "name": "v0.16.4",
       "draft": false,

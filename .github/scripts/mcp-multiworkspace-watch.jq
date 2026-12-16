@@ -17,7 +17,9 @@ def in_window($since; $now): . != null and ts > $since and ts <= $now;
 def state_text($s):
   {"closed": "cerrado", "reopened": "reabierto", "merged": "mergeado"}[$s];
 
-def code: "`" + tostring + "`";
+# A value from upstream (a tag, a login) can have a backtick or a line break.
+# They are removed: they could close the code span.
+def code: "`" + (tostring | gsub("[`\r\n]"; "")) + "`";
 
 def maintainer: .author_association as $a | ["OWNER", "MEMBER", "COLLABORATOR"] | index($a) != null;
 

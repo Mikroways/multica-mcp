@@ -39,7 +39,7 @@ check "first run: the body has the state of the PR" "$first" \
 check "first run: the body counts 1 submitted review" "$first" \
   '.body | contains("Revisiones del PR: 1")'
 check "first run: the body lists the releases that mention the topic" "$first" \
-  '.body | contains("`v0.17.0`, `v0.16.3`.")'
+  '.body | contains("`v0.17.0`, `v0.16.5@evil")'
 
 none="$(run "2026-12-20T11:00:00Z")"
 check "no movement after the marker: no comment" "$none" '.moved == false and .comment == null and .movements == []'
@@ -48,7 +48,7 @@ check "no movement: the body keeps the marker of the input" "$none" \
 
 old="$(run "2026-12-17T00:00:00Z")"
 check "old marker: there is movement" "$old" '.moved == true and (.comment | type == "string")'
-check "old marker: 9 movements" "$old" '.movements | length == 9'
+check "old marker: 10 movements" "$old" '.movements | length == 10'
 check "old marker: sorted by time" "$old" '.movements | map(.at) == (map(.at) | sort)'
 check "old marker: the issue was closed" "$old" \
   '[.movements[] | select(.kind == "state" and (.text | contains("Issue `#12898`: cerrado")))] | length == 1'
@@ -66,7 +66,9 @@ check "old marker: comments of OWNER, MEMBER and COLLABORATOR only" "$old" \
 check "old marker: no comment of NONE or CONTRIBUTOR" "$old" \
   '.comment | (contains("random-user") or contains("multica-team") or contains("vercel")) | not'
 check "old marker: releases with the topic and mcp or oauth on one line, or with a reference to the issue or the PR" "$old" \
-  '[.movements[] | select(.kind == "release") | .text] == ["Release `v0.16.3` menciona el tema", "Release `v0.17.0` menciona el tema"]'
+  '[.movements[] | select(.kind == "release") | .text] | .[0] == "Release `v0.16.3` menciona el tema" and .[2] == "Release `v0.17.0` menciona el tema"'
+check "old marker: a backtick in an upstream value does not close the code span" "$old" \
+  '[.movements[] | select(.kind == "release") | .text][1] == "Release `v0.16.5@evil [x](https://github.com/multica-ai/multica/issues/1)` menciona el tema"'
 check "old marker: the comment has the window" "$old" \
   '.comment | contains("2026-12-17T00:00:00Z") and contains("2026-12-20T12:00:00Z")'
 check "old marker: the body gets the new marker" "$old" \
@@ -79,7 +81,7 @@ check "old marker: the comment has the links" "$old" \
 for name in first old; do
   out="${!name}"
   check "$name: no @mention" "$out" \
-    '[.body, (.comment // "")] | map(test("(^|[^`\\w])@[A-Za-z0-9]")) | any | not'
+    '[.body, (.comment // "")] | map(gsub("`[^`]*`"; "") | test("@[A-Za-z0-9]")) | any | not'
   check "$name: every upstream link is in a code span" "$out" \
     '[.body, (.comment // "")] | map(gsub("`[^`]*`"; "") | test("github\\.com/multica-ai")) | any | not'
   check "$name: every #number is in a code span" "$out" \
