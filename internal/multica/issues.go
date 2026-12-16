@@ -461,8 +461,8 @@ type Facets struct {
 
 // IssueStatus is a status of the workspace catalog.
 type IssueStatus struct {
-	Key      string `json:"key"`
-	Name     string `json:"name"`
+	Key  string `json:"key"`
+	Name string `json:"name"`
 	// Category in v0.14.3 is the old seven-value behavior (backlog, todo,
 	// in_progress, in_review, blocked, done or cancelled), also for a custom
 	// status. A newer Multica can send the lifecycle category (unstarted,

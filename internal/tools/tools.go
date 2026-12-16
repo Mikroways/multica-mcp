@@ -11,6 +11,9 @@
 // Tools of stage 3 (read.go, write.go): listar_issues, ver_issue, ver_estado,
 // crear_issue, comentar_issue and asignar_agente. The writes that start an
 // agent need a confirmation (gate.go).
+//
+// Reports (count.go, dates.go): contar_issues, and the date filter and the
+// cursor of listar_issues. They read the issue table of Multica.
 package tools
 
 import (
@@ -136,6 +139,7 @@ func Register(s *mcp.Server, links *linking.Service, opts Options) error {
 	registerWorkspaces(s, h)
 	registerRead(s, h)
 	registerSearch(s, h)
+	registerCount(s, h)
 	registerWrite(s, h)
 	return nil
 }

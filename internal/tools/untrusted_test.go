@@ -44,6 +44,9 @@ func TestMulticaTextComesAfterTheFixedLine(t *testing.T) {
 	}{
 		{"listar_workspaces", "listar_workspaces", map[string]any{}},
 		{"listar_issues", "listar_issues", map[string]any{}},
+		{"listar_issues/fecha", "listar_issues", map[string]any{"desde": "2026-11-01T00:00:00Z"}},
+		{"contar_issues/asignado", "contar_issues", map[string]any{"agrupar_por": "asignado"}},
+		{"contar_issues/proyecto", "contar_issues", map[string]any{"agrupar_por": "proyecto"}},
 		{"buscar_issues", "buscar_issues", map[string]any{"texto": "Login"}},
 		{"ver_issue", "ver_issue", map[string]any{"issue": "MW-1"}},
 		{"ver_estado/issue", "ver_estado", map[string]any{"issue": "MW-2"}},
@@ -83,6 +86,9 @@ func TestStructuredOutputIsMarked(t *testing.T) {
 	}{
 		{"listar_workspaces", "listar_workspaces", map[string]any{}},
 		{"listar_issues", "listar_issues", map[string]any{}},
+		{"listar_issues/fecha", "listar_issues", map[string]any{"desde": "2026-11-01T00:00:00Z"}},
+		{"contar_issues/asignado", "contar_issues", map[string]any{"agrupar_por": "asignado"}},
+		{"contar_issues/proyecto", "contar_issues", map[string]any{"agrupar_por": "proyecto"}},
 		{"buscar_issues", "buscar_issues", map[string]any{"texto": "Login"}},
 		{"ver_issue", "ver_issue", map[string]any{"issue": "MW-1"}},
 		{"ver_estado/issue", "ver_estado", map[string]any{"issue": "MW-2"}},

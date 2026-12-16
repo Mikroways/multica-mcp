@@ -36,6 +36,9 @@ type API interface {
 	Agents(ctx context.Context, bearer, workspace string) ([]multica.Agent, error)
 	Squads(ctx context.Context, bearer, workspace string) ([]multica.Squad, error)
 	Projects(ctx context.Context, bearer, workspace string) ([]multica.Project, error)
+	IssueTableRows(ctx context.Context, bearer, workspace string, q multica.TableQuery, limit int, cursor string) (multica.TablePage, error)
+	IssueTableFacets(ctx context.Context, bearer, workspace string, q multica.TableQuery, kinds ...string) (multica.Facets, error)
+	IssueStatuses(ctx context.Context, bearer, workspace string) ([]multica.IssueStatus, error)
 }
 
 // lastWorkspace keeps the last workspace that each user used.
@@ -76,6 +79,7 @@ type call struct {
 	members  []multica.Member
 	squads   []multica.Squad
 	projects []multica.Project
+	statuses []multica.IssueStatus
 }
 
 func (c *call) user() string { return oauth.UserID(c.id.Issuer, c.id.Subject) }
@@ -445,4 +449,96 @@ func slicesDelete(xs []string, x string) []string {
 		}
 	}
 	return out
+}
+
+// projectName returns the name of a project ID, or "un proyecto" (for
+// example, an archived project).
+func (c *call) projectName(ctx context.Context, id string) string {
+	if c.loadProjects(ctx) == nil {
+		for _, p := range c.projects {
+			if p.ID == id {
+				return p.Title
+			}
+		}
+	}
+	return "un proyecto"
+}
+
+// assigneeKind is the type of an assignee in words.
+var assigneeKind = map[string]string{"member": "persona", "agent": "agente", "squad": "squad"}
+
+// loadStatuses reads the status catalog of the workspace once per call.
+func (c *call) loadStatuses(ctx context.Context) error {
+	if c.statuses != nil {
+		return nil
+	}
+	st, err := c.api.IssueStatuses(ctx, c.pat, c.ws.ID)
+	if err != nil {
+		return err
+	}
+	if st == nil {
+		st = []multica.IssueStatus{}
+	}
+	c.statuses = st
+	return nil
+}
+
+// statusCategory maps a category of the catalog to the lifecycle category.
+// Multica v0.14.3 sends the seven-value behavior; a newer one can send the
+// lifecycle category (server/internal/issuestatus/issuestatus.go:153-166).
+var statusCategory = map[string]string{
+	"backlog": "unstarted", "todo": "unstarted", "unstarted": "unstarted",
+	"in_progress": "started", "in_review": "started", "blocked": "started", "started": "started",
+	"done": "done", "cancelled": "closed", "closed": "closed",
+}
+
+// builtInStatuses are the seven statuses of every workspace, in order.
+var builtInStatuses = []string{"backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"}
+
+// expandCategories returns the status keys of the categories, like the
+// status_categories filter of GET /api/issues (issuestatus.ExpandCategories):
+// the built-in statuses and the custom ones of the catalog, also archived.
+func (c *call) expandCategories(ctx context.Context, categories []string) ([]string, error) {
+	if err := c.loadStatuses(ctx); err != nil {
+		return nil, err
+	}
+	want := map[string]bool{}
+	for _, cat := range categories {
+		want[cat] = true
+	}
+	seen := map[string]bool{}
+	var keys []string
+	add := func(k string) {
+		if !seen[k] {
+			seen[k] = true
+			keys = append(keys, k)
+		}
+	}
+	for _, k := range builtInStatuses {
+		if want[statusCategory[k]] {
+			add(k)
+		}
+	}
+	for _, st := range c.statuses {
+		if want[statusCategory[st.Category]] && st.Key != "" {
+			add(st.Key)
+		}
+	}
+	return keys, nil
+}
+
+// statusName returns the status in words: the built-in words, or the name
+// of the catalog for a custom status.
+func (c *call) statusName(ctx context.Context, key string) string {
+	if t, ok := statusText[key]; ok {
+		return t
+	}
+	if c.loadStatuses(ctx) == nil {
+		for _, st := range c.statuses {
+			if st.Key == key && st.Name != "" {
+				return st.Name
+			}
+		}
+	}
+	return key
 }

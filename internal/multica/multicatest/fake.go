@@ -70,6 +70,9 @@ type Server struct {
 	blind    bool
 	started  []Run
 	idemKeys []string
+
+	// Issue table (table.go).
+	tableQueries []json.RawMessage
 }
 
 // New starts a fake server. It stops at the end of the test.

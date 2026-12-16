@@ -237,15 +237,24 @@ func TestIssueToolsLogsNeverContainSecrets(t *testing.T) {
 	callT("crear_issue", map[string]any{"titulo": "titulo-de-prueba"})
 	callT("ver_issue", map[string]any{"issue": "MW-1"})
 	callT("ver_estado", map[string]any{})
+	// The issue table: a date, a cursor and 500s with the secrets in the body.
+	const since = "2026-11-01T00:00:00Z"
+	callT("listar_issues", map[string]any{"desde": since})
+	fake.FailRead("POST /api/issues/table/rows", 500, `{"error":"`+pat+` `+confirmation+`"}`)
+	callT("listar_issues", map[string]any{"desde": since, "asignado": "Ingeniero"})
+	callT("contar_issues", map[string]any{"agrupar_por": "asignado", "desde": since})
+	fake.FailRead("POST /api/issues/table/facets", 500, `{"error":"`+pat+`"}`)
+	callT("contar_issues", map[string]any{})
 
 	logs := e.logs.String()
 	for _, want := range []string{`"tool":"comentar_issue"`, `"tool":"listar_issues"`, `"tool":"crear_issue"`,
+		`"tool":"contar_issues"`, `"multica_route":"/api/issues/table/rows"`, `"multica_route":"/api/issues/table/facets"`,
 		`"msg":"tool error"`, `"multica_status":500`, `"multica_route":"/api/issues"`} {
 		if !strings.Contains(logs, want) {
 			t.Fatalf("logs do not contain %s (the test needs real log lines):\n%s", want, logs)
 		}
 	}
-	for _, s := range []string{token, pat, confirmation, oauthtest.Email, comment, "titulo-de-prueba", "Título secreto", "Ingeniero"} {
+	for _, s := range []string{token, pat, confirmation, oauthtest.Email, comment, "titulo-de-prueba", "Título secreto", "Ingeniero", since} {
 		if strings.Contains(logs, s) {
 			t.Fatalf("logs contain a test value %q", s)
 		}

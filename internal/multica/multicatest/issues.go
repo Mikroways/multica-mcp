@@ -11,11 +11,16 @@ import (
 	"time"
 )
 
-// Issue is an issue of the fake server.
+// Issue is an issue of the fake server. A zero CreatedAt is one minute after
+// the issue before; a zero UpdatedAt is CreatedAt.
 type Issue struct {
 	ID, Identifier, Title, Description, Status, Priority string
 	AssigneeType, AssigneeID, ProjectID                  string
+	CreatedAt, UpdatedAt                                 time.Time
 }
+
+// issueEpoch is the CreatedAt of the first issue of a workspace without a time.
+var issueEpoch = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 
 // Comment is a comment of the fake server.
 type Comment struct {
@@ -44,6 +49,7 @@ type directory struct {
 	progress map[string][2]int // parent issue id -> total, done
 	working  []map[string]any
 	handoff  map[string]string // project id -> agent id of the start step
+	statuses []Status          // custom statuses
 }
 
 func (s *Server) dirLocked(ws string) *directory {
@@ -129,6 +135,12 @@ func (s *Server) addIssueLocked(ws string, is Issue) *Issue {
 	}
 	if is.Status == "" {
 		is.Status = "todo"
+	}
+	if is.CreatedAt.IsZero() {
+		is.CreatedAt = issueEpoch.Add(time.Duration(len(d.issues)) * time.Minute)
+	}
+	if is.UpdatedAt.IsZero() {
+		is.UpdatedAt = is.CreatedAt
 	}
 	p := &is
 	d.issues = append(d.issues, p)
@@ -238,6 +250,7 @@ func (s *Server) registerIssues(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/agents", s.wsAuth(s.agents))
 	mux.HandleFunc("GET /api/squads", s.wsAuth(s.squads))
 	mux.HandleFunc("GET /api/projects", s.wsAuth(s.projects))
+	s.registerTable(mux)
 }
 
 func memberOf(u *user, ws string) bool {
@@ -283,7 +296,7 @@ func issueJSON(is *Issue) map[string]any {
 		"id": is.ID, "identifier": is.Identifier, "title": is.Title, "description": is.Description,
 		"status": is.Status, "status_name": is.Status, "status_category": is.Status, "priority": is.Priority,
 		"assignee_type": assigneeType, "assignee_id": assigneeID, "project_id": projectID,
-		"updated_at": "2026-12-09T10:00:00Z",
+		"created_at": is.CreatedAt.Format(time.RFC3339), "updated_at": is.UpdatedAt.Format(time.RFC3339),
 	}
 }
 
@@ -325,7 +338,9 @@ func (s *Server) listIssues(w http.ResponseWriter, r *http.Request, d *directory
 			q.Get("project_id") != "" && is.ProjectID != q.Get("project_id"):
 			continue
 		}
-		match = append(match, issueJSON(is))
+		m := issueJSON(is)
+		m["status_name"] = statusNameLocked(d, is.Status)
+		match = append(match, m)
 	}
 	s.mu.Unlock()
 	// As Multica v0.14.3: limit 1 to 100 (100 by default), offset, and the
