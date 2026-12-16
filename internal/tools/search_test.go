@@ -248,7 +248,7 @@ func TestBuscarIssuesPages(t *testing.T) {
 
 func TestBuscarIssuesMulticaErrors(t *testing.T) {
 	e := searchEnv(t)
-	e.fake.FailNext(searchRoute, 503, `{"error":"search timed out"}`)
+	e.fake.FailRead(searchRoute, 503, `{"error":"search timed out"}`)
 	text, isErr, _ := e.tool(t, "buscar_issues", map[string]any{"texto": "vpn"})
 	if !isErr || text != "Multica no responde. Probá en un rato." {
 		t.Fatalf("503: %q (error %v)", text, isErr)

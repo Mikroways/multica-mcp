@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Mikroways/multica-mcp/internal/multica"
 )
@@ -61,12 +62,15 @@ type route = struct {
 
 const issueJSON = `{"id":"i-1","identifier":"MW-7","title":"Arreglar login","description":"Detalle",
 "status":"in_progress","status_name":"En curso","status_category":"in_progress","priority":"high",
-"assignee_type":"agent","assignee_id":"a-1","project_id":"p-1","updated_at":"2026-12-09T10:00:00Z"}`
+"assignee_type":"agent","assignee_id":"a-1","project_id":"p-1","created_at":"2026-12-01T08:30:00-03:00",
+"updated_at":"2026-12-09T10:00:00Z"}`
 
 var wantIssue = multica.Issue{
 	ID: "i-1", Identifier: "MW-7", Title: "Arreglar login", Description: "Detalle",
 	Status: "in_progress", StatusName: "En curso", Priority: "high",
 	AssigneeType: "agent", AssigneeID: "a-1", ProjectID: "p-1",
+	CreatedAt: multica.Time{Time: time.Date(2026, 12, 1, 11, 30, 0, 0, time.UTC)},
+	UpdatedAt: multica.Time{Time: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)},
 }
 
 func TestListIssues(t *testing.T) {

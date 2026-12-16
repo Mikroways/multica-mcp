@@ -141,7 +141,7 @@ func TestLinkingLogsNeverContainSecrets(t *testing.T) {
 	jwts := fake.JWTs()
 	callT("listar_workspaces", map[string]any{})
 	// Error path: a 500 of Multica with the secrets in the body.
-	fake.FailNext("GET /api/workspaces", 500, `{"error":"`+pat+` `+strings.Join(jwts, " ")+` `+code+`"}`)
+	fake.FailRead("GET /api/workspaces", 500, `{"error":"`+pat+` `+strings.Join(jwts, " ")+` `+code+`"}`)
 	callT("listar_workspaces", map[string]any{})
 	// Error path: Multica down while unlinking.
 	fake.FailNext("DELETE /api/tokens/{id}", 503, `{"error":"`+pat+`"}`)
@@ -231,21 +231,30 @@ func TestIssueToolsLogsNeverContainSecrets(t *testing.T) {
 	}
 	// Error paths: a used value, and 500s of Multica with the secrets in the body.
 	callT("comentar_issue", map[string]any{"issue": "MW-1", "texto": comment, "confirmacion": confirmation})
-	fake.FailNext("GET /api/issues", 500, `{"error":"`+pat+` `+confirmation+`"}`)
+	fake.FailRead("GET /api/issues", 500, `{"error":"`+pat+` `+confirmation+`"}`)
 	callT("listar_issues", map[string]any{"asignado": "Ingeniero"})
 	fake.FailNext("POST /api/issues", 500, `{"error":"`+pat+`","code":"`+pat+`"}`)
 	callT("crear_issue", map[string]any{"titulo": "titulo-de-prueba"})
 	callT("ver_issue", map[string]any{"issue": "MW-1"})
 	callT("ver_estado", map[string]any{})
+	// The issue table: a date, a cursor and 500s with the secrets in the body.
+	const since = "2026-11-01T00:00:00Z"
+	callT("listar_issues", map[string]any{"desde": since})
+	fake.FailRead("POST /api/issues/table/rows", 500, `{"error":"`+pat+` `+confirmation+`"}`)
+	callT("listar_issues", map[string]any{"desde": since, "asignado": "Ingeniero"})
+	callT("contar_issues", map[string]any{"agrupar_por": "asignado", "desde": since})
+	fake.FailRead("POST /api/issues/table/facets", 500, `{"error":"`+pat+`"}`)
+	callT("contar_issues", map[string]any{})
 
 	logs := e.logs.String()
 	for _, want := range []string{`"tool":"comentar_issue"`, `"tool":"listar_issues"`, `"tool":"crear_issue"`,
+		`"tool":"contar_issues"`, `"multica_route":"/api/issues/table/rows"`, `"multica_route":"/api/issues/table/facets"`,
 		`"msg":"tool error"`, `"multica_status":500`, `"multica_route":"/api/issues"`} {
 		if !strings.Contains(logs, want) {
 			t.Fatalf("logs do not contain %s (the test needs real log lines):\n%s", want, logs)
 		}
 	}
-	for _, s := range []string{token, pat, confirmation, oauthtest.Email, comment, "titulo-de-prueba", "Título secreto", "Ingeniero"} {
+	for _, s := range []string{token, pat, confirmation, oauthtest.Email, comment, "titulo-de-prueba", "Título secreto", "Ingeniero", since} {
 		if strings.Contains(logs, s) {
 			t.Fatalf("logs contain a test value %q", s)
 		}
@@ -296,11 +305,11 @@ func TestSearchLogsNeverContainTheText(t *testing.T) {
 	callT(map[string]any{"texto": text, "pagina": 2})
 	callT(map[string]any{"texto": "otro-texto-sin-resultados"})
 	// Error paths: Multica fails with the text in the body.
-	fake.FailNext("GET /api/issues/search", 500, `{"error":"`+text+`","code":"`+text+`"}`)
+	fake.FailRead("GET /api/issues/search", 500, `{"error":"`+text+`","code":"`+text+`"}`)
 	callT(map[string]any{"texto": text})
 	fake.FailNext("GET /api/issues/search", 400, `{"error":"bad `+text+`"}`)
 	callT(map[string]any{"texto": text, "incluir_cerrados": true})
-	fake.FailNext("GET /api/projects", 503, `{"error":"`+text+`"}`)
+	fake.FailRead("GET /api/projects", 503, `{"error":"`+text+`"}`)
 	callT(map[string]any{"texto": text, "proyecto": "multica"})
 
 	logs := e.logs.String()
