@@ -84,7 +84,7 @@ func newEnv(t *testing.T) *env {
 func (e *env) service(kr *keyring.Keyring) *Service {
 	cfg := DefaultConfig()
 	cfg.Now = e.clock.now
-	mc := multica.New(e.fake.URL(), &http.Client{Timeout: 5 * time.Second}, "test")
+	mc := multica.New(e.fake.URL(), &http.Client{Timeout: 5 * time.Second}, "test").WithRetryWait(time.Millisecond)
 	return New(e.st, kr, e.mac, mc, slog.New(slog.NewJSONHandler(io.MultiWriter(e.logs), nil)), cfg)
 }
 

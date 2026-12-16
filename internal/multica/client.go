@@ -66,10 +66,20 @@ type Workspace struct{ ID, Name, Slug, IssuePrefix string }
 
 // Client calls the Multica API.
 type Client struct {
-	base    string
-	hc      *http.Client
-	version string
+	base      string
+	hc        *http.Client
+	version   string
+	retryWait time.Duration
 }
+
+// Retries of a read: after a 5xx or no response (for example a timeout),
+// a read tries again. Writes never try again: Multica can have done the
+// write before the error.
+const (
+	readAttempts     = 3
+	defaultRetryWait = 300 * time.Millisecond
+	maxRetryWait     = 2 * time.Second
+)
 
 // New returns a client for the API at baseURL (for example https://api-multica.example.com).
 // With hc nil, it uses a client with a timeout of 15 s.
@@ -77,7 +87,14 @@ func New(baseURL string, hc *http.Client, version string) *Client {
 	if hc == nil {
 		hc = &http.Client{Timeout: 15 * time.Second}
 	}
-	return &Client{base: strings.TrimSuffix(baseURL, "/"), hc: hc, version: version}
+	return &Client{base: strings.TrimSuffix(baseURL, "/"), hc: hc, version: version, retryWait: defaultRetryWait}
+}
+
+// WithRetryWait sets the first wait between two attempts of a read. Each
+// next wait is double, up to 2 s. It returns c.
+func (c *Client) WithRetryWait(d time.Duration) *Client {
+	c.retryWait = d
+	return c
 }
 
 // do sends a request. route is the path for errors; path is the real path.
@@ -90,6 +107,8 @@ type call struct {
 	method, route, path, bearer string
 	workspace                   string // X-Workspace-ID
 	idempotencyKey              string // Idempotency-Key
+	// read marks a POST without side effects (a query). GET is always a read.
+	read bool
 }
 
 var codeRe = regexp.MustCompile(`^[a-z_]{1,64}$`)
@@ -105,21 +124,54 @@ func errorCode(b []byte) string {
 	return v.Code
 }
 
+// send sends a request. A read tries again after a 5xx or no response, with
+// a wait between attempts.
 func (c *Client) send(ctx context.Context, cl call, in, out any) error {
-	method, route, path, bearer := cl.method, cl.route, cl.path, cl.bearer
-	var body io.Reader
+	var payload []byte
 	if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
-			return fmt.Errorf("multica: %s %s: encode request", method, route)
+			return fmt.Errorf("multica: %s %s: encode request", cl.method, cl.route)
 		}
-		body = bytes.NewReader(b)
+		payload = b
+	}
+	attempts := 1
+	if cl.read || cl.method == http.MethodGet {
+		attempts = readAttempts
+	}
+	wait := c.retryWait
+	for i := 1; ; i++ {
+		err := c.sendOnce(ctx, cl, payload, in != nil, out)
+		if err == nil || i == attempts || !IsUnavailable(err) || ctx.Err() != nil {
+			return err
+		}
+		d := wait
+		var ae *APIError
+		if errors.As(err, &ae) && ae.RetryAfter > d {
+			d = ae.RetryAfter
+		}
+		t := time.NewTimer(min(d, maxRetryWait))
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return err
+		case <-t.C:
+		}
+		wait *= 2
+	}
+}
+
+func (c *Client) sendOnce(ctx context.Context, cl call, payload []byte, hasBody bool, out any) error {
+	method, route, path, bearer := cl.method, cl.route, cl.path, cl.bearer
+	var body io.Reader
+	if hasBody {
+		body = bytes.NewReader(payload)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
 	if err != nil {
 		return fmt.Errorf("multica: %s %s: bad request", method, route)
 	}
-	if in != nil {
+	if hasBody {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/json")

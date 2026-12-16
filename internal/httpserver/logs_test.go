@@ -141,7 +141,7 @@ func TestLinkingLogsNeverContainSecrets(t *testing.T) {
 	jwts := fake.JWTs()
 	callT("listar_workspaces", map[string]any{})
 	// Error path: a 500 of Multica with the secrets in the body.
-	fake.FailNext("GET /api/workspaces", 500, `{"error":"`+pat+` `+strings.Join(jwts, " ")+` `+code+`"}`)
+	fake.FailRead("GET /api/workspaces", 500, `{"error":"`+pat+` `+strings.Join(jwts, " ")+` `+code+`"}`)
 	callT("listar_workspaces", map[string]any{})
 	// Error path: Multica down while unlinking.
 	fake.FailNext("DELETE /api/tokens/{id}", 503, `{"error":"`+pat+`"}`)
@@ -231,7 +231,7 @@ func TestIssueToolsLogsNeverContainSecrets(t *testing.T) {
 	}
 	// Error paths: a used value, and 500s of Multica with the secrets in the body.
 	callT("comentar_issue", map[string]any{"issue": "MW-1", "texto": comment, "confirmacion": confirmation})
-	fake.FailNext("GET /api/issues", 500, `{"error":"`+pat+` `+confirmation+`"}`)
+	fake.FailRead("GET /api/issues", 500, `{"error":"`+pat+` `+confirmation+`"}`)
 	callT("listar_issues", map[string]any{"asignado": "Ingeniero"})
 	fake.FailNext("POST /api/issues", 500, `{"error":"`+pat+`","code":"`+pat+`"}`)
 	callT("crear_issue", map[string]any{"titulo": "titulo-de-prueba"})
@@ -296,11 +296,11 @@ func TestSearchLogsNeverContainTheText(t *testing.T) {
 	callT(map[string]any{"texto": text, "pagina": 2})
 	callT(map[string]any{"texto": "otro-texto-sin-resultados"})
 	// Error paths: Multica fails with the text in the body.
-	fake.FailNext("GET /api/issues/search", 500, `{"error":"`+text+`","code":"`+text+`"}`)
+	fake.FailRead("GET /api/issues/search", 500, `{"error":"`+text+`","code":"`+text+`"}`)
 	callT(map[string]any{"texto": text})
 	fake.FailNext("GET /api/issues/search", 400, `{"error":"bad `+text+`"}`)
 	callT(map[string]any{"texto": text, "incluir_cerrados": true})
-	fake.FailNext("GET /api/projects", 503, `{"error":"`+text+`"}`)
+	fake.FailRead("GET /api/projects", 503, `{"error":"`+text+`"}`)
 	callT(map[string]any{"texto": text, "proyecto": "multica"})
 
 	logs := e.logs.String()

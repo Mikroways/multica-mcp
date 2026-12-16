@@ -213,6 +213,17 @@ func (s *Server) FailNext(pattern string, status int, body string) {
 	s.fail[pattern] = append(s.fail[pattern], failure{status, body})
 }
 
+// ReadAttempts is the number of attempts of a read of the client.
+const ReadAttempts = 3
+
+// FailRead makes every attempt of the next read of pattern return status
+// and body: the client tries a read again after a 5xx.
+func (s *Server) FailRead(pattern string, status int, body string) {
+	for range ReadAttempts {
+		s.FailNext(pattern, status, body)
+	}
+}
+
 // Calls returns the number of requests to pattern.
 func (s *Server) Calls(pattern string) int {
 	s.mu.Lock()

@@ -177,7 +177,7 @@ func TestMulticaForbiddenAndDown(t *testing.T) {
 	le.Fake.FailNext("GET /api/workspaces", 403, `{"error":"no"}`)
 	text, isErr := call(t, cs, "listar_workspaces", nil)
 	mustContain(t, text, isErr, true, "No tenés permiso")
-	le.Fake.FailNext("GET /api/workspaces", 503, "")
+	le.Fake.FailRead("GET /api/workspaces", 503, "")
 	text, isErr = call(t, cs, "listar_workspaces", nil)
 	mustContain(t, text, isErr, true, "Multica no responde. Probá en un rato.")
 }

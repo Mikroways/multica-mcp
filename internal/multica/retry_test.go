@@ -1,0 +1,116 @@
+package multica_test
+
+import (
+	"context"
+	"net/http"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Mikroways/multica-mcp/internal/multica"
+)
+
+// A read that gets a 5xx tries again, up to three attempts in total.
+func TestReadRetriesOn5xx(t *testing.T) {
+	f, c := setup(t)
+	c.WithRetryWait(time.Millisecond)
+	f.FailNext("GET /api/workspaces", 503, "")
+	f.FailNext("GET /api/workspaces", 500, "")
+	ws, err := c.ListWorkspaces(context.Background(), patOf(t, f, c))
+	if err != nil || len(ws) != 1 {
+		t.Fatalf("workspaces: %v %v", err, ws)
+	}
+	if n := f.Calls("GET /api/workspaces"); n != 3 {
+		t.Fatalf("%d calls, want 3", n)
+	}
+}
+
+func TestReadGivesUpAfterThreeAttempts(t *testing.T) {
+	f, c := setup(t)
+	c.WithRetryWait(time.Millisecond)
+	for range 4 {
+		f.FailNext("GET /api/workspaces", 502, "")
+	}
+	_, err := c.ListWorkspaces(context.Background(), "mul_x")
+	if multica.StatusOf(err) != 502 || !multica.IsUnavailable(err) {
+		t.Fatalf("err = %v", err)
+	}
+	if n := f.Calls("GET /api/workspaces"); n != 3 {
+		t.Fatalf("%d calls, want 3", n)
+	}
+}
+
+// A 4xx is an answer: the client does not try again.
+func TestReadDoesNotRetryOn4xx(t *testing.T) {
+	f, c := setup(t)
+	c.WithRetryWait(time.Millisecond)
+	f.FailNext("GET /api/workspaces", 403, "")
+	_, err := c.ListWorkspaces(context.Background(), "mul_x")
+	if multica.StatusOf(err) != 403 || f.Calls("GET /api/workspaces") != 1 {
+		t.Fatalf("err = %v, calls %d", err, f.Calls("GET /api/workspaces"))
+	}
+}
+
+// A write never tries again: Multica can have done it before the 5xx.
+func TestWriteDoesNotRetry(t *testing.T) {
+	f, c := setup(t)
+	c.WithRetryWait(time.Millisecond)
+	f.FailNext("POST /api/issues", 503, "")
+	_, err := c.CreateIssue(context.Background(), patOf(t, f, c), "ws-1", multica.NewIssue{Title: "x"})
+	if multica.StatusOf(err) != 503 || f.Calls("POST /api/issues") != 1 {
+		t.Fatalf("err = %v, calls %d", err, f.Calls("POST /api/issues"))
+	}
+}
+
+// A read that times out tries again.
+func TestReadRetriesOnTimeout(t *testing.T) {
+	var n atomic.Int32
+	srv := newRawServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if n.Add(1) == 1 {
+			select {
+			case <-time.After(2 * time.Second):
+			case <-r.Context().Done():
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"id":"ws-1","name":"Acme"}]`))
+	})
+	c := multica.New(srv, &http.Client{Timeout: 200 * time.Millisecond}, "test").WithRetryWait(time.Millisecond)
+	ws, err := c.ListWorkspaces(context.Background(), "mul_x")
+	if err != nil || len(ws) != 1 || n.Load() != 2 {
+		t.Fatalf("workspaces: %v %v, %d calls", err, ws, n.Load())
+	}
+}
+
+// A canceled context stops the attempts.
+func TestRetryStopsWithTheContext(t *testing.T) {
+	f, c := setup(t)
+	c.WithRetryWait(time.Hour)
+	f.FailNext("GET /api/workspaces", 503, "")
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := c.ListWorkspaces(ctx, "mul_x")
+	if err == nil || time.Since(start) > 5*time.Second || f.Calls("GET /api/workspaces") != 1 {
+		t.Fatalf("err = %v after %v, calls %d", err, time.Since(start), f.Calls("GET /api/workspaces"))
+	}
+}
+
+// patOf links the test user and returns a PAT.
+func patOf(t *testing.T, f interface{ Code(string) string }, c *multica.Client) string {
+	t.Helper()
+	ctx := context.Background()
+	if err := c.SendCode(ctx, email); err != nil {
+		t.Fatal(err)
+	}
+	jwt, err := c.VerifyCode(ctx, email, f.Code(email))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := c.CreateToken(ctx, jwt, "t", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tok.Secret
+}
