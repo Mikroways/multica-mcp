@@ -1,6 +1,7 @@
 //go:build contract
 
-// Contract test of the issue endpoints against a real Multica v0.14.3: the
+// Contract test of the issue endpoints against a real Multica (the pinned
+// version of test/contract/multica.env, or the one of MULTICA_CONTRACT_IMAGE): the
 // directory, issues, comments, previews of runs and the workspace isolation.
 // Run it with test/contract/run.sh.
 // It needs MULTICA_CONTRACT_URL and MULTICA_CONTRACT_DEV_CODE.

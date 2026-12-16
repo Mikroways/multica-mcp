@@ -1,8 +1,10 @@
 //go:build contract
 
-// Contract test of the linking flow against a real Multica v0.14.3.
-// Run it with test/contract/run.sh. It needs MULTICA_CONTRACT_URL and
-// MULTICA_CONTRACT_DEV_CODE (the development code of that Multica).
+// Contract test of the linking flow against a real Multica (the pinned
+// version of test/contract/multica.env, or the one of MULTICA_CONTRACT_IMAGE).
+// Run it with test/contract/run.sh. It needs MULTICA_CONTRACT_URL,
+// MULTICA_CONTRACT_DEV_CODE (the development code of that Multica) and
+// MULTICA_CONTRACT_COMMIT (the start of its commit).
 package linking
 
 import (
@@ -25,9 +27,6 @@ import (
 	"github.com/Mikroways/multica-mcp/internal/multica"
 	"github.com/Mikroways/multica-mcp/internal/store"
 )
-
-// contractCommit is the commit of Multica v0.14.3.
-const contractCommit = "5258ad93a"
 
 // recorder wraps the real client. It keeps the JWT and the PATs in memory,
 // for the checks of the test, and creates a workspace after verify-code
@@ -99,12 +98,13 @@ func postJSON(ctx context.Context, url, bearer string, body any) error {
 func TestContractLinkingFlow(t *testing.T) {
 	base := os.Getenv("MULTICA_CONTRACT_URL")
 	code := os.Getenv("MULTICA_CONTRACT_DEV_CODE")
-	if base == "" || code == "" {
-		t.Skip("MULTICA_CONTRACT_URL and MULTICA_CONTRACT_DEV_CODE are not set (use test/contract/run.sh)")
+	contractCommit := os.Getenv("MULTICA_CONTRACT_COMMIT")
+	if base == "" || code == "" || contractCommit == "" {
+		t.Skip("MULTICA_CONTRACT_URL, MULTICA_CONTRACT_DEV_CODE and MULTICA_CONTRACT_COMMIT are not set (use test/contract/run.sh)")
 	}
 	ctx := context.Background()
 
-	// The pinned version.
+	// The expected version.
 	resp, err := http.Get(base + "/health")
 	if err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestContractLinkingFlow(t *testing.T) {
 	health, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if !strings.Contains(string(health), contractCommit) {
-		t.Fatalf("Multica is not v0.14.3 (commit %s): %s", contractCommit, health)
+		t.Fatalf("Multica is not the expected version (commit %s): %s", contractCommit, health)
 	}
 
 	st, err := store.Open(ctx, store.DriverSQLite, filepath.Join(t.TempDir(), "l.db"), store.Options{})
