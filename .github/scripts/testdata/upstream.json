@@ -1,0 +1,203 @@
+{
+  "since": null,
+  "now": "2026-12-20T12:00:00Z",
+  "marker_key": "mcp-multiworkspace-watch",
+  "issue": {
+    "number": 12898,
+    "title": "[Feature]: Public MCP Allow selecting multiple or all workspaces",
+    "state": "open",
+    "state_reason": null,
+    "html_url": "https://github.com/multica-ai/multica/issues/12898"
+  },
+  "issue_events": [
+    {
+      "event": "mentioned",
+      "created_at": "2026-12-17T09:00:00Z",
+      "actor": {
+        "login": "someone"
+      }
+    },
+    {
+      "event": "closed",
+      "created_at": "2026-12-18T09:00:00Z",
+      "actor": {
+        "login": "maintainer-a"
+      }
+    },
+    {
+      "event": "reopened",
+      "created_at": "2026-12-19T09:00:00Z",
+      "actor": {
+        "login": "maintainer-a"
+      }
+    }
+  ],
+  "issue_comments": [
+    {
+      "created_at": "2026-12-16T10:07:28Z",
+      "author_association": "CONTRIBUTOR",
+      "user": {
+        "login": "multica-team[bot]"
+      },
+      "html_url": "https://github.com/multica-ai/multica/issues/12898#issuecomment-1"
+    },
+    {
+      "created_at": "2026-12-18T10:00:00Z",
+      "author_association": "MEMBER",
+      "user": {
+        "login": "maintainer-b"
+      },
+      "html_url": "https://github.com/multica-ai/multica/issues/12898#issuecomment-2"
+    },
+    {
+      "created_at": "2026-12-18T11:00:00Z",
+      "author_association": "NONE",
+      "user": {
+        "login": "random-user"
+      },
+      "html_url": "https://github.com/multica-ai/multica/issues/12898#issuecomment-3"
+    }
+  ],
+  "pr": {
+    "number": 12905,
+    "title": "feat(mcp): support multi-workspace OAuth authorization",
+    "state": "closed",
+    "merged": true,
+    "draft": false,
+    "html_url": "https://github.com/multica-ai/multica/pull/12905"
+  },
+  "pr_events": [
+    {
+      "event": "subscribed",
+      "created_at": "2026-12-16T12:24:11Z",
+      "actor": {
+        "login": "author"
+      }
+    },
+    {
+      "event": "merged",
+      "created_at": "2026-12-19T15:00:00Z",
+      "actor": {
+        "login": "maintainer-a"
+      }
+    },
+    {
+      "event": "closed",
+      "created_at": "2026-12-19T15:00:00Z",
+      "actor": {
+        "login": "maintainer-a"
+      }
+    },
+    {
+      "event": "reopened",
+      "created_at": "2026-12-20T13:00:00Z",
+      "actor": {
+        "login": "maintainer-a"
+      }
+    }
+  ],
+  "pr_comments": [
+    {
+      "created_at": "2026-12-16T12:24:10Z",
+      "author_association": "NONE",
+      "user": {
+        "login": "vercel[bot]"
+      },
+      "html_url": "https://github.com/multica-ai/multica/pull/12905#issuecomment-4"
+    },
+    {
+      "created_at": "2026-12-19T14:00:00Z",
+      "author_association": "OWNER",
+      "user": {
+        "login": "maintainer-c"
+      },
+      "html_url": "https://github.com/multica-ai/multica/pull/12905#issuecomment-5"
+    },
+    {
+      "created_at": "2026-12-19T14:30:00Z",
+      "author_association": "COLLABORATOR",
+      "user": {
+        "login": "maintainer-d"
+      },
+      "html_url": "https://github.com/multica-ai/multica/pull/12905#issuecomment-6"
+    }
+  ],
+  "pr_reviews": [
+    {
+      "state": "APPROVED",
+      "submitted_at": "2026-12-19T13:00:00Z",
+      "author_association": "MEMBER",
+      "user": {
+        "login": "maintainer-b"
+      },
+      "html_url": "https://github.com/multica-ai/multica/pull/12905#pullrequestreview-7"
+    },
+    {
+      "state": "PENDING",
+      "user": {
+        "login": "maintainer-e"
+      },
+      "html_url": "https://github.com/multica-ai/multica/pull/12905#pullrequestreview-8"
+    }
+  ],
+  "releases": [
+    {
+      "tag_name": "v0.17.1",
+      "name": "v0.17.1",
+      "draft": false,
+      "published_at": "2026-12-21T10:00:00Z",
+      "body": "* feat(mcp): support multi-workspace OAuth authorization (#12905)",
+      "html_url": "https://github.com/multica-ai/multica/releases/tag/v0.17.1"
+    },
+    {
+      "tag_name": "v0.17.0",
+      "name": "v0.17.0",
+      "draft": false,
+      "published_at": "2026-12-20T10:00:00Z",
+      "body": "* feat(mcp): support multi-workspace OAuth authorization (#12905)",
+      "html_url": "https://github.com/multica-ai/multica/releases/tag/v0.17.0"
+    },
+    {
+      "tag_name": "v0.16.5`@evil [x](https://github.com/multica-ai/multica/issues/1)`",
+      "name": "v0.16.5",
+      "draft": false,
+      "published_at": "2026-12-19T07:00:00Z",
+      "body": "* feat(mcp): all workspaces (#13001)",
+      "html_url": "https://github.com/multica-ai/multica/releases/tag/v0.16.5"
+    },
+    {
+      "tag_name": "v0.16.4",
+      "name": "v0.16.4",
+      "draft": false,
+      "published_at": "2026-12-19T06:00:00Z",
+      "body": "* feat(daemon): multi-workspace support with hot-reload\n* fix(mcp): unrelated fix",
+      "html_url": "https://github.com/multica-ai/multica/releases/tag/v0.16.4"
+    },
+    {
+      "tag_name": "v0.16.3",
+      "name": "v0.16.3",
+      "draft": false,
+      "published_at": "2026-12-19T00:00:00Z",
+      "body": "* fix(chat): unrelated\n* feat(MCP): allow all_workspaces at consent (#13000)",
+      "html_url": "https://github.com/multica-ai/multica/releases/tag/v0.16.3"
+    },
+    {
+      "tag_name": "v0.16.2",
+      "name": "v0.16.2",
+      "draft": false,
+      "published_at": "2026-12-18T10:00:00Z",
+      "body": "* fix(chat): unrelated (#129050)",
+      "html_url": "https://github.com/multica-ai/multica/releases/tag/v0.16.2"
+    },
+    {
+      "tag_name": "v0.16.9",
+      "name": "v0.16.9",
+      "draft": true,
+      "published_at": null,
+      "body": "* all_workspaces draft",
+      "html_url": "https://github.com/multica-ai/multica/releases/tag/untagged"
+    }
+  ],
+  "topic_pattern": "multi-workspace|multiple workspaces|all workspaces|workspace_ids|all_workspaces",
+  "context_pattern": "mcp|oauth"
+}

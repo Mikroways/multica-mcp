@@ -622,6 +622,10 @@ El cluster donde se despliega este MCP no verifica firmas con Kyverno. La imagen
 
 El inventario de las imágenes publicadas, con el digest y el resultado del último scan de `trivy`, está en [`docs/images.md`](docs/images.md).
 
+## Seguimiento upstream
+
+El workflow `upstream-mcp-multiworkspace-watch` vigila una vez por día el soporte de varios workspaces en el MCP oficial de Multica. Cuando hay movimiento upstream, comenta en un issue de seguimiento de este repo, con el label `upstream-watch`. Detalle en [`docs/upstream-watch.md`](docs/upstream-watch.md).
+
 ## Excepciones al marco de contenedores
 
 El repo sigue el marco técnico de contenedores, Helm y desarrollo de Mikroways, con estas excepciones:
