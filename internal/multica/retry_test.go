@@ -68,7 +68,7 @@ func TestReadRetriesOnTimeout(t *testing.T) {
 	srv := newRawServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if n.Add(1) == 1 {
 			select {
-			case <-time.After(2 * time.Second):
+			case <-time.After(10 * time.Second):
 			case <-r.Context().Done():
 			}
 			return
@@ -76,24 +76,29 @@ func TestReadRetriesOnTimeout(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`[{"id":"ws-1","name":"Acme"}]`))
 	})
-	c := multica.New(srv, &http.Client{Timeout: 200 * time.Millisecond}, "test").WithRetryWait(time.Millisecond)
+	c := multica.New(srv, &http.Client{Timeout: time.Second}, "test").WithRetryWait(time.Millisecond)
 	ws, err := c.ListWorkspaces(context.Background(), "mul_x")
 	if err != nil || len(ws) != 1 || n.Load() != 2 {
 		t.Fatalf("workspaces: %v %v, %d calls", err, ws, n.Load())
 	}
 }
 
-// A canceled context stops the attempts.
+// A canceled context stops the attempts. The server cancels the context in
+// the first attempt, so the test does not depend on the speed of the machine.
 func TestRetryStopsWithTheContext(t *testing.T) {
-	f, c := setup(t)
-	c.WithRetryWait(time.Hour)
-	f.FailNext("GET /api/workspaces", 503, "")
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	var n atomic.Int32
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	srv := newRawServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		n.Add(1)
+		cancel()
+		w.WriteHeader(503)
+	})
+	c := multica.New(srv, nil, "test").WithRetryWait(time.Hour)
 	start := time.Now()
 	_, err := c.ListWorkspaces(ctx, "mul_x")
-	if err == nil || time.Since(start) > 5*time.Second || f.Calls("GET /api/workspaces") != 1 {
-		t.Fatalf("err = %v after %v, calls %d", err, time.Since(start), f.Calls("GET /api/workspaces"))
+	if err == nil || time.Since(start) > 5*time.Second || n.Load() != 1 {
+		t.Fatalf("err = %v after %v, calls %d", err, time.Since(start), n.Load())
 	}
 }
 
@@ -142,11 +147,11 @@ func TestRetryAfterMakesTheWaitLonger(t *testing.T) {
 // The retries stop when the next wait does not fit in the deadline of the context.
 func TestRetryRespectsTheDeadline(t *testing.T) {
 	f, c := setup(t)
-	c.WithRetryWait(500 * time.Millisecond)
+	c.WithRetryWait(1500 * time.Millisecond)
 	for range 3 {
 		f.FailNext("GET /api/workspaces", 503, "")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	_, err := c.ListWorkspaces(ctx, "mul_x")
 	if multica.StatusOf(err) != 503 || f.Calls("GET /api/workspaces") != 1 {
@@ -155,14 +160,17 @@ func TestRetryRespectsTheDeadline(t *testing.T) {
 }
 
 // The retries of one read stop after the budget, also without a deadline.
+// The first attempt fails at once and the second takes longer than the
+// budget, so the test does not depend on the speed of the machine.
 func TestRetryBudget(t *testing.T) {
 	var n atomic.Int32
 	srv := newRawServer(t, func(w http.ResponseWriter, _ *http.Request) {
-		n.Add(1)
-		time.Sleep(150 * time.Millisecond)
+		if n.Add(1) == 2 {
+			time.Sleep(1500 * time.Millisecond)
+		}
 		w.WriteHeader(503)
 	})
-	c := multica.New(srv, nil, "test").WithRetryWait(time.Millisecond).WithRetryBudget(200 * time.Millisecond)
+	c := multica.New(srv, nil, "test").WithRetryWait(time.Millisecond).WithRetryBudget(time.Second)
 	_, err := c.ListWorkspaces(context.Background(), "mul_x")
 	if multica.StatusOf(err) != 503 || n.Load() != 2 {
 		t.Fatalf("err %v, %d calls, want 2", err, n.Load())
