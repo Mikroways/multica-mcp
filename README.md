@@ -148,7 +148,7 @@ Sólo puede operar un usuario con el email verificado en el servidor de autoriza
 | `confirmar_codigo` | Confirma el código y vincula la cuenta. | "El código es 123 456." | Sí |
 | `desvincular_cuenta` | Revoca el token en Multica y borra la vinculación. | "Desvinculá mi cuenta de Multica." | Sí |
 | `listar_workspaces` | Lista tus workspaces, hasta 20 por página. Parámetro opcional: `pagina`. | "¿Qué workspaces tengo?" | No |
-| `listar_issues` | Lista issues, hasta 20 por página, los actualizados más recientemente primero. Cada issue trae estado, asignado y su tipo, proyecto y fechas. Filtros: estado, asignado, proyecto y un rango de fechas (ver [Filtro por fecha](#filtro-por-fecha)). Parámetros opcionales: `pagina` y `cursor`. | "¿Qué issues se movieron esta semana?" | No |
+| `listar_issues` | Lista issues, hasta 20 por página, los actualizados más recientemente primero. Por defecto, sólo los abiertos. Cada issue trae estado, asignado y su tipo, proyecto y fechas. Filtros: estado, asignado, proyecto y un rango de fechas (ver [Filtro por fecha](#filtro-por-fecha)). Parámetros opcionales: `pagina` y `cursor`. | "¿Qué issues se movieron esta semana?" | No |
 | `contar_issues` | Cuenta issues por estado, asignado, tipo de asignado o proyecto. Filtro opcional por fecha. Sólo números y nombres, sin títulos (ver [Conteos](#conteos)). | "¿Cuántos issues tiene cada agente?" | No |
 | `buscar_issues` | Busca issues por palabras o por identificador. Mira el título, la descripción y los comentarios. Por defecto, sólo los abiertos. Hasta 20 por página. Parámetros opcionales: `proyecto`, `incluir_cerrados` y `pagina`. | "Buscá los issues de la VPN." | No |
 | `ver_issue` | Título, estado, asignado, descripción y los 2 últimos comentarios. | "Leeme el 182." | No |
@@ -185,7 +185,13 @@ Reglas de las respuestas:
 - Podés mandar sólo `desde` o sólo `hasta`. Con `fecha` y sin `desde` ni `hasta`, la respuesta pide el rango.
 - Las respuestas dan las fechas en UTC: en el texto, a minuto (`2026-12-09 15:00 UTC`); en el resultado estructurado, en RFC 3339 (`2026-12-09T15:00:00Z`).
 
-Con fecha, `listar_issues` lee la tabla de issues de Multica (`POST /api/issues/table/rows`). Esa tabla no tiene páginas por número: la página siguiente se pide con el `cursor`. Con `pagina` mayor que 1 y sin `cursor`, la respuesta lo dice. Multica da el total sólo en la primera página: desde la página 2, el `total` es el de la página 1 y el cursor lo guarda. Si la lista cambió entre páginas, ese total puede no estar al día. Sin fecha, `listar_issues` lee `GET /api/issues`, como antes, y acepta `pagina` y `cursor`.
+Con fecha, `listar_issues` lee la tabla de issues de Multica (`POST /api/issues/table/rows`):
+
+- La tabla no tiene páginas por número. La página siguiente se pide con el `cursor` de la respuesta anterior.
+- Con `pagina` mayor que 1 y sin `cursor`, la respuesta dice "Con filtro de fecha, la página siguiente se pide con el cursor de la respuesta anterior. Pedí la página 1.".
+- El `total` sale de Multica en cada página. En la página 1 viene con la lista. Desde la página 2, el MCP lo pide aparte (`POST /api/issues/table/facets`): es una lectura más por página. El cursor no guarda el total.
+
+Sin fecha, `listar_issues` lee `GET /api/issues`, como antes, y acepta `pagina` y `cursor`.
 
 Ejemplo: "¿Qué issues abiertos se actualizaron esta semana?". Texto de la respuesta:
 
@@ -230,8 +236,10 @@ Un issue sin asignar no trae `asignado` ni `tipo_asignado`. Un issue sin proyect
 `contar_issues` cuenta los issues del workspace con la tabla de Multica (`POST /api/issues/table/facets`). No trae títulos ni descripciones.
 
 - `agrupar_por`: `estado` (por defecto), `asignado`, `tipo_asignado` o `proyecto`.
-- El mismo filtro por fecha de [Filtro por fecha](#filtro-por-fecha). Sin fecha, cuenta todos los issues, abiertos y cerrados.
-- Grupos especiales: `sin asignar` y `sin proyecto`.
+- Cuenta todos los issues, abiertos y cerrados, con o sin fecha. No filtra por estado.
+- El mismo filtro por fecha de [Filtro por fecha](#filtro-por-fecha).
+- Grupos especiales: `sin asignar` (clave `sin_asignar`) y `sin proyecto` (clave `sin_proyecto`).
+- Por asignado: un asignado de un tipo que el MCP no conoce cuenta en el grupo `otro`. Los asignados sin nombre de un mismo tipo cuentan juntos, en el grupo `<tipo>_sin_nombre` (por ejemplo, `agente_sin_nombre`).
 - El texto muestra hasta 20 grupos, de mayor a menor. La última línea dice cuántos grupos faltan. El resultado estructurado trae todos los grupos.
 - Multica aplica los permisos del usuario: un issue de un proyecto que no ves no cuenta.
 
@@ -264,7 +272,14 @@ Resultado estructurado:
 
 ### Reintentos
 
-Una lectura de Multica que falla con un 5xx o sin respuesta (por ejemplo, un timeout) se intenta de nuevo: hasta 3 intentos, con una espera de 300 ms que se duplica en cada intento, hasta 2 s. Un encabezado `Retry-After` alarga la espera, con el mismo límite. Una lectura no empieza un intento nuevo después de 20 s desde el primero. Una escritura (crear, comentar, asignar) no se intenta de nuevo: Multica puede haberla hecho antes del error.
+Una lectura de Multica que falla con un 5xx o sin respuesta (por ejemplo, un timeout) se intenta de nuevo:
+
+- Se intenta hasta 3 veces en total.
+- Entre intentos espera 300 ms. La espera se duplica en cada intento, hasta 2 s. Un encabezado `Retry-After` alarga la espera, con el mismo límite.
+- Una lectura no empieza un intento nuevo después de 20 s desde el primero. Cada intento espera la respuesta hasta 15 s. Por eso una lectura tarda como máximo unos 35 s.
+- Si todos los intentos fallan, la respuesta dice "Multica no responde. Probá en un rato.".
+
+Una escritura (crear, comentar, asignar) no se intenta de nuevo: Multica puede haberla hecho antes del error.
 
 ### Proyecto al crear un issue
 
