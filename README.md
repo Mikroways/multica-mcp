@@ -102,17 +102,21 @@ Pasos en Keycloak. Los hace un administrador del realm. Hacé los pasos en este 
 
 1. Abrí **Clients > (cada client) > Sessions**. Buscá sesiones con **Type** = **Offline**. Si un client tiene sesiones offline, avisá a sus usuarios: el paso 5 quita el máximo de esas sesiones.
 2. Preguntale al responsable de cada client del realm si arma el pedido de scopes con `scopes_supported`. Si la respuesta es sí, agregale `offline_access` como **Optional** a ese client antes del paso 10, o no hagas el paso 10.
-3. Abrí **Clients > `multica-mcp-claude` > Advanced > Advanced settings** y buscá **Client Offline Session Max**. Seguí con 3a o con 3b:
-   - **3a. El campo está visible:** elegí **Inherits from realm settings** y hacé clic en **Save** de la sección.
-   - **3b. El campo no está visible:** el switch del realm está apagado, pero el client puede tener un valor guardado. Hacé estos pasos:
-     1. En el client, abrí **Action > Export**.
-     2. En el JSON, buscá el atributo `client.offline.session.max.lifespan`.
-     3. Si no existe, está vacío o es 0, seguí con el paso 4.
-     4. Si es mayor que 0, hacé los tres cambios de abajo seguidos, sin pausa. Mientras el switch está activo, una sesión offline más vieja que **Offline Session Max** vence en su próximo refresh, y Keycloak la borra.
-        1. En **Realm settings > Sessions**, activá **Offline Session Max Limited** y hacé clic en **Save**.
-        2. En el client, en **Client Offline Session Max**, elegí **Inherits from realm settings** y hacé clic en **Save** de la sección.
-        3. En **Realm settings > Sessions**, apagá **Offline Session Max Limited** y hacé clic en **Save**.
-4. En **Realm settings > Sessions**, leé **Offline Session Idle**. Si es 30 días, seguí con el paso 5. Si es menor que 30 días, pedí el cambio al responsable del realm antes de seguir: el valor es de todos los clients del realm. Si es mayor que 30 días, no lo cambies: el paso 6 deja este client en 30 días.
+3. Abrí **Clients > `multica-mcp-claude` > Advanced > Advanced settings** y buscá **Client Offline Session Max**. Seguí con el caso 3a o con el caso 3b.
+
+    **3a. El campo está visible.** Elegí **Inherits from realm settings** y hacé clic en **Save** de la sección.
+
+    **3b. El campo no está visible.** El switch del realm está apagado, pero el client puede tener un valor guardado. Hacé estos pasos:
+
+   - **3b.1.** En el client, abrí **Action > Export**.
+   - **3b.2.** En el JSON, buscá el atributo `client.offline.session.max.lifespan`.
+   - **3b.3.** Si no existe, está vacío o es 0, seguí con el paso 4 de la opción A (**Offline Session Idle**).
+   - **3b.4.** Si es mayor que 0, hacé los pasos 3b.5, 3b.6 y 3b.7 seguidos, sin pausa. Mientras el switch está activo, una sesión offline más vieja que **Offline Session Max** vence en su próximo refresh, y Keycloak la borra.
+   - **3b.5.** En **Realm settings > Sessions**, activá **Offline Session Max Limited** y hacé clic en **Save**.
+   - **3b.6.** En el client, en **Client Offline Session Max**, elegí **Inherits from realm settings** y hacé clic en **Save** de la sección.
+   - **3b.7.** En **Realm settings > Sessions**, apagá **Offline Session Max Limited** y hacé clic en **Save**.
+
+4. En **Realm settings > Sessions**, leé **Offline Session Idle**. Si es 30 días, seguí con el paso 5 de la opción A. Si es menor que 30 días, pedí el cambio al responsable del realm antes de seguir: el valor es de todos los clients del realm. Si es mayor que 30 días, no lo cambies: el paso 6 deja este client en 30 días.
 5. En el mismo lugar, apagá **Offline Session Max Limited** y hacé clic en **Save**.
 6. En **Clients > `multica-mcp-claude` > Advanced > Advanced settings**, en **Client Offline Session Idle**, elegí **Expires in** y poné 30 días. Así un cambio del **Client Offline Session Idle** del realm no cambia este client.
 7. Hacé clic en **Save** de la sección **Advanced settings**.
@@ -163,7 +167,7 @@ Pasos en Keycloak. Los hace un administrador del realm. Hacé los pasos en este 
 5. En el mismo lugar, verificá que el **Client Offline Session Max** del realm está en 0. Con otro valor, ese valor es el máximo de los clients sin valor propio, también de `multica-mcp-claude`.
 6. Hacé el paso 4 de la opción A (**Offline Session Idle**).
 7. Hacé clic en **Save**.
-8. En **Clients > `multica-mcp-claude` > Advanced > Advanced settings**, en **Client Offline Session Max**, elegí **Inherits from realm settings**.
+8. En **Clients > `multica-mcp-claude` > Advanced > Advanced settings**, en **Client Offline Session Max**, elegí **Inherits from realm settings** y hacé clic en **Save** de la sección.
 9. Hacé los pasos 6 a 14 de la opción A.
 
 #### Cambio desde la configuración de 15 días
@@ -615,51 +619,69 @@ Esta revisión encuentra una baja que se hizo sólo en el IdP externo. Con la co
 
 ## Corte de emergencia del conector
 
+**Aviso:** los comandos de esta sección no están probados en un realm real. El campo `notBefore` del client y su control en el refresh están verificados en el código de Keycloak 26.8.1.
+
 Usá este procedimiento si sospechás que alguien robó los tokens offline de muchos usuarios del conector (por ejemplo, si alguien entró a la cuenta de Claude de la organización). Para un solo usuario, usá [Dar de baja a un usuario](#dar-de-baja-a-un-usuario).
 
-El procedimiento pone el `notBefore` del client `multica-mcp-claude` en la hora actual. Keycloak rechaza el refresh de todo token del client emitido antes de esa hora, también de un token offline. Resultado:
+El procedimiento hace dos cambios en el client `multica-mcp-claude`:
+
+1. Pone su `notBefore` en la hora actual. Keycloak rechaza el refresh de todo token del client emitido antes de esa hora, también de un token offline.
+2. Si la causa no está resuelta, deshabilita el client. Keycloak rechaza el login y el refresh de un client deshabilitado. Sin este cambio, un login nuevo guarda un token offline nuevo en el mismo lugar comprometido, y el `notBefore` no lo bloquea: el token nuevo es posterior.
+
+Resultado:
 
 - Claude no puede renovar el access token de ningún usuario del conector.
 - El access token que ya tiene Claude sigue válido hasta que vence (vida del access token + 30 s de tolerancia del MCP).
-- Cada usuario hace login otra vez en Claude. Un login nuevo funciona: sus tokens son posteriores al `notBefore`.
+- Cada usuario hace login otra vez en Claude cuando la causa está resuelta y el client está habilitado.
 - Los otros clients del realm no cambian.
 
-La consola de Keycloak 26.8.1 no tiene un campo para el `notBefore` de un client. **Revocation** (en **Sessions**) cambia el `notBefore` de todo el realm: no la uses para este corte. Usá la API de administración con `kcadm.sh`:
+La consola de Keycloak 26.8.1 no tiene un campo para el `notBefore` de un client. **Revocation** (en **Sessions**) cambia el `notBefore` de todo el realm: no la uses para este corte. Usá la API de administración con `kcadm.sh`, en los pasos de abajo.
 
-**Aviso:** estos comandos no están probados en un realm real. El campo `notBefore` del client y su control en el refresh están verificados en el código de Keycloak 26.8.1.
+Usá un usuario del realm del conector con el rol `manage-clients` del client `realm-management`. No uses un administrador del realm `master`: un token de `master` alcanza a todos los realms. *(Inferido, sin probar: `manage-clients` alcanza para cambiar el client.)*
+
+`kcadm.sh` guarda el access token y el refresh token del administrador, en texto plano, en el archivo de `--config`. Los pasos usan `./kcadm-corte.config` y lo borran al final.
 
 1. Iniciá sesión en la API de administración. `kcadm.sh` pide la contraseña: no la escribas en el comando.
 
-   ```bash
-   kcadm.sh config credentials --server <url-de-keycloak> --realm master --user <administrador>
-   ```
+    ```bash
+    kcadm.sh config credentials --config ./kcadm-corte.config --server <url-de-keycloak> --realm <realm> --user <administrador>
+    ```
 
-   `<url-de-keycloak>` es la URL base, sin `/realms/...` (por ejemplo, `https://idp.example.com/auth`).
+    `<url-de-keycloak>` es la URL base, sin `/realms/...` (por ejemplo, `https://idp.example.com/auth`).
 
 2. Buscá el ID interno del client:
 
-   ```bash
-   ID=$(kcadm.sh get clients -r <realm> -q clientId=multica-mcp-claude --fields id --format csv --noquotes)
-   echo "$ID"
-   ```
+    ```bash
+    ID=$(kcadm.sh get clients --config ./kcadm-corte.config -r <realm> -q clientId=multica-mcp-claude --fields id --format csv --noquotes)
+    echo "$ID"
+    ```
 
-   Resultado esperado: un UUID.
+    Resultado esperado: un UUID.
 
 3. Poné el `notBefore` del client en la hora actual:
 
-   ```bash
-   kcadm.sh update "clients/$ID" -r <realm> -s "notBefore=$(date +%s)"
-   ```
+    ```bash
+    kcadm.sh update "clients/$ID" --config ./kcadm-corte.config -r <realm> -s "notBefore=$(date +%s)"
+    ```
 
 4. Verificá el valor:
 
-   ```bash
-   kcadm.sh get "clients/$ID" -r <realm> --fields notBefore
-   ```
+    ```bash
+    kcadm.sh get "clients/$ID" --config ./kcadm-corte.config -r <realm> --fields notBefore
+    ```
 
-   Resultado esperado: la hora del paso 3, en segundos desde 1970.
+    Resultado esperado: la hora del paso 3, en segundos desde 1970.
 
-5. Después del corte, buscá la causa y aplicá [Dar de baja a un usuario](#dar-de-baja-a-un-usuario) a cada cuenta comprometida.
+5. Borrá el archivo con los tokens del administrador:
+
+    ```bash
+    rm ./kcadm-corte.config
+    ```
+
+6. Si la causa no está resuelta, abrí **Clients > `multica-mcp-claude`**. En el encabezado, poné el switch **Enabled** en Off y confirmá con **Disable**.
+7. Avisá a los usuarios del conector que no lo conecten otra vez hasta que la causa esté resuelta.
+8. Buscá la causa y aplicá [Dar de baja a un usuario](#dar-de-baja-a-un-usuario) a cada cuenta comprometida.
+9. Cuando la causa esté resuelta, poné el switch **Enabled** del client en On. No cambies el `notBefore`.
 
 No vuelvas a poner `notBefore` en 0. Con 0, los tokens viejos sirven otra vez.
 
