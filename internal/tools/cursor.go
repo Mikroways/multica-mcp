@@ -18,7 +18,7 @@ import (
 // against the query (409 for another query).
 type listCursor struct {
 	Version int    `json:"v"`
-	Mode    string `json:"m"` // cursorOffset or cursorTable
+	Mode    string `json:"m"` // cursorOffset, cursorTable or cursorRuns
 	Page    int    `json:"p"` // the page that the cursor gives
 	Filter  string `json:"f"` // hash of the workspace and the filters
 	Multica string `json:"c,omitempty"`
@@ -27,6 +27,9 @@ type listCursor struct {
 const (
 	cursorOffset = "o"
 	cursorTable  = "t"
+	// cursorRuns is historial_ejecuciones: Multica holds the position of the
+	// last run of the page before ("<created_at>|<id>").
+	cursorRuns = "r"
 	// maxCursor is the maximum length of a cursor of the user.
 	maxCursor = 2048
 )
@@ -45,7 +48,8 @@ func decodeCursor(s string) (listCursor, bool) {
 	}
 	b, err := base64.RawURLEncoding.DecodeString(s)
 	if err != nil || json.Unmarshal(b, &c) != nil || c.Version != 1 || c.Page < 2 || c.Page > maxPage ||
-		(c.Mode != cursorOffset && c.Mode != cursorTable) || (c.Mode == cursorTable && c.Multica == "") {
+		(c.Mode != cursorOffset && c.Mode != cursorTable && c.Mode != cursorRuns) ||
+		(c.Mode != cursorOffset && c.Multica == "") {
 		return listCursor{}, false
 	}
 	return c, true

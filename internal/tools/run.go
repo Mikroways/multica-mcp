@@ -39,6 +39,8 @@ type API interface {
 	IssueTableRows(ctx context.Context, bearer, workspace string, q multica.TableQuery, limit int, cursor string) (multica.TablePage, error)
 	IssueTableFacets(ctx context.Context, bearer, workspace string, q multica.TableQuery, kinds ...string) (multica.Facets, error)
 	IssueStatuses(ctx context.Context, bearer, workspace string) ([]multica.IssueStatus, error)
+	Runtimes(ctx context.Context, bearer, workspace string) ([]multica.Runtime, error)
+	AgentTasks(ctx context.Context, bearer, workspace, agentID string, limit int, before string) (multica.RunPage, error)
 }
 
 // lastWorkspace keeps the last workspace that each user used.
