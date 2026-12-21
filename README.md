@@ -55,41 +55,70 @@ El MCP rechaza un token si falla uno de estos controles:
 
 ### `offline_access`
 
-Claude pide `offline_access` si el servidor de autorización lo publica en `scopes_supported` ([doc de Anthropic](https://claude.com/docs/connectors/building/authentication#pkce-and-requested-scopes)). Keycloak lo publica por defecto. Si el client no tiene ese scope, el servidor puede rechazar el login con `invalid_scope`.
+Claude pide `offline_access` si el servidor de autorización lo publica en `scopes_supported` ([doc de Anthropic](https://claude.com/docs/connectors/building/authentication#pkce-and-requested-scopes)). Keycloak publica un client scope cuando su opción **Include in OpenID Provider Metadata** está en On. El valor por defecto es On, pero un realm puede tenerlo en Off. Por ejemplo, el realm `mikroways` no publicaba `offline_access` (verificado el 2026-12-21). Verificá tu realm con el paso 11 de abajo.
 
-Con `offline_access`, Claude recibe un token offline. Ese token no depende de la sesión SSO y sigue válido después de un logout. Sin un máximo, sólo vence si el usuario no lo usa durante Offline Session Idle (30 días por defecto en Keycloak).
+Con `offline_access`, Claude recibe un token offline. Ese token no depende de la sesión SSO y sigue válido después de un logout.
 
-**Configuración recomendada:** el client tiene `offline_access`, con un máximo para su sesión offline. El máximo va en el client, no en el realm. Valor recomendado: **15 días**. En este README, "el máximo de la sesión offline" es ese valor.
+**Configuración recomendada:** el client tiene `offline_access`, sin máximo para su sesión offline, y la sesión vence después de **30 días sin uso**. Cuando el access token vence, Claude pide uno nuevo con el token offline. Cada renovación empieza otra vez el plazo de 30 días. En este README, "los 30 días sin uso" es ese plazo.
 
-| | Sin `offline_access` | Con `offline_access` y el máximo de la sesión offline |
+| | Sin `offline_access` | Con `offline_access`, sin máximo y 30 días sin uso |
 |---|---|---|
-| Login otra vez en Claude | Cuando vence la sesión SSO (SSO Session Max). | Cuando se cumple el máximo de la sesión offline, aunque el usuario use el conector todos los días. |
-| Usuario dado de baja sólo en el IdP externo (por ejemplo, Google), sin acción en Keycloak | Opera hasta que vence la sesión SSO. | **Opera hasta el máximo de la sesión offline**, desde su último login en Claude. |
+| Login otra vez en Claude | Cuando vence la sesión SSO (SSO Session Max). | Sólo si el usuario no usa el conector durante 30 días. |
+| Usuario dado de baja sólo en el IdP externo (por ejemplo, Google), sin acción en Keycloak | Opera hasta que vence la sesión SSO. | **Opera sin límite de tiempo, mientras use el conector una vez cada menos de 30 días.** |
 | Usuario deshabilitado en Keycloak | Corta cuando vence el access token (vida del token + 30 s). | Corta cuando vence el access token (vida del token + 30 s). |
 
-Por la segunda fila, la baja de un usuario incluye deshabilitarlo en Keycloak. Ver la sección [Dar de baja a un usuario](#dar-de-baja-a-un-usuario).
+Por la segunda fila, deshabilitar al usuario en Keycloak es obligatorio en la baja. Ver la sección [Dar de baja a un usuario](#dar-de-baja-a-un-usuario).
 
-Antes de los pasos:
+Cómo calcula Keycloak 26.8.1 el vencimiento de una sesión offline. En cada refresh, Keycloak verifica la sesión del usuario y la sesión del client. Si una de las dos venció, rechaza el refresh.
 
-- **Client Offline Session Max** sólo vale si **Offline Session Max Limited** está activo en el realm.
-- Al activar **Offline Session Max Limited**, vencen las sesiones offline más viejas que **Offline Session Max**, en todos los clients del realm. Esos usuarios hacen login otra vez.
+- **Máximo, con Offline Session Max Limited activo en el realm:** siempre hay un máximo. Si el client no tiene **Client Offline Session Max**, hereda el **Client Offline Session Max** del realm, y si ese está vacío, el **Offline Session Max** del realm. Además, la sesión del usuario vence en el **Offline Session Max** del realm. Por eso, "sin máximo" pide **Offline Session Max Limited** apagado.
+- **Máximo, con Offline Session Max Limited apagado:** no hay máximo, excepto en un client que tiene su propio **Client Offline Session Max**. Keycloak aplica ese valor también con el switch apagado, pero la consola esconde el campo. Por eso, borrá el valor del client antes de apagar el switch (paso 3).
+- **Inactividad:** vale el menor de dos valores. Uno es el **Offline Session Idle** del realm (30 días por defecto). El otro es el **Client Offline Session Idle** del client, o el del realm si el client no tiene uno, o el **Offline Session Idle** del realm si ninguno tiene. Un valor del client mayor que el **Offline Session Idle** del realm no alarga la sesión.
 
 Detalle: [documentación de Keycloak 26.8.1, *Offline access*](https://www.keycloak.org/docs/26.8.1/server_admin/index.html#_offline-access).
 
-Pasos en Keycloak. Los hace un administrador del realm:
+Antes de los pasos:
 
-1. Abrí **Clients > (cada client) > Sessions**. Buscá sesiones con **Type** = **Offline**.
-2. Si un client tiene sesiones offline, avisá a sus usuarios: los pasos 3 a 5 cambian cuándo vencen.
-3. En **Realm settings > Sessions**, activá **Offline Session Max Limited**.
-4. En el mismo lugar, en **Offline Session Max**, poné un valor mayor que el máximo de la sesión offline. Ejemplo: 60 días, el valor por defecto de Keycloak.
-5. Hacé clic en **Save**. Guardá sólo después de los pasos 3 y 4: así el realm no queda con otro máximo.
-6. En **Clients > `multica-mcp-claude` > Advanced > Advanced settings**, en **Client Offline Session Max**, elegí **Expires in**.
-7. En el mismo campo, poné el máximo de la sesión offline.
-8. Hacé clic en **Save** de la sección **Advanced settings**.
-9. En **Clients > `multica-mcp-claude` > Client scopes**, agregá `offline_access` como **Optional**.
-10. En **Realm settings > User registration > Default roles**, verificá que está el rol `offline_access`. Keycloak lo pone por defecto. Sin ese rol, Keycloak no emite el token offline.
-11. Pedí a un usuario que desconecte el conector en Claude y lo conecte otra vez.
-12. En **Users > (ese usuario) > Sessions**, verificá que la sesión del client `multica-mcp-claude` tiene **Type** = **Offline**.
+- **Offline Session Max Limited** es del realm. Al apagarlo, las sesiones offline de todos los clients del realm dejan de tener máximo. Siguen venciendo por inactividad.
+- **Include in OpenID Provider Metadata** también es del realm. Al activarlo, un client que arma el pedido de scopes con `scopes_supported` empieza a pedir `offline_access`. Si ese client no tiene `offline_access`, su login falla con `invalid_scope`.
+
+Pasos en Keycloak. Los hace un administrador del realm. Hacé los pasos en este orden:
+
+1. Abrí **Clients > (cada client) > Sessions**. Buscá sesiones con **Type** = **Offline**. Si un client tiene sesiones offline, avisá a sus usuarios: el paso 5 quita el máximo de esas sesiones.
+2. Preguntale al responsable de cada client del realm si arma el pedido de scopes con `scopes_supported`. Si es así, agregale `offline_access` como **Optional** a ese client antes del paso 10, o no hagas el paso 10.
+3. En **Clients > `multica-mcp-claude` > Advanced > Advanced settings**, buscá **Client Offline Session Max**. Si el campo está visible y dice **Expires in**, elegí **Inherits from realm settings** y hacé clic en **Save** de la sección. Si el campo no está visible, seguí con el paso 4.
+4. En **Realm settings > Sessions**, verificá que **Offline Session Idle** es 30 días. Si tiene otro valor, no lo cambies sin avisar: el valor es de todos los clients del realm. Con menos de 30 días, la sesión vence antes.
+5. En el mismo lugar, apagá **Offline Session Max Limited** y hacé clic en **Save**.
+6. En **Clients > `multica-mcp-claude` > Advanced > Advanced settings**, en **Client Offline Session Idle**, elegí **Expires in** y poné 30 días. Así un cambio del **Client Offline Session Idle** del realm no cambia este client.
+7. Hacé clic en **Save** de la sección **Advanced settings**.
+8. En **Clients > `multica-mcp-claude` > Client scopes**, agregá `offline_access` como **Optional**. Si el client scope `offline_access` no existe en el realm, crealo primero con ese nombre, en **Client scopes > Create client scope**.
+9. En **Realm settings > User registration > Default roles**, verificá que está el rol `offline_access`. Keycloak lo pone por defecto. Sin ese rol, Keycloak no emite el token offline.
+10. En **Client scopes > `offline_access` > Settings**, activá **Include in OpenID Provider Metadata** y hacé clic en **Save**. Hacé este paso después del paso 8. Si Keycloak publica `offline_access` y el client no lo tiene, Claude lo pide igual y Keycloak rechaza **todos** los logins del conector con `invalid_scope`.
+11. Verificá que `offline_access` está en `scopes_supported`. Cambiá `<issuer>` por el issuer del realm:
+
+    ```bash
+    curl -s <issuer>/.well-known/openid-configuration | jq '.scopes_supported | index("offline_access")'
+    ```
+
+    Resultado esperado: un número. Si da `null`, revisá el paso 10.
+
+12. Verificá que el client acepta `offline_access`. El comando simula el pedido de Claude:
+
+    ```bash
+    curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' -G '<issuer>/protocol/openid-connect/auth' \
+      --data-urlencode client_id=multica-mcp-claude \
+      --data-urlencode response_type=code \
+      --data-urlencode 'scope=openid offline_access' \
+      --data-urlencode redirect_uri=https://claude.ai/api/mcp/auth_callback \
+      --data-urlencode code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM \
+      --data-urlencode code_challenge_method=S256 \
+      --data-urlencode state=x
+    ```
+
+    Resultado esperado: la URL no contiene `error=invalid_scope`. Con un realm que envía el login a un IdP externo, la URL contiene `broker/` (por ejemplo, `broker/google/login`). Si contiene `error=invalid_scope`, revisá el paso 8.
+
+13. Pedí a un usuario que desconecte el conector en Claude y lo conecte otra vez.
+14. En **Users > (ese usuario) > Sessions**, verificá que la sesión del client `multica-mcp-claude` tiene **Type** = **Offline**.
 
 Los otros usuarios reciben el token offline en su próximo login en Claude. Ese login llega, como máximo, cuando vence su sesión SSO.
 
@@ -373,7 +402,7 @@ Necesitás:
 - `kubectl` sobre el namespace del MCP: crear Jobs, hacer `exec` en pods y leer logs.
 - Rol `owner` o `admin` en cada workspace de Multica del usuario.
 
-Deshabilitar al usuario sólo en el IdP externo (por ejemplo, Google) no alcanza. Keycloak no recibe el cambio, y el usuario sigue operando hasta el máximo de la sesión offline (ver la sección `offline_access`).
+**Aviso:** deshabilitar al usuario en Keycloak es obligatorio. Deshabilitarlo sólo en el IdP externo (por ejemplo, Google) no alcanza. Keycloak no recibe el cambio. Con la configuración recomendada (sin máximo), el usuario sigue operando sin límite de tiempo, mientras use el conector una vez cada menos de 30 días (ver la sección `offline_access`).
 
 ### Keycloak
 
@@ -514,7 +543,7 @@ La imagen de `psql` está fijada por digest. Con un registry propio, usá el mir
 
 | Situación | Qué corta | Cuándo |
 |---|---|---|
-| Baja sólo en el IdP externo, sin acción en Keycloak | Nada | Con `offline_access`: hasta el máximo de la sesión offline, desde el último login en Claude. Sin `offline_access`: hasta SSO Session Max. |
+| Baja sólo en el IdP externo, sin acción en Keycloak | Nada | Con `offline_access` y sin máximo: nunca, mientras el usuario use el conector una vez cada menos de 30 días. Corta 30 días después del último uso. Sin `offline_access`: hasta SSO Session Max. |
 | Keycloak: usuario deshabilitado | El refresh de Claude | Inmediato. |
 | Keycloak: usuario deshabilitado | El access token que ya tiene Claude | Cuando vence: vida del access token + 30 s de tolerancia del MCP. |
 | Base del MCP: vinculación `invalid` | El uso del PAT desde el MCP | Inmediato, en el próximo request. |
