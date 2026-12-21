@@ -413,15 +413,46 @@ func TestNamesFailOncePerCall(t *testing.T) {
 	}
 }
 
-// A cursor with a bad total does not reach the output.
-func TestCursorWithABadTotal(t *testing.T) {
+// From page 2, the total comes from Multica (table/facets), not from the
+// cursor: a cursor with another total does not change it, and a new issue
+// counts.
+func TestListIssuesDateTotalOnEveryPage(t *testing.T) {
 	e := weekEnv(t)
-	for _, total := range []int{-5, 3} { // page 2 needs more than 20
-		c := map[string]any{"v": 1, "m": "t", "p": 2, "f": "x", "t": total, "c": "abc"}
-		b, _ := json.Marshal(c)
-		cur := base64URL(b)
-		text, _, _ := e.tool(t, "listar_issues", map[string]any{"desde": "2026-12-07T00:00:00Z", "cursor": cur})
-		contains(t, text, "Ese cursor no sirve. Pedí la página 1.")
+	for i := range 23 {
+		e.fake.AddIssue("ws-1", multicatest.Issue{Title: fmt.Sprintf("Extra %d", i), CreatedAt: at(12, 0).Add(time.Duration(i) * time.Minute)})
+	}
+	args := map[string]any{"fecha": "actualizado", "desde": "2026-12-07T00:00:00Z"}
+	_, _, st := e.tool(t, "listar_issues", args)
+	page(t, st, 1, 26, true)
+	if n := e.fake.Calls(tableFacets); n != 0 {
+		t.Fatalf("page 1 counted with facets: %d", n)
+	}
+	cursor, _ := st["cursor"].(string)
+	// A cursor with a changed total.
+	b, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c map[string]any
+	_ = json.Unmarshal(b, &c)
+	c["t"] = -5
+	b, _ = json.Marshal(c)
+	// A new issue in the range, the oldest one: it goes on page 2.
+	e.fake.AddIssue("ws-1", multicatest.Issue{Title: "Nuevo", CreatedAt: at(7, 1)})
+
+	args["cursor"] = base64URL(b)
+	text, isErr, st := e.tool(t, "listar_issues", args)
+	if isErr || len(items(text)) != 7 {
+		t.Fatalf("page 2: %q (error %v)", text, isErr)
+	}
+	contains(t, text, "Hay 27 issues abiertos actualizados desde 2026-12-07 00:00 UTC. Página 2.", "Nuevo")
+	page(t, st, 2, 27, false)
+	if n := e.fake.Calls(tableFacets); n != 1 {
+		t.Fatalf("%d facet calls, want 1", n)
+	}
+	q := lastTableQuery(t, e)
+	if fmt.Sprint(q["filters"].(map[string]any)["date"]) == "" {
+		t.Fatalf("the count has no date filter: %v", q)
 	}
 }
 

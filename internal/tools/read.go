@@ -363,7 +363,8 @@ func (l issueList) byPage(ctx context.Context, pagina *int, out *IssueListOutput
 
 // byDate is listar_issues with a date: the issue table of Multica. It has
 // no offsets: the next page needs the cursor. Multica gives the total only
-// on the first page, so the cursor keeps it.
+// on the first page of rows (issue_table_rows.go:468-478): from page 2, the
+// tool counts with table/facets and the same query.
 func (l issueList) byDate(ctx context.Context, pagina *int, out *IssueListOutput) (*mcp.CallToolResult, error) {
 	c := l.c
 	number, total, mcursor := 1, 0, ""
@@ -372,7 +373,7 @@ func (l issueList) byDate(ctx context.Context, pagina *int, out *IssueListOutput
 		if l.cursor.Mode != cursorTable {
 			return nil, otherCursor()
 		}
-		number, total, mcursor = l.cursor.Page, l.cursor.Total, l.cursor.Multica
+		number, mcursor = l.cursor.Page, l.cursor.Multica
 	case pagina != nil && *pagina < 0:
 		out.Page = Page{Number: *pagina}
 		return plain(newPager(pagina).outOfRange()), nil
@@ -399,8 +400,14 @@ func (l issueList) byDate(ctx context.Context, pagina *int, out *IssueListOutput
 	case err != nil:
 		return nil, err
 	}
-	if l.cursor == nil {
-		total = page.Total
+	total = page.Total
+	if l.cursor != nil {
+		// The facet kind does not matter: the total uses all the filters.
+		f, err := c.api.IssueTableFacets(ctx, c.pat, c.ws.ID, q, "status")
+		if err != nil {
+			return nil, err
+		}
+		total = f.Total
 	}
 	shown := min(len(page.Issues), maxItems)
 	out.Page = Page{Number: number, Total: total, HasNext: page.NextCursor != ""}
@@ -424,7 +431,7 @@ func (l issueList) byDate(ctx context.Context, pagina *int, out *IssueListOutput
 			fmt.Fprintf(&b, "\nHay más. Pedí la página %d con el cursor.", number+1)
 		}
 		out.Cursor = listCursor{Version: 1, Mode: cursorTable, Page: number + 1, Filter: l.hash,
-			Total: total, Multica: page.NextCursor}.encode()
+			Multica: page.NextCursor}.encode()
 	}
 	return plain(b.String()), nil
 }

@@ -10,10 +10,10 @@ import (
 
 // listCursor is the opaque "cursor" of listar_issues. Without a date filter
 // it holds the next page number (GET /api/issues has offsets). With a date
-// filter it holds the cursor of Multica and the total: Multica gives the
-// total only on the first page of the issue table.
+// filter it holds the cursor of Multica. The total does not go in the
+// cursor: the tool asks Multica for it on every page.
 //
-// The cursor has no secrets: page numbers, a hash of the filters and the
+// The cursor has no secrets: a page number, a hash of the filters and the
 // cursor of Multica (an issue ID and a time). Multica checks its own cursor
 // against the query (409 for another query).
 type listCursor struct {
@@ -21,7 +21,6 @@ type listCursor struct {
 	Mode    string `json:"m"` // cursorOffset or cursorTable
 	Page    int    `json:"p"` // the page that the cursor gives
 	Filter  string `json:"f"` // hash of the workspace and the filters
-	Total   int    `json:"t,omitempty"`
 	Multica string `json:"c,omitempty"`
 }
 
@@ -46,8 +45,7 @@ func decodeCursor(s string) (listCursor, bool) {
 	}
 	b, err := base64.RawURLEncoding.DecodeString(s)
 	if err != nil || json.Unmarshal(b, &c) != nil || c.Version != 1 || c.Page < 2 || c.Page > maxPage ||
-		(c.Mode != cursorOffset && c.Mode != cursorTable) ||
-		(c.Mode == cursorTable && (c.Multica == "" || c.Total <= (c.Page-1)*maxItems)) {
+		(c.Mode != cursorOffset && c.Mode != cursorTable) || (c.Mode == cursorTable && c.Multica == "") {
 		return listCursor{}, false
 	}
 	return c, true

@@ -113,6 +113,13 @@ func TestContractIssueTable(t *testing.T) {
 		if err != nil || open.Total != 3 {
 			t.Fatalf("open: %+v %v", open, err)
 		}
+		// listar_issues counts the pages after the first with facets: the
+		// total uses every filter, also the statuses of the status facet.
+		openCount, err := c.IssueTableFacets(ctx, u.pat, u.ws, multica.TableQuery{
+			Statuses: []string{"backlog", "todo", "in_progress", "in_review", "blocked", "contrato_qa"}}, "status")
+		if err != nil || openCount.Total != 3 {
+			t.Fatalf("open count: %+v %v", openCount, err)
+		}
 		byAgent, err := c.IssueTableRows(ctx, u.pat, u.ws, multica.TableQuery{AssigneeType: "agent", AssigneeID: u.agent,
 			DateField: "updated_at", Start: before, End: after}, 20, "")
 		if err != nil || byAgent.Total != 1 || byAgent.Issues[0].ID != a.ID || byAgent.Issues[0].AssigneeType != "agent" {
