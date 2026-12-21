@@ -117,7 +117,7 @@ Pasos en Keycloak. Los hace un administrador del realm. Hacé los pasos en este 
    - **3b.7.** En **Realm settings > Sessions**, apagá **Offline Session Max Limited** y hacé clic en **Save**.
 
 4. En **Realm settings > Sessions**, leé **Offline Session Idle**. Si es 30 días, seguí con el paso 5 de la opción A. Si es menor que 30 días, pedí el cambio al responsable del realm antes de seguir: el valor es de todos los clients del realm. Si es mayor que 30 días, no lo cambies: el paso 6 deja este client en 30 días.
-5. En el mismo lugar, apagá **Offline Session Max Limited** y hacé clic en **Save**.
+5. En el mismo lugar, si el switch sigue activo, apagá **Offline Session Max Limited** y hacé clic en **Save**. Si hiciste el paso 3b.7, el switch ya está apagado.
 6. En **Clients > `multica-mcp-claude` > Advanced > Advanced settings**, en **Client Offline Session Idle**, elegí **Expires in** y poné 30 días. Así un cambio del **Client Offline Session Idle** del realm no cambia este client.
 7. Hacé clic en **Save** de la sección **Advanced settings**.
 8. En **Clients > `multica-mcp-claude` > Client scopes**, agregá `offline_access` como **Optional**. Si el client scope `offline_access` no existe en el realm, crealo primero con ese nombre, en **Client scopes > Create client scope**.
@@ -625,8 +625,8 @@ Usá este procedimiento si sospechás que alguien robó los tokens offline de mu
 
 El procedimiento hace dos cambios en el client `multica-mcp-claude`:
 
-1. Pone su `notBefore` en la hora actual. Keycloak rechaza el refresh de todo token del client emitido antes de esa hora, también de un token offline.
-2. Si la causa no está resuelta, deshabilita el client. Keycloak rechaza el login y el refresh de un client deshabilitado. Sin este cambio, un login nuevo guarda un token offline nuevo en el mismo lugar comprometido, y el `notBefore` no lo bloquea: el token nuevo es posterior.
+- Si la causa no está resuelta, deshabilita el client. Keycloak rechaza el login y el refresh de un client deshabilitado. Sin este cambio, un login nuevo guarda un token offline nuevo en el mismo lugar comprometido, y el `notBefore` no lo bloquea: el token nuevo es posterior.
+- Pone el `notBefore` del client en la hora actual. Keycloak rechaza el refresh de todo token del client emitido antes de esa hora, también de un token offline.
 
 Resultado:
 
@@ -637,11 +637,26 @@ Resultado:
 
 La consola de Keycloak 26.8.1 no tiene un campo para el `notBefore` de un client. **Revocation** (en **Sessions**) cambia el `notBefore` de todo el realm: no la uses para este corte. Usá la API de administración con `kcadm.sh`, en los pasos de abajo.
 
-Usá un usuario del realm del conector con el rol `manage-clients` del client `realm-management`. No uses un administrador del realm `master`: un token de `master` alcanza a todos los realms. *(Inferido, sin probar: `manage-clients` alcanza para cambiar el client.)*
+Usá un usuario del realm del conector con el rol `manage-clients` del client `realm-management`. No uses un administrador del realm `master`: un token de `master` alcanza a todos los realms. *(Verificado en el código de Keycloak 26.8.1, sin probar: `manage-clients` alcanza para los comandos de `kcadm.sh` de esta sección.)*
 
 `kcadm.sh` guarda el access token y el refresh token del administrador, en texto plano, en el archivo de `--config`. Los pasos usan `./kcadm-corte.config` y lo borran al final.
 
-1. Iniciá sesión en la API de administración. `kcadm.sh` pide la contraseña: no la escribas en el comando.
+### Preparación, antes de un incidente
+
+`kcadm.sh config credentials --user` hace login con usuario y contraseña, contra el client `admin-cli` del realm. Si el realm hace el login con un IdP externo (por ejemplo, Google), los usuarios no tienen una contraseña local. Prepará una de estas dos opciones antes de un incidente. *(Inferido, sin probar.)*
+
+- **Usuario con contraseña local:** creá un usuario del realm con una contraseña local y el rol `manage-clients` del client `realm-management`. Verificá que el client `admin-cli` del realm tiene **Direct access grants** activo. Si el realm pide OTP a ese usuario, el login necesita también el código.
+- **Cuenta de servicio:** creá un client con **Client authentication** activo y **Service account roles** activo. Asigná a su cuenta de servicio el rol `manage-clients` del client `realm-management`. En el paso 2, usá `--client <client-id> --secret` en lugar de `--user <administrador>`. `kcadm.sh` pide el secreto si no está en el comando.
+
+Después:
+
+1. Guardá la contraseña o el secreto en el gestor de secretos del equipo. No los guardes en un repo.
+2. Probá los pasos 2, 3 y 7 de abajo (login, ID del client y borrado del archivo). No hagas los pasos 4 y 5: cambian el `notBefore`.
+
+### Pasos
+
+1. Si la causa no está resuelta, abrí **Clients > `multica-mcp-claude`**. En el encabezado, poné el switch **Enabled** en Off y confirmá con **Disable**. Hacé este paso primero: así ningún usuario se conecta otra vez durante los pasos siguientes.
+2. Iniciá sesión en la API de administración. `kcadm.sh` pide la contraseña: no la escribas en el comando.
 
     ```bash
     kcadm.sh config credentials --config ./kcadm-corte.config --server <url-de-keycloak> --realm <realm> --user <administrador>
@@ -649,7 +664,7 @@ Usá un usuario del realm del conector con el rol `manage-clients` del client `r
 
     `<url-de-keycloak>` es la URL base, sin `/realms/...` (por ejemplo, `https://idp.example.com/auth`).
 
-2. Buscá el ID interno del client:
+3. Buscá el ID interno del client:
 
     ```bash
     ID=$(kcadm.sh get clients --config ./kcadm-corte.config -r <realm> -q clientId=multica-mcp-claude --fields id --format csv --noquotes)
@@ -658,28 +673,27 @@ Usá un usuario del realm del conector con el rol `manage-clients` del client `r
 
     Resultado esperado: un UUID.
 
-3. Poné el `notBefore` del client en la hora actual:
+4. Poné el `notBefore` del client en la hora actual:
 
     ```bash
     kcadm.sh update "clients/$ID" --config ./kcadm-corte.config -r <realm> -s "notBefore=$(date +%s)"
     ```
 
-4. Verificá el valor:
+5. Verificá el valor:
 
     ```bash
     kcadm.sh get "clients/$ID" --config ./kcadm-corte.config -r <realm> --fields notBefore
     ```
 
-    Resultado esperado: la hora del paso 3, en segundos desde 1970.
+    Resultado esperado: la hora del paso 4, en segundos desde 1970.
 
-5. Borrá el archivo con los tokens del administrador:
+6. Si hiciste el paso 1, avisá a los usuarios del conector que no lo conecten otra vez hasta que la causa esté resuelta.
+7. Borrá el archivo con los tokens del administrador:
 
     ```bash
     rm ./kcadm-corte.config
     ```
 
-6. Si la causa no está resuelta, abrí **Clients > `multica-mcp-claude`**. En el encabezado, poné el switch **Enabled** en Off y confirmá con **Disable**.
-7. Avisá a los usuarios del conector que no lo conecten otra vez hasta que la causa esté resuelta.
 8. Buscá la causa y aplicá [Dar de baja a un usuario](#dar-de-baja-a-un-usuario) a cada cuenta comprometida.
 9. Cuando la causa esté resuelta, poné el switch **Enabled** del client en On. No cambies el `notBefore`.
 
