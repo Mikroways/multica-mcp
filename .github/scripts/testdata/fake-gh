@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Fake of "gh api" for mcp-multiworkspace-watch-script_test.sh.
+# It answers the upstream GET requests from FAKE_GH_FIXTURE and keeps the
+# issues of the tracking repo in FAKE_GH_STATE. It writes each call (method
+# and path, never a header or a token) to FAKE_GH_STATE/calls.log (this run)
+# and FAKE_GH_STATE/all-calls.log (all the runs).
+set -euo pipefail
+
+state="${FAKE_GH_STATE:?}"
+fixture="${FAKE_GH_FIXTURE:?}"
+repo="repos/${GITHUB_REPOSITORY:?}"
+up="repos/${UPSTREAM_REPO:?}"
+
+[ "${1:-}" = "api" ] || { echo "fake gh: only 'gh api'" >&2; exit 2; }
+shift
+method=GET
+path=""
+jq_expr=""
+input=""
+fields=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --paginate) shift ;;
+    -X) method="$2"; shift 2 ;;
+    --input) input="$(cat)"; shift 2 ;;
+    --jq) jq_expr="$2"; shift 2 ;;
+    -f) fields+=("$2"); shift 2 ;;
+    -*) echo "fake gh: unknown flag $1" >&2; exit 2 ;;
+    *) path="$1"; shift ;;
+  esac
+done
+path="${path%%\?*}"
+echo "$method $path" >> "$state/calls.log"
+echo "$method $path" >> "$state/all-calls.log"
+
+out() {
+  if [ -n "$jq_expr" ]; then jq -r "$jq_expr"; else cat; fi
+}
+
+# issues.json: the list of the open issues of the tracking repo.
+[ -f "$state/issues.json" ] || echo '[]' > "$state/issues.json"
+
+case "$method $path" in
+  "GET $repo/issues") out < "$state/issues.json" ;;
+  "GET $repo/labels/"*)
+    if [ -f "$state/label" ]; then echo '{}'; else echo "HTTP 404: Not Found" >&2; exit 1; fi ;;
+  "POST $repo/labels") printf '%s\n' "${fields[@]}" > "$state/label"; echo '{}' ;;
+  "POST $repo/issues")
+    n="$(jq length "$state/issues.json")"
+    n=$((n + 1))
+    echo "$input" | jq --argjson n "$n" --arg url "https://github.com/${GITHUB_REPOSITORY}/issues/$n" \
+      '{number: $n, title, body, labels: [.labels[] | {name: .}], html_url: $url}' > "$state/new.json"
+    jq --slurpfile i "$state/new.json" '. + $i' "$state/issues.json" > "$state/tmp.json"
+    mv "$state/tmp.json" "$state/issues.json"
+    out < "$state/new.json" ;;
+  "POST $repo/issues/"*/comments)
+    n="${path#"$repo/issues/"}"
+    n="${n%/comments}"
+    echo "$input" | jq -c --argjson n "$n" '{issue: $n, body}' >> "$state/comments.jsonl"
+    echo "{\"html_url\": \"https://github.com/${GITHUB_REPOSITORY}/issues/$n#issuecomment-$(wc -l < "$state/comments.jsonl")\"}" | out ;;
+  "PATCH $repo/issues/"*)
+    n="${path#"$repo/issues/"}"
+    body="$(echo "$input" | jq .body)"
+    jq --argjson n "$n" --argjson b "$body" 'map(if .number == $n then .body = $b else . end)' \
+      "$state/issues.json" > "$state/tmp.json"
+    mv "$state/tmp.json" "$state/issues.json"
+    echo '{}' ;;
+  "GET $up/issues/"*/events)
+    if [[ "$path" == *"/${WATCH_PR}/"* ]]; then jq .pr_events "$fixture"; else jq .issue_events "$fixture"; fi ;;
+  "GET $up/issues/"*/comments)
+    if [[ "$path" == *"/${WATCH_PR}/"* ]]; then jq .pr_comments "$fixture"; else jq .issue_comments "$fixture"; fi ;;
+  "GET $up/issues/${WATCH_ISSUE}") jq .issue "$fixture" ;;
+  "GET $up/pulls/${WATCH_PR}") jq .pr "$fixture" ;;
+  "GET $up/pulls/${WATCH_PR}/reviews") jq .pr_reviews "$fixture" ;;
+  "GET $up/releases") jq .releases "$fixture" ;;
+  *) echo "fake gh: unexpected call: $method $path" >&2; exit 1 ;;
+esac

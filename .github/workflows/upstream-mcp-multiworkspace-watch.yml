@@ -1,0 +1,79 @@
+# Watches the support of several workspaces in the official MCP of Multica:
+# an issue, a pull request and the releases of multica-ai/multica.
+# It writes only to a tracking issue of this repo. It never writes to
+# multica-ai/multica. docs/upstream-watch.md explains the control.
+name: upstream-mcp-multiworkspace-watch
+
+on:
+  schedule:
+    - cron: "41 7 * * *" # Every day 07:41 UTC
+  workflow_dispatch:
+  # A change to the control runs only its tests in the pull request.
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/upstream-mcp-multiworkspace-watch.yml
+      - .github/scripts/mcp-multiworkspace-watch*
+      - .github/scripts/testdata/upstream.json
+      - .github/scripts/testdata/fake-gh
+
+permissions: {}
+
+# One watch at a time: two runs at the same time can create two tracking issues.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || 'watch' }}
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: multica-ai/multica
+  WATCH_ISSUE: "12898"
+  WATCH_PR: "12905"
+  # A line of the release notes counts if it matches the topic and the
+  # context, or if it has #<WATCH_ISSUE> or #<WATCH_PR>.
+  RELEASE_TOPIC_PATTERN: "multi-workspace|multiple workspaces|all workspaces|workspace_ids|all_workspaces"
+  RELEASE_CONTEXT_PATTERN: "mcp|oauth"
+  WATCH_LABEL: upstream-watch
+  MARKER_KEY: mcp-multiworkspace-watch
+
+jobs:
+  test:
+    name: Tests of the watch
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: shellcheck
+        run: |
+          shellcheck .github/scripts/mcp-multiworkspace-watch.sh \
+            .github/scripts/mcp-multiworkspace-watch_test.sh \
+            .github/scripts/mcp-multiworkspace-watch-script_test.sh \
+            .github/scripts/testdata/fake-gh
+      - name: Tests of the filter
+        run: .github/scripts/mcp-multiworkspace-watch_test.sh
+      # The script with a fake gh: no call to the GitHub API.
+      - name: Tests of the script
+        run: .github/scripts/mcp-multiworkspace-watch-script_test.sh
+
+  watch:
+    name: Watch upstream
+    needs: test
+    # Not in pull requests. The daily run is only in the organization repo,
+    # not in forks.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && github.repository == 'Mikroways/multica-mcp')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read # checkout of the script
+      issues: write # create, comment and update the tracking issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Watch upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/mcp-multiworkspace-watch.sh
