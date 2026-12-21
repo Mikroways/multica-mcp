@@ -376,12 +376,16 @@ func TestAgentToolsLogsNeverContainSecrets(t *testing.T) {
 	body := `{"error":"` + strings.Join(secrets, " ") + " " + pat + `"}`
 	fake.FailRead("GET /api/agents/{id}/tasks", 500, body)
 	callT("historial_ejecuciones", map[string]any{"agente": "Ingeniero"})
+	// Without the runtimes, listar_agentes still answers.
 	fake.FailRead("GET /api/runtimes", 500, body)
+	callT("listar_agentes", map[string]any{})
+	fake.FailRead("GET /api/agents", 500, body)
 	callT("listar_agentes", map[string]any{})
 
 	logs := e.logs.String()
 	for _, want := range []string{`"tool":"historial_ejecuciones"`, `"tool":"listar_agentes"`, `"msg":"tool error"`,
-		`"multica_route":"/api/agents/{id}/tasks"`, `"multica_route":"/api/runtimes"`, `"multica_status":500`} {
+		`"multica_route":"/api/agents"`,
+		`"multica_route":"/api/agents/{id}/tasks"`, `"multica_status":500`} {
 		if !strings.Contains(logs, want) {
 			t.Fatalf("logs do not contain %s (the test needs real log lines):\n%s", want, logs)
 		}

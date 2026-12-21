@@ -348,3 +348,55 @@ func TestRunHistoryMulticaFails(t *testing.T) {
 		t.Errorf("got %v %q", isErr, text)
 	}
 }
+
+// The default range ends now: the cursor keeps the range of page 1.
+func TestRunHistoryPagesWithDefaultRange(t *testing.T) {
+	e := newAgentEnv(t)
+	now := time.Now().UTC()
+	for i := 0; i < 25; i++ {
+		e.fake.AddRun("ws-1", run(fmt.Sprintf("t-%02d", i), "agent-1", now.Add(-time.Duration(i+1)*time.Minute).Format(time.RFC3339), "completed", nil))
+	}
+	for _, args := range []map[string]any{{}, {"desde": now.Add(-time.Hour).Format(time.RFC3339)}} {
+		_, _, st := e.tool(t, "historial_ejecuciones", args)
+		cursor, _ := st["cursor"].(string)
+		if cursor == "" {
+			t.Fatalf("%v: no cursor: %v", args, st)
+		}
+		time.Sleep(1100 * time.Millisecond)
+		next := map[string]any{"cursor": cursor}
+		for k, v := range args {
+			next[k] = v
+		}
+		text, _, st2 := e.tool(t, "historial_ejecuciones", next)
+		runs, _ := st2["ejecuciones"].([]any)
+		if len(runs) != 5 || st2["hasta"] != st["hasta"] || st2["desde"] != st["desde"] {
+			t.Errorf("%v: page 2: %s %v", args, text, st2)
+		}
+	}
+}
+
+// Each agent has its own limit of reads: one agent with many runs does not
+// hide the runs of the others.
+func TestRunHistoryLimitIsPerAgent(t *testing.T) {
+	e := newAgentEnv(t)
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for i := 0; i < 2100; i++ {
+		e.fake.AddRun("ws-1", run(fmt.Sprintf("a-%04d", i), "agent-1", start.Add(time.Duration(i)*time.Second).Format(time.RFC3339), "completed", nil))
+	}
+	e.fake.AddRun("ws-1", run("b-1", "agent-2", start.Format(time.RFC3339), "failed", nil))
+	text, _, st := e.tool(t, "historial_ejecuciones", map[string]any{"desde": "2026-11-30T00:00:00Z", "hasta": "2026-12-02T00:00:00Z"})
+	if st["parcial"] != true || st["total"] != 2001.0 {
+		t.Fatalf("got %v %s", st["total"], text)
+	}
+	contains(t, text, "Resultado parcial: un agente tiene demasiadas ejecuciones. Pedí un rango más corto.")
+}
+
+func TestListAgentsWithoutRuntimes(t *testing.T) {
+	e := newAgentEnv(t)
+	e.fake.FailRead("GET /api/runtimes", 500, `{"error":"x"}`)
+	text, isErr, st := e.tool(t, "listar_agentes", map[string]any{})
+	if isErr || len(st["agentes"].([]any)) != 2 {
+		t.Fatalf("got %v %s", isErr, text)
+	}
+	contains(t, text, "- Ingeniero: trabajando, visible en el workspace, dueño Ana Pérez, modelo claude-opus.")
+}

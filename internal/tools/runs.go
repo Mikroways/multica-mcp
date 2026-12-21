@@ -63,8 +63,9 @@ func runOriginator(a *multica.Attribution) *multica.Person {
 // Limits of a scan of runs. A page of Multica has at most 200 runs.
 const (
 	runPageSize = 200
-	// maxRunReads is the maximum number of reads of Multica in one call.
-	maxRunReads = 100
+	// maxRunReads is the maximum number of reads of the runs of one agent
+	// in one call (2000 runs).
+	maxRunReads = 10
 )
 
 // minUUID makes a cursor that keeps only the runs created before a time:
@@ -74,8 +75,8 @@ const minUUID = "00000000-0000-0000-0000-000000000000"
 // runScan is the runs of some agents in a range, the most recent first.
 type runScan struct {
 	runs []multica.Run
-	// partial is true when the scan stopped at maxRunReads: older runs of
-	// the range are missing.
+	// partial is true when the scan of an agent stopped at maxRunReads:
+	// older runs of that agent in the range are missing.
 	partial bool
 }
 
@@ -84,10 +85,9 @@ type runScan struct {
 // uso_personas uses it too.
 func scanRuns(ctx context.Context, c *call, agentIDs []string, from, to time.Time) (runScan, error) {
 	var s runScan
-	reads := 0
 	start := to.UTC().Format(time.RFC3339Nano) + "|" + minUUID
 	for _, id := range agentIDs {
-		before := start
+		before, reads := start, 0
 		for {
 			if reads == maxRunReads {
 				s.partial = true
@@ -127,6 +127,9 @@ func runAfter(a, b multica.Run) bool {
 	}
 	return a.ID > b.ID
 }
+
+// rfc3339Nano is a time in a cursor.
+func rfc3339Nano(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 
 // runPosition is the position of a run in a cursor: "<created_at>|<id>".
 func runPosition(r multica.Run) string {
@@ -257,7 +260,24 @@ var originText = map[string]string{
 func (h *handlers) runHistory(ctx context.Context, req *mcp.CallToolRequest, in RunsInput) (*mcp.CallToolResult, RunsOutput, error) {
 	var out RunsOutput
 	res, err := h.run(ctx, req, "historial_ejecuciones", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
-		from, to, err := runRange(in.Desde, in.Hasta, time.Now())
+		var cur *listCursor
+		if strings.TrimSpace(in.Cursor) != "" {
+			c, ok := decodeCursor(in.Cursor)
+			if !ok || c.Mode != cursorRuns {
+				return nil, badCursor()
+			}
+			cur = &c
+		}
+		// Without hasta, the range ends now: the cursor keeps the range of
+		// page 1. A changed range in the cursor only moves the range inside
+		// what Multica lets the user see.
+		now := time.Now()
+		if cur != nil {
+			if t, err := time.Parse(time.RFC3339Nano, cur.To); err == nil {
+				now = t
+			}
+		}
+		from, to, err := runRange(in.Desde, in.Hasta, now)
 		if err != nil {
 			return nil, err
 		}
@@ -276,15 +296,13 @@ func (h *handlers) runHistory(ctx context.Context, req *mcp.CallToolRequest, in 
 				agentIDs = append(agentIDs, a.ID)
 			}
 		}
+		// The filters as the user sent them: a range without hasta gives the
+		// same hash on every page.
 		hash := filterHash("historial_ejecuciones", c.ws.ID, agent.ID,
-			from.Format(time.RFC3339Nano), to.Format(time.RFC3339Nano))
+			strings.TrimSpace(in.Desde), strings.TrimSpace(in.Hasta))
 		number, position := 1, ""
-		if strings.TrimSpace(in.Cursor) != "" {
-			cur, ok := decodeCursor(in.Cursor)
-			switch {
-			case !ok:
-				return nil, badCursor()
-			case cur.Filter != hash || cur.Mode != cursorRuns:
+		if cur != nil {
+			if cur.Filter != hash || cur.From != rfc3339Nano(from) || cur.To != rfc3339Nano(to) {
 				return nil, otherCursor()
 			}
 			number, position = cur.Page, cur.Multica
@@ -312,7 +330,7 @@ func (h *handlers) runHistory(ctx context.Context, req *mcp.CallToolRequest, in 
 			fmt.Fprintf(&b, " Página %d.", number)
 		}
 		if scan.partial {
-			b.WriteString(" Resultado parcial: hay demasiadas ejecuciones. Pedí un rango más corto.")
+			b.WriteString(" Resultado parcial: un agente tiene demasiadas ejecuciones. Pedí un rango más corto.")
 		}
 		if shown == 0 {
 			if number > 1 {
@@ -330,7 +348,7 @@ func (h *handlers) runHistory(ctx context.Context, req *mcp.CallToolRequest, in 
 		if out.Page.HasNext {
 			fmt.Fprintf(&b, "\nHay %d más. Pedí la página %d con el cursor.", len(rest)-shown, number+1)
 			out.Cursor = listCursor{Version: 1, Mode: cursorRuns, Page: number + 1, Filter: hash,
-				Multica: runPosition(rest[shown-1])}.encode()
+				Multica: runPosition(rest[shown-1]), From: rfc3339Nano(from), To: rfc3339Nano(to)}.encode()
 		}
 		return plain(b.String()), nil
 	})

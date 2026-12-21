@@ -22,6 +22,10 @@ type listCursor struct {
 	Page    int    `json:"p"` // the page that the cursor gives
 	Filter  string `json:"f"` // hash of the workspace and the filters
 	Multica string `json:"c,omitempty"`
+	// From and To are the range of historial_ejecuciones (RFC 3339): a
+	// range without hasta ends at the time of page 1.
+	From string `json:"a,omitempty"`
+	To   string `json:"b,omitempty"`
 }
 
 const (

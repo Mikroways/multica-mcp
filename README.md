@@ -377,7 +377,7 @@ Permisos: Multica decide qué ves. Un owner o admin del workspace ve todos los a
 #### `listar_agentes`
 
 - Por agente: `nombre`, `descripcion` (hasta 160 caracteres), `visibilidad` (`workspace` o `privado`), `runtime` (nombre), `modelo`, `estado` (`libre`, `trabajando`, `bloqueado`, `con error` o `desconectado`) y `dueno` (nombre e id).
-- `runtime` vacío: el agente no tiene runtime, o el runtime es privado de otra persona.
+- `runtime` vacío: el agente no tiene runtime, o el runtime es privado de otra persona. Si Multica no da la lista de runtimes, ningún agente trae `runtime`.
 - `dueno.nombre` vacío: el dueño ya no es miembro del workspace.
 - No lista agentes archivados.
 - Hasta 20 por página. Para la página siguiente, mandá el `cursor`.
@@ -449,7 +449,13 @@ Por ejecución: `agente`, `issue` (sólo el identificador) o `chat`, `creada`, `
 
 Una ejecución en un issue de un proyecto que no ves trae `restringida: true`, sin issue y con origen `sin_atribuir`: Multica no manda esos datos.
 
-Cómo lee Multica: Multica v0.14.3 no tiene una lista de ejecuciones por workspace. El MCP lee las ejecuciones de cada agente, de a 200, hasta pasar `desde`. Cada página de la respuesta lee el rango completo, para dar el mismo resumen y el mismo total. Con más de 100 lecturas a Multica en una llamada, la respuesta trae `parcial: true` y dice "Resultado parcial: hay demasiadas ejecuciones. Pedí un rango más corto.". Para el identificador del issue, el MCP lee cada issue de la página una vez (hasta 20 lecturas).
+Cómo lee Multica:
+
+- Multica v0.14.3 no tiene una lista de ejecuciones por workspace. El MCP lee las ejecuciones de cada agente, de a 200, hasta pasar `desde`. Son una lectura o más por agente.
+- Cada página de la respuesta lee el rango completo, para dar el mismo resumen y el mismo total.
+- El MCP lee hasta 2000 ejecuciones de cada agente en el rango (10 lecturas). Si un agente tiene más, la respuesta trae `parcial: true` y dice "Resultado parcial: un agente tiene demasiadas ejecuciones. Pedí un rango más corto.".
+- Para el identificador del issue, el MCP lee cada issue de la página una vez (hasta 20 lecturas).
+- Sin `hasta`, el rango termina en el momento de la página 1. El `cursor` guarda ese rango: las páginas siguientes usan el mismo.
 
 Ejemplo: "¿Cómo fueron las ejecuciones de la semana pasada?". Texto de la respuesta:
 
