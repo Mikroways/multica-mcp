@@ -11,7 +11,7 @@ Licencia: Apache 2.0 ([LICENSE](LICENSE)).
 - Validación local del access token: firma, `iss`, `exp`, `typ`, `aud`, `azp` y `email_verified`.
 - Vinculación única con Multica: login por código al email del access token. El MCP guarda el PAT de Multica cifrado (AES-256-GCM) y asociado al `sub` del token. Nunca guarda el email ni el JWT de Multica.
 - Herramientas de issues, con confirmación antes de arrancar agentes.
-- Validado contra Multica `v0.14.3` (tests de contrato en el CI).
+- Validado contra Multica `v0.16.1` (tests de contrato en el CI).
 
 ## Requisitos del servidor de autorización
 
@@ -875,11 +875,13 @@ Tests del store contra Postgres (variables `PG*` de una base de prueba):
 go test -tags postgres ./internal/store/
 ```
 
-Tests de contrato contra Multica `v0.14.3`: la vinculación, los endpoints de issues y la tabla de issues (filtro por fecha, cursor y conteos). Usan imágenes fijadas por digest y un código de desarrollo generado en cada corrida. Necesitan Docker Compose. El workflow `.github/workflows/build-and-publish.yml` los corre en cada PR y antes de publicar una versión.
+Tests de contrato contra la versión de Multica fijada en `test/contract/multica.env`: la vinculación, los endpoints de issues y la tabla de issues (filtro por fecha, cursor y conteos). Usan imágenes fijadas por digest y un código de desarrollo generado en cada corrida. Necesitan Docker Compose. El workflow `.github/workflows/build-and-publish.yml` los corre en cada PR y antes de publicar una versión.
 
 ```bash
 ./test/contract/run.sh
 ```
+
+El workflow `.github/workflows/multica-contract-upstream.yml` corre los mismos tests todos los días contra el último release de Multica. Si fallan 2 veces, abre un issue con el label `upstream-contract`. Qué hace y qué hacer con el issue: [`docs/multica-contract-upstream.md`](docs/multica-contract-upstream.md).
 
 ### Probar el chart
 
