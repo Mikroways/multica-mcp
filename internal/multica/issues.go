@@ -169,10 +169,19 @@ type Member struct {
 	Name   string `json:"name"`
 }
 
-// Agent is an agent of a workspace (not archived).
+// Agent is an agent of a workspace (not archived). It is an allow-list of
+// the fields of AgentResponse (agent.go:58-146 in v0.14.3): the response also
+// has instructions, system_instructions, mcp_config, custom_args and
+// runtime_config, and this struct never reads them.
 type Agent struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Visibility  string `json:"visibility"` // workspace or private
+	RuntimeID   string `json:"runtime_id"` // "" when the agent has no runtime
+	Model       string `json:"model"`
+	Status      string `json:"status"`   // idle, working, blocked, error or offline
+	OwnerID     string `json:"owner_id"` // a user ID; null is ""
 }
 
 // Squad is a squad of a workspace. Multica starts its leader.

@@ -93,6 +93,7 @@ func New(t *testing.T) *Server {
 	mux.HandleFunc("GET /api/me", s.auth(s.me))
 	mux.HandleFunc("GET /api/workspaces", s.auth(s.listWorkspaces))
 	s.registerIssues(mux)
+	s.registerAgents(mux)
 	s.srv = httptest.NewServer(s.middleware(mux))
 	t.Cleanup(s.srv.Close)
 	return s

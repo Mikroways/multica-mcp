@@ -120,6 +120,9 @@ type call struct {
 	idempotencyKey              string // Idempotency-Key
 	// read marks a POST without side effects (a query). GET is always a read.
 	read bool
+	// header is a response header to keep in headerOut after a 2xx.
+	header    string
+	headerOut *string
 }
 
 var codeRe = regexp.MustCompile(`^[a-z_]{1,64}$`)
@@ -218,6 +221,9 @@ func (c *Client) sendOnce(ctx context.Context, cl call, payload []byte, hasBody 
 			ae.RetryAfter = time.Duration(s) * time.Second
 		}
 		return ae
+	}
+	if cl.headerOut != nil {
+		*cl.headerOut = resp.Header.Get(cl.header)
 	}
 	if out == nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBody))
