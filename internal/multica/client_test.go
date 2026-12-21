@@ -65,7 +65,10 @@ func TestWrongCode(t *testing.T) {
 
 func TestErrorHasNoBody(t *testing.T) {
 	f, c := setup(t)
-	f.FailNext("GET /api/me", 500, `{"error":"boom mul_0123456789 eyJabc.def.ghi ana.perez@example.com"}`)
+	c.WithRetryWait(time.Millisecond)
+	for range 3 { // every attempt of the read fails
+		f.FailNext("GET /api/me", 500, `{"error":"boom mul_0123456789 eyJabc.def.ghi ana.perez@example.com"}`)
+	}
 	_, err := c.Me(context.Background(), "mul_x")
 	if multica.StatusOf(err) != 500 {
 		t.Fatalf("err = %v", err)

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/Mikroways/multica-mcp/internal/keyring"
 	"github.com/Mikroways/multica-mcp/internal/linking"
@@ -41,6 +42,6 @@ func New(t *testing.T, log *slog.Logger) *Env {
 		t.Fatal(err)
 	}
 	mac, _ := keyring.NewMAC(key(2))
-	svc := linking.New(st, kr, mac, multica.New(fake.URL(), nil, "test"), log, linking.DefaultConfig())
+	svc := linking.New(st, kr, mac, multica.New(fake.URL(), nil, "test").WithRetryWait(time.Millisecond), log, linking.DefaultConfig())
 	return &Env{Fake: fake, Store: st, Service: svc}
 }
