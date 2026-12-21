@@ -98,8 +98,11 @@ func (h *handlers) listAgents(ctx context.Context, req *mcp.CallToolRequest, in 
 			return nil, err
 		}
 		// The runtime name is extra: without the runtimes, the list has no
-		// runtime names.
-		runtimes, _ := c.api.Runtimes(ctx, c.pat, c.ws.ID)
+		// runtime names. The error goes to the log.
+		runtimes, err := c.api.Runtimes(ctx, c.pat, c.ws.ID)
+		if err != nil {
+			h.logError("listar_agentes", c.id, err)
+		}
 		runtimeName := make(map[string]string, len(runtimes))
 		for _, r := range runtimes {
 			runtimeName[r.ID] = r.Name

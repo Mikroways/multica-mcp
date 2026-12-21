@@ -262,11 +262,11 @@ func (h *handlers) runHistory(ctx context.Context, req *mcp.CallToolRequest, in 
 	res, err := h.run(ctx, req, "historial_ejecuciones", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
 		var cur *listCursor
 		if strings.TrimSpace(in.Cursor) != "" {
-			c, ok := decodeCursor(in.Cursor)
-			if !ok || c.Mode != cursorRuns {
+			v, ok := decodeCursor(in.Cursor)
+			if !ok || v.Mode != cursorRuns {
 				return nil, badCursor()
 			}
-			cur = &c
+			cur = &v
 		}
 		// Without hasta, the range ends now: the cursor keeps the range of
 		// page 1. A changed range in the cursor only moves the range inside

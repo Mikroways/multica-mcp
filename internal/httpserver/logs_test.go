@@ -384,7 +384,7 @@ func TestAgentToolsLogsNeverContainSecrets(t *testing.T) {
 
 	logs := e.logs.String()
 	for _, want := range []string{`"tool":"historial_ejecuciones"`, `"tool":"listar_agentes"`, `"msg":"tool error"`,
-		`"multica_route":"/api/agents"`,
+		`"multica_route":"/api/agents"`, `"multica_route":"/api/runtimes"`,
 		`"multica_route":"/api/agents/{id}/tasks"`, `"multica_status":500`} {
 		if !strings.Contains(logs, want) {
 			t.Fatalf("logs do not contain %s (the test needs real log lines):\n%s", want, logs)
