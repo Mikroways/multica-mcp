@@ -371,15 +371,22 @@ La búsqueda de Multica no recibe fechas. El MCP lee los resultados y saca los q
 - El orden es el de la búsqueda de Multica: primero lo que más coincide.
 - En el texto, cada issue trae la fecha del filtro.
 
-Resultado parcial: el MCP lee hasta 500 resultados y hasta 30 segundos por llamada. Si llega a uno de esos límites, la respuesta trae `parcial: true`:
+El MCP lee hasta 500 resultados y hasta 30 segundos por llamada. La respuesta trae `parcial: true` en estos casos:
+
+- El MCP llegó a 500 resultados, aunque sean 500 justos.
+- Pasaron los 30 segundos. Si todavía no leyó ningún resultado, la respuesta es un error.
+- Un resultado pesa más de 1 MB. El MCP lo saltea.
+- Un issue salió 2 veces. El orden cambió mientras el MCP leía, y puede faltar otro.
+
+Con un resultado parcial:
 
 - `total` es el mínimo. El texto dice "Encontré al menos 12 issues abiertos …" y cuántos resultados leyó.
 - Sin issues en el rango, el texto dice "No encontré issues abiertos … en los 500 resultados que leí. Puede haber más.".
 - Usá un texto más preciso o un proyecto. Un rango más corto no ayuda: el MCP filtra después de leer.
 
-Con 500 resultados justos, la respuesta también sale parcial. Si una lectura falla, la respuesta es un error, sin total.
+Si una lectura falla, la respuesta es un error, sin total.
 
-Si un issue cambia mientras el MCP lee, puede cambiar de lugar en la búsqueda. El MCP no lo cuenta 2 veces, pero puede perderlo.
+El MCP no detecta un caso: si un issue sale de la búsqueda mientras el MCP lee (por ejemplo, alguien lo cierra), puede faltar otro issue.
 
 Ejemplo: "Buscá los issues del informe que se movieron esta semana". Texto de la respuesta:
 
@@ -428,7 +435,7 @@ Hilos muy largos:
 
 - Multica manda los hilos completos, no sólo los comentarios pedidos. El MCP lee hasta 1 MB por respuesta.
 - Si los hilos pesan más, el MCP busca los últimos comentarios en la versión corta de Multica (200 caracteres por comentario). Después los lee completos. Son hasta 2 lecturas más.
-- Un comentario que tampoco entra así queda en la versión corta, con `cortado: true`.
+- Si los comentarios pedidos tampoco entran, o Multica no responde a esa lectura, todos quedan en la versión corta. Los que Multica cortó traen `cortado: true`.
 - Si la versión corta también pesa más de 1 MB, el issue sale sin comentarios. El resultado trae `comentarios_no_leidos: true` y el texto dice "No pude leer los comentarios: los hilos son muy largos. Miralos en Multica.".
 
 Ejemplo: "Leeme el 3". Texto de la respuesta:
