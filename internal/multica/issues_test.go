@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
@@ -189,25 +190,81 @@ func TestLatestComments(t *testing.T) {
 	}
 }
 
-// When the whole comments do not fit in a response, the client reads their
-// short form: Multica cuts each comment at 200 characters.
-func TestLatestCommentsTooLarge(t *testing.T) {
-	var uris []string
+// commentServer answers with rows, whole or short, and records the queries.
+// A response can be too large for the client (1 MiB).
+func commentServer(t *testing.T, whole, short func(since string) string) (*multica.Client, *[]string) {
+	t.Helper()
+	queries := &[]string{}
 	url := newRawServer(t, func(rw http.ResponseWriter, r *http.Request) {
-		uris = append(uris, r.URL.RequestURI())
-		content, cut := strings.Repeat("x", 1<<20), "null"
+		*queries = append(*queries, r.URL.RawQuery)
+		f := whole
 		if r.URL.Query().Get("summary") == "true" {
-			content, cut = "corto…", "true"
+			f = short
 		}
-		_, _ = io.WriteString(rw, `[{"id":"c-1","author_type":"member","author_id":"u-1","content":"`+content+
-			`","content_truncated":`+cut+`,"created_at":"2026-12-09T10:00:00Z"}]`)
+		_, _ = io.WriteString(rw, f(r.URL.Query().Get("since")))
 	})
-	got, _, err := multica.New(url, nil, "test").LatestComments(context.Background(), "mul_x", "ws-1", "i-1", 2, time.Time{})
+	return multica.New(url, nil, "test"), queries
+}
+
+func commentRow(id, content, at string, cut bool) string {
+	return fmt.Sprintf(`{"id":%q,"author_type":"member","author_id":"u-1","content":%q,"content_truncated":%v,"created_at":%q}`, id, content, cut, at)
+}
+
+// The size of a thread does not cut its last comments: when all the threads
+// do not fit in a response, the client finds the last comments in the short
+// form and reads them again from the date of the first one.
+func TestLatestCommentsInALargeThread(t *testing.T) {
+	huge, fits := strings.Repeat("x", 1<<20), strings.Repeat("y", 500)
+	const t1, t2 = "2026-12-09T10:00:00Z", "2026-12-09T11:00:00Z"
+	c, queries := commentServer(t, func(since string) string {
+		if since == "" {
+			return `[` + commentRow("c-1", huge, t1, false) + `,` + commentRow("c-2", fits, t2, false) + `]`
+		}
+		return `[` + commentRow("c-2", fits, t2, false) + `,` + commentRow("c-3", "llegó ahora", t2, false) + `]`
+	}, func(string) string {
+		return `[` + commentRow("c-1", "corto…", t1, true) + `,` + commentRow("c-2", "corto…", t2, true) + `]`
+	})
+	got, more, err := c.LatestComments(context.Background(), "mul_x", "ws-1", "i-1", 1, time.Time{})
+	if err != nil || !more || len(got) != 1 || got[0].ID != "c-2" || got[0].Content != fits || got[0].Truncated {
+		t.Fatalf("got %+v, %v, %v", got, more, err)
+	}
+	want := []string{"recent=2", "recent=2&summary=true", "recent=2&since=2026-12-09T10%3A59%3A59.999999Z"}
+	if !reflect.DeepEqual(*queries, want) {
+		t.Errorf("queries %q", *queries)
+	}
+}
+
+// A comment that never fits stays in the short form of Multica.
+func TestLatestCommentsShortForm(t *testing.T) {
+	row := func(content string, cut bool) string {
+		return `[` + commentRow("c-1", content, "2026-12-09T10:00:00Z", cut) + `]`
+	}
+	c, _ := commentServer(t, func(string) string { return row(strings.Repeat("x", 1<<20), false) },
+		func(string) string { return row("corto…", true) })
+	got, _, err := c.LatestComments(context.Background(), "mul_x", "ws-1", "i-1", 2, time.Time{})
 	if err != nil || len(got) != 1 || got[0].Content != "corto…" || !got[0].Truncated {
 		t.Fatalf("got %d comments, %v", len(got), err)
 	}
-	if len(uris) != 2 || uris[1] != "/api/issues/i-1/comments?recent=3&summary=true" {
-		t.Errorf("requests %q", uris)
+}
+
+func TestLatestCommentsTooLarge(t *testing.T) {
+	huge := func(string) string { return `["` + strings.Repeat("x", 1<<20) + `"]` }
+	c, _ := commentServer(t, huge, huge)
+	if _, _, err := c.LatestComments(context.Background(), "mul_x", "ws-1", "i-1", 2, time.Time{}); !errors.Is(err, multica.ErrTooLarge) {
+		t.Fatalf("err %v", err)
+	}
+}
+
+// Multica gives the time in seconds: the ID orders the comments of a second.
+func TestLatestCommentsInTheSameSecond(t *testing.T) {
+	const at = "2026-12-09T10:00:00Z"
+	rows := func(string) string {
+		return `[` + commentRow("c-2", "Dos", at, false) + `,` + commentRow("c-1", "Uno", at, false) + `]`
+	}
+	c, _ := commentServer(t, rows, rows)
+	got, _, err := c.LatestComments(context.Background(), "mul_x", "ws-1", "i-1", 1, time.Time{})
+	if err != nil || len(got) != 1 || got[0].ID != "c-2" {
+		t.Fatalf("got %+v, %v", got, err)
 	}
 }
 

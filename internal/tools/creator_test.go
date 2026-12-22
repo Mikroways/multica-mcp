@@ -13,6 +13,9 @@ import (
 
 const commentsRoute = "GET /api/issues/{id}/comments"
 
+// zeroUUID is the author ID of a system comment in Multica.
+const zeroUUID = "00000000-0000-0000-0000-000000000000"
+
 // authorEnv is newIssueEnv plus MW-3 "Informe": created by José on Dec 2,
 // updated on Dec 8, in the project Multica MCP and assigned to Ingeniero.
 // Its comments, by thread:
@@ -30,7 +33,7 @@ func authorEnv(t *testing.T) *env {
 		{ID: "c-1", AuthorType: "member", AuthorID: "user-jose", Content: "Uno", CreatedAt: at(3, 10)},
 		{ID: "c-2", AuthorType: "member", AuthorID: "user-jose", ParentID: "c-1", Deleted: true, CreatedAt: at(4, 10)},
 		{ID: "c-3", AuthorType: "member", AuthorID: e.user, Content: "Tres", CreatedAt: at(5, 10)},
-		{ID: "c-4", AuthorType: "system", Content: "Cuatro", CreatedAt: at(6, 10)},
+		{ID: "c-4", AuthorType: "system", AuthorID: zeroUUID, Content: "Cuatro", CreatedAt: at(6, 10)},
 		{ID: "c-5", AuthorType: "agent", AuthorID: "agent-1", ParentID: "c-2", Content: "Cinco", CreatedAt: at(7, 10)},
 	} {
 		c.IssueID = is.ID
@@ -49,7 +52,7 @@ func commentTexts(st map[string]any) string {
 	return strings.Join(out, " ")
 }
 
-// The structured output of ver_issue has the same data as the text.
+// The structured output of ver_issue has the data of the text, and the IDs.
 func TestViewIssueStructuredOutput(t *testing.T) {
 	e := authorEnv(t)
 	text, isErr, st := e.tool(t, "ver_issue", map[string]any{"issue": "MW-3"})
@@ -193,6 +196,41 @@ func TestViewIssueUnknownPeople(t *testing.T) {
 	}
 }
 
+// Large threads do not hide the issue: it comes without comments.
+func TestViewIssueCommentsTooLarge(t *testing.T) {
+	e := newIssueEnv(t, mode{})
+	id := e.fake.Issues("ws-1")[0].ID
+	e.fake.AddComment("ws-1", multicatest.Comment{ID: "root", IssueID: id, AuthorType: "member", AuthorID: e.user, Content: "Uno"})
+	for range 3000 { // the short form of each one is about 400 bytes
+		e.fake.AddComment("ws-1", multicatest.Comment{IssueID: id, ParentID: "root", AuthorType: "member", AuthorID: e.user, Content: strings.Repeat("c", 400)})
+	}
+	text, isErr, st := e.tool(t, "ver_issue", map[string]any{"issue": "MW-1"})
+	if isErr || st["titulo"] != "Login" || st["comentarios_no_leidos"] != true || len(st["comentarios"].([]any)) != 0 {
+		t.Fatalf("error %v, out %v: %s", isErr, st, text)
+	}
+	contains(t, text, "- Título: Login", "\n- No pude leer los comentarios: los hilos son muy largos. Miralos en Multica.")
+	if strings.Contains(text, "Sin comentarios") {
+		t.Errorf("text %q", text)
+	}
+}
+
+// The short form of Multica is a cut comment.
+func TestViewIssueShortComment(t *testing.T) {
+	e := newIssueEnv(t, mode{})
+	e.fake.AddComment("ws-1", multicatest.Comment{IssueID: e.fake.Issues("ws-1")[0].ID, AuthorType: "member", AuthorID: e.user, Content: strings.Repeat("c", 1<<20)})
+	_, isErr, st := e.tool(t, "ver_issue", map[string]any{"issue": "MW-1"})
+	c := st["comentarios"].([]any)[0].(map[string]any)
+	if n := len([]rune(c["contenido"].(string))); isErr || n != 201 || c["cortado"] != true {
+		t.Errorf("%d characters, cut %v", n, c["cortado"])
+	}
+}
+
+func TestViewIssueWithoutComments(t *testing.T) {
+	e := newIssueEnv(t, mode{})
+	text, _, _ := e.tool(t, "ver_issue", map[string]any{"issue": "MW-1"})
+	contains(t, text, "\n- Sin comentarios.")
+}
+
 // The words for the system author do not change a name.
 func TestViewIssueNameWithArticle(t *testing.T) {
 	e := newIssueEnv(t, mode{})
@@ -251,7 +289,8 @@ func TestCreatorReadsOnce(t *testing.T) {
 	}
 	e.fake.FailRead(members, 500, `{"error":"x"}`)
 	text, isErr, st := e.tool(t, "buscar_issues", map[string]any{"texto": "informe"})
-	if isErr || issueAt(t, st, 0)["creador"] != "una persona" {
+	if isErr || issueAt(t, st, 0)["creador"] != "una persona" ||
+		!strings.Contains(text, ", creado por una persona, ") {
 		t.Errorf("without the members: %v %q", isErr, text)
 	}
 }

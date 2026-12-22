@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -74,6 +75,7 @@ type IssueOutput struct {
 	DescriptionCut bool          `json:"descripcion_cortada,omitempty" jsonschema:"true si la descripción está cortada."`
 	Comments       []CommentItem `json:"comentarios" jsonschema:"Los comentarios más nuevos, del más viejo al más nuevo."`
 	OlderComments  bool          `json:"hay_comentarios_anteriores,omitempty" jsonschema:"true si hay otros comentarios antes de éstos (con comentarios_desde, dentro de ese rango)."`
+	CommentsUnread bool          `json:"comentarios_no_leidos,omitempty" jsonschema:"true si el MCP no pudo leer los comentarios: los hilos son muy largos."`
 }
 
 func registerView(s *mcp.Server, h *handlers) {
@@ -122,7 +124,8 @@ func (c *call) actor(ctx context.Context, typ, id string) (ActorRef, string) {
 		ref.Name = oneLine(name)
 		return ref, fmt.Sprintf("%s (%s)", clean(name), ref.Type)
 	case "system":
-		ref.Type = "sistema"
+		// Multica gives the zero UUID: it is not an ID.
+		ref.Type, ref.ID = "sistema", ""
 		return ref, "el sistema"
 	case "plugin":
 		ref.Type = "plugin"
@@ -140,9 +143,9 @@ func (c *call) creator(ctx context.Context, b *strings.Builder, is multica.Issue
 	if !ok || is.CreatorID == "" {
 		return "", ""
 	}
-	name = clean(c.assigneeName(ctx, is.CreatorType, is.CreatorID))
-	fmt.Fprintf(b, ", creado por %s (%s)", name, kind)
-	return name, kind
+	_, who := c.actor(ctx, is.CreatorType, is.CreatorID)
+	b.WriteString(", creado por " + who)
+	return clean(c.assigneeName(ctx, is.CreatorType, is.CreatorID)), kind
 }
 
 // commaTime is ", " and the time, or "" for the zero time.
@@ -171,13 +174,14 @@ func (h *handlers) viewIssue(ctx context.Context, req *mcp.CallToolRequest, in I
 			return nil, err
 		}
 		comments, more, err := c.api.LatestComments(ctx, c.pat, c.ws.ID, is.ID, n, from)
-		if err != nil {
+		unread := errors.Is(err, multica.ErrTooLarge)
+		if err != nil && !unread {
 			return nil, err
 		}
-		out = IssueOutput{WorkspaceID: c.ws.ID, ID: is.ID, Identifier: oneLine(is.Identifier), Title: clean(is.Title),
+		out = IssueOutput{WorkspaceID: c.ws.ID, ID: is.ID, Identifier: oneLine(is.Identifier), Title: oneLine(is.Title),
 			Status: oneLine(is.Status), AssigneeType: oneLine(is.AssigneeType), AssigneeID: is.AssigneeID,
 			Created: rfc3339(is.CreatedAt.Time), Updated: rfc3339(is.UpdatedAt.Time),
-			Comments: make([]CommentItem, 0, len(comments)), OlderComments: more}
+			Comments: make([]CommentItem, 0, len(comments)), OlderComments: more, CommentsUnread: unread}
 		assignee := clean(c.assigneeName(ctx, is.AssigneeType, is.AssigneeID))
 		if is.AssigneeID != "" {
 			out.Assignee = assignee
@@ -186,7 +190,7 @@ func (h *handlers) viewIssue(ctx context.Context, req *mcp.CallToolRequest, in I
 		// The identifier is text of Multica: it goes after the fixed line.
 		var b strings.Builder
 		b.WriteString("Datos del issue.\n" + untrustedHeader + "\nIssue: " + clean(is.Identifier) + ".")
-		fmt.Fprintf(&b, "\n- Título: %s", out.Title)
+		fmt.Fprintf(&b, "\n- Título: %s", clean(is.Title))
 		fmt.Fprintf(&b, "\n- Estado: %s. Asignado: %s.", issueStatus(is), assignee)
 		if is.CreatorID != "" {
 			ref, who := c.actor(ctx, is.CreatorType, is.CreatorID)
@@ -222,12 +226,16 @@ func (h *handlers) viewIssue(ctx context.Context, req *mcp.CallToolRequest, in I
 			fmt.Fprintf(&b, "\n- Comentario %s%s: %s", who, commaTime(cm.CreatedAt.Time), cleanN(it.Content, voiceComment))
 		}
 		switch {
+		case unread:
+			b.WriteString("\n- No pude leer los comentarios: los hilos son muy largos. Miralos en Multica.")
 		case more && n < maxComments:
 			fmt.Fprintf(&b, "\nHay comentarios anteriores. Pedí más comentarios, hasta %d.", maxComments)
 		case more:
 			b.WriteString("\nHay comentarios anteriores.")
 		case len(comments) == 0 && !from.IsZero():
 			fmt.Fprintf(&b, "\n- Sin comentarios desde %s.", voiceTime(from))
+		case len(comments) == 0:
+			b.WriteString("\n- Sin comentarios.")
 		}
 		return plain(b.String()), nil
 	})
