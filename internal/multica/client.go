@@ -234,13 +234,16 @@ func (c *Client) sendOnce(ctx context.Context, cl call, payload []byte, hasBody 
 		return fmt.Errorf("multica: %s %s: %w", method, route, errUnavailable)
 	}
 	if len(b) > maxBody {
-		return fmt.Errorf("multica: %s %s: response too large", method, route)
+		return fmt.Errorf("multica: %s %s: %w", method, route, errTooLarge)
 	}
 	if err := json.Unmarshal(b, out); err != nil {
 		return fmt.Errorf("multica: %s %s: response is not valid JSON", method, route)
 	}
 	return nil
 }
+
+// errTooLarge means that a response is larger than maxBody.
+var errTooLarge = errors.New("response too large")
 
 // errUnavailable means that Multica did not answer.
 var errUnavailable = errors.New("no response")

@@ -73,7 +73,7 @@ func TestContractIssueTable(t *testing.T) {
 			t.Fatalf("page 1: %+v %v", first, err)
 		}
 		is := first.Issues[0]
-		if is.Identifier == "" || is.Status != "contrato_qa" || is.CreatedAt.IsZero() || is.UpdatedAt.IsZero() {
+		if is.Identifier == "" || is.Status != "contrato_qa" || is.CreatorType != "member" || is.CreatorID != u.userID || is.CreatedAt.IsZero() || is.UpdatedAt.IsZero() {
 			t.Fatalf("row: %+v", is)
 		}
 		// After the first page, Multica gives no total.

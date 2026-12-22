@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -22,7 +23,7 @@ type API interface {
 	ListIssues(ctx context.Context, bearer, workspace string, f multica.IssueFilter) (multica.IssueList, error)
 	SearchIssues(ctx context.Context, bearer, workspace string, f multica.SearchFilter) ([]multica.FoundIssue, error)
 	GetIssue(ctx context.Context, bearer, workspace, ref string) (multica.Issue, error)
-	ListComments(ctx context.Context, bearer, workspace, issueID string, n int) ([]multica.Comment, error)
+	LatestComments(ctx context.Context, bearer, workspace, issueID string, n int, from time.Time) ([]multica.Comment, bool, error)
 	CreateIssue(ctx context.Context, bearer, workspace string, in multica.NewIssue) (multica.Issue, error)
 	AssignIssue(ctx context.Context, bearer, workspace, issueID, assigneeType, assigneeID string) (multica.Issue, *multica.Outcome, error)
 	AddComment(ctx context.Context, bearer, workspace, issueID, content, key string) (multica.Comment, []multica.Outcome, error)
@@ -458,7 +459,10 @@ func slicesDelete(xs []string, x string) []string {
 	return out
 }
 
-// projectName returns the name of a project ID, or "un proyecto" (for
+// unnamedProject is the name of projectName when it does not find the project.
+const unnamedProject = "un proyecto"
+
+// projectName returns the name of a project ID, or unnamedProject (for
 // example, an archived project).
 func (c *call) projectName(ctx context.Context, id string) string {
 	if once(ctx, &c.projectsErr, c.loadProjects) == nil {
@@ -468,7 +472,7 @@ func (c *call) projectName(ctx context.Context, id string) string {
 			}
 		}
 	}
-	return "un proyecto"
+	return unnamedProject
 }
 
 // assigneeKind is the type of an assignee in words.

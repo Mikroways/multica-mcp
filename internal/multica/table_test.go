@@ -50,7 +50,7 @@ func TestIssueTableRows(t *testing.T) {
 	want := multica.Issue{
 		ID: "i-1", Identifier: "MW-7", Title: "Arreglar login", Description: "Detalle",
 		Status: "in_progress", StatusName: "En curso", Priority: "high",
-		AssigneeType: "agent", AssigneeID: "a-1", ProjectID: "p-1",
+		AssigneeType: "agent", AssigneeID: "a-1", ProjectID: "p-1", CreatorType: "member", CreatorID: "u-9",
 		CreatedAt: multica.Time{Time: time.Date(2026, 12, 1, 11, 30, 0, 0, time.UTC)},
 		UpdatedAt: multica.Time{Time: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)},
 	}

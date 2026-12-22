@@ -32,6 +32,10 @@ type OpenPage struct {
 type FoundItem struct {
 	IssueItem
 	MatchSource string `json:"coincide_en" jsonschema:"Dónde está el texto: title, description o comment."`
+	Updated     string `json:"actualizado,omitempty" jsonschema:"Fecha de la última actualización, RFC 3339 en UTC."`
+	Created     string `json:"creado,omitempty" jsonschema:"Fecha de creación, RFC 3339 en UTC."`
+	Creator     string `json:"creador,omitempty" jsonschema:"Nombre de quien creó el issue."`
+	CreatorType string `json:"tipo_creador,omitempty" jsonschema:"persona o agente."`
 }
 
 // SearchOutput is the structured output of buscar_issues: one page.
@@ -49,6 +53,7 @@ func registerSearch(s *mcp.Server, h *handlers) {
 		Title: "Buscar issues",
 		Description: "Busca issues de Multica por texto, título o identificador. " +
 			"Busca en el título, la descripción y los comentarios. Por defecto, sólo los abiertos. " +
+			"Cada issue trae estado, creador y fechas. " +
 			"Filtro opcional: proyecto. Hasta 20 por página; para ver más, pedí la página siguiente. No cambia nada.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(true)},
 	}, h.searchIssues)
@@ -113,11 +118,18 @@ func (h *handlers) searchIssues(ctx context.Context, req *mcp.CallToolRequest, i
 		// line, so they cannot look like an instruction of the server.
 		fmt.Fprintf(&b, "\n%s\nWorkspace: %s%s. Búsqueda: %s.", untrustedHeader, clean(c.ws.Name), who, clean(text))
 		for _, is := range found {
-			out.Issues = append(out.Issues, FoundItem{
+			it := FoundItem{
 				IssueItem:   IssueItem{ID: is.ID, Identifier: oneLine(is.Identifier), Title: clean(is.Title), Status: oneLine(is.Status)},
 				MatchSource: matchSource(is.MatchSource),
-			})
+				Updated:     rfc3339(is.UpdatedAt.Time),
+				Created:     rfc3339(is.CreatedAt.Time),
+			}
 			fmt.Fprintf(&b, "\n- %s: %s (%s)", clean(is.Identifier), clean(is.Title), issueStatus(is.Issue))
+			it.Creator, it.CreatorType = c.creator(ctx, &b, is.Issue)
+			if !is.UpdatedAt.IsZero() {
+				fmt.Fprintf(&b, ", actualizado %s", voiceTime(is.UpdatedAt.Time))
+			}
+			out.Issues = append(out.Issues, it)
 		}
 		if out.HasNext {
 			fmt.Fprintf(&b, "\nHay más. Pedí la página %d.", pg.number+1)

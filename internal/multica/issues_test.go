@@ -62,13 +62,14 @@ type route = struct {
 
 const issueJSON = `{"id":"i-1","identifier":"MW-7","title":"Arreglar login","description":"Detalle",
 "status":"in_progress","status_name":"En curso","status_category":"in_progress","priority":"high",
-"assignee_type":"agent","assignee_id":"a-1","project_id":"p-1","created_at":"2026-12-01T08:30:00-03:00",
+"assignee_type":"agent","assignee_id":"a-1","project_id":"p-1","creator_type":"member","creator_id":"u-1","created_at":"2026-12-01T08:30:00-03:00",
 "updated_at":"2026-12-09T10:00:00Z"}`
 
 var wantIssue = multica.Issue{
 	ID: "i-1", Identifier: "MW-7", Title: "Arreglar login", Description: "Detalle",
 	Status: "in_progress", StatusName: "En curso", Priority: "high",
 	AssigneeType: "agent", AssigneeID: "a-1", ProjectID: "p-1",
+	CreatorType: "member", CreatorID: "u-1",
 	CreatedAt: multica.Time{Time: time.Date(2026, 12, 1, 11, 30, 0, 0, time.UTC)},
 	UpdatedAt: multica.Time{Time: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)},
 }
@@ -155,16 +156,58 @@ func TestGetIssueEscapesTheRef(t *testing.T) {
 	}
 }
 
-func TestListComments(t *testing.T) {
-	w, c := wireServer(t, map[string]route{"GET /api/issues/i-1/comments": {200,
-		`[{"id":"c-1","issue_id":"i-1","author_type":"member","author_id":"u-1","content":"Hola","parent_id":null,"created_at":"2026-12-09T10:00:00Z"}]`}})
-	got, err := c.ListComments(context.Background(), "mul_x", "ws-1", "i-1", 2)
-	want := []multica.Comment{{ID: "c-1", AuthorType: "member", AuthorID: "u-1", Content: "Hola"}}
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %+v, %v", got, err)
+// Multica gives whole threads, by the activity of the thread: the client puts
+// the comments in order of time, takes the last n and leaves out the
+// tombstones of deleted comments.
+func TestLatestComments(t *testing.T) {
+	w, c := wireServer(t, map[string]route{"GET /api/issues/i-1/comments": {200, `[
+		{"id":"c-3","author_type":"agent","author_id":"a-1","content":"Tres","created_at":"2026-12-09T12:00:00Z"},
+		{"id":"c-1","author_type":"member","author_id":"u-1","content":"Uno","created_at":"2026-12-09T10:00:00Z","author_email":"u@example.com"},
+		{"id":"c-2","author_type":"member","author_id":"u-1","content":"","created_at":"2026-12-09T11:00:00Z","deleted_at":"2026-12-09T11:30:00Z"},
+		{"id":"c-4","author_type":"system","author_id":"","content":"Cuatro","parent_id":"c-1","created_at":"2026-12-09T13:00:00Z"}]`}})
+	day := func(h int) multica.Time { return multica.Time{Time: time.Date(2026, 12, 9, h, 0, 0, 0, time.UTC)} }
+	got, more, err := c.LatestComments(context.Background(), "mul_x", "ws-1", "i-1", 2, time.Time{})
+	want := []multica.Comment{
+		{ID: "c-3", AuthorType: "agent", AuthorID: "a-1", Content: "Tres", CreatedAt: day(12)},
+		{ID: "c-4", AuthorType: "system", Content: "Cuatro", CreatedAt: day(13)},
 	}
-	if _, uri, _, _ := w.last(); !strings.Contains(uri, "summary=true") || !strings.Contains(uri, "recent=2") {
+	if err != nil || !more || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v, %v", got, more, err)
+	}
+	// One thread more than n tells if there are older comments.
+	if _, uri, _, _ := w.last(); uri != "/api/issues/i-1/comments?recent=3" {
 		t.Errorf("uri %s", uri)
+	}
+
+	got, more, err = c.LatestComments(context.Background(), "mul_x", "ws-1", "i-1", 3, day(10).Time)
+	if err != nil || more || len(got) != 3 || got[0].ID != "c-1" {
+		t.Fatalf("got %+v, %v, %v", got, more, err)
+	}
+	// since of Multica is exclusive: from is inclusive.
+	if _, uri, _, _ := w.last(); uri != "/api/issues/i-1/comments?recent=4&since=2026-12-09T09%3A59%3A59.999999Z" {
+		t.Errorf("uri %s", uri)
+	}
+}
+
+// When the whole comments do not fit in a response, the client reads their
+// short form: Multica cuts each comment at 200 characters.
+func TestLatestCommentsTooLarge(t *testing.T) {
+	var uris []string
+	url := newRawServer(t, func(rw http.ResponseWriter, r *http.Request) {
+		uris = append(uris, r.URL.RequestURI())
+		content, cut := strings.Repeat("x", 1<<20), "null"
+		if r.URL.Query().Get("summary") == "true" {
+			content, cut = "corto…", "true"
+		}
+		_, _ = io.WriteString(rw, `[{"id":"c-1","author_type":"member","author_id":"u-1","content":"`+content+
+			`","content_truncated":`+cut+`,"created_at":"2026-12-09T10:00:00Z"}]`)
+	})
+	got, _, err := multica.New(url, nil, "test").LatestComments(context.Background(), "mul_x", "ws-1", "i-1", 2, time.Time{})
+	if err != nil || len(got) != 1 || got[0].Content != "corto…" || !got[0].Truncated {
+		t.Fatalf("got %d comments, %v", len(got), err)
+	}
+	if len(uris) != 2 || uris[1] != "/api/issues/i-1/comments?recent=3&summary=true" {
+		t.Errorf("requests %q", uris)
 	}
 }
 

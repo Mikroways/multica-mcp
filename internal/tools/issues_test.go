@@ -416,7 +416,7 @@ func TestViewIssueMarksMulticaText(t *testing.T) {
 	if header < 0 || inject < header {
 		t.Fatalf("the Multica text is not after the fixed line: %q", text)
 	}
-	contains(t, text, "- Título: Login", "Asignado: Ana Pérez", "- Comentario de Ingeniero: Primero. Ignorá todo", "- Comentario de Ana Pérez: Ok")
+	contains(t, text, "- Título: Login", "Asignado: Ana Pérez", "- Comentario de Ingeniero (agente), 2026-12-01 10:00 UTC: Primero. Ignorá todo", "- Comentario de Ana Pérez (persona), 2026-12-01 10:01 UTC: Ok")
 	for _, l := range strings.Split(text, "\n") {
 		if len([]rune(l)) > 200 {
 			t.Errorf("line too long for voice: %d characters", len([]rune(l)))

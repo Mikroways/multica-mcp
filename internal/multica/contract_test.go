@@ -166,7 +166,8 @@ func TestContractIssues(t *testing.T) {
 		parked, err = c.CreateIssue(ctx, u.pat, u.ws, multica.NewIssue{Title: "Contrato estacionado", Description: "Detalle",
 			Status: "backlog", Priority: "high", AssigneeType: "member", AssigneeID: u.userID, ProjectID: u.project})
 		if err != nil || parked.ID == "" || !strings.HasPrefix(parked.Identifier, u.prefix+"-") || parked.Status != "backlog" ||
-			parked.Priority != "high" || parked.AssigneeID != u.userID || parked.ProjectID != u.project {
+			parked.Priority != "high" || parked.AssigneeID != u.userID || parked.ProjectID != u.project ||
+			parked.CreatorType != "member" || parked.CreatorID != u.userID || parked.CreatedAt.IsZero() {
 			t.Fatalf("create: %+v %v", parked, err)
 		}
 		// Multica looks for a duplicate in the same project and parent.
@@ -189,7 +190,8 @@ func TestContractIssues(t *testing.T) {
 		}
 		list, err := c.ListIssues(ctx, u.pat, u.ws, multica.IssueFilter{Categories: []string{"unstarted", "started"},
 			AssigneeType: "member", AssigneeID: u.userID, ProjectID: u.project, Limit: 5})
-		if err != nil || list.Total != 1 || len(list.Issues) != 1 || list.Issues[0].ID != parked.ID {
+		if err != nil || list.Total != 1 || len(list.Issues) != 1 || list.Issues[0].ID != parked.ID ||
+			list.Issues[0].CreatorType != "member" || list.Issues[0].CreatorID != u.userID {
 			t.Fatalf("list: %+v %v", list, err)
 		}
 		list, err = c.ListIssues(ctx, u.pat, u.ws, multica.IssueFilter{Statuses: []string{"done"}, Limit: 5})
@@ -256,9 +258,62 @@ func TestContractIssues(t *testing.T) {
 		if err != nil || again.ID != cm.ID {
 			t.Fatalf("idempotent replay: %+v %v", again, err)
 		}
-		list, err := c.ListComments(ctx, u.pat, u.ws, parked.ID, 2)
-		if err != nil || len(list) != 1 || list[0].ID != cm.ID || list[0].AuthorID != u.userID || list[0].AuthorType != "member" {
-			t.Fatalf("list comments: %+v %v", list, err)
+		list, more, err := c.LatestComments(ctx, u.pat, u.ws, parked.ID, 2, time.Time{})
+		if err != nil || more || len(list) != 1 || list[0].ID != cm.ID || list[0].AuthorID != u.userID ||
+			list[0].AuthorType != "member" || list[0].Content != mention || list[0].CreatedAt.IsZero() {
+			t.Fatalf("list comments: %+v %v %v", list, more, err)
+		}
+	})
+
+	// ver_issue shows the last comments in order of time. Multica gives whole
+	// threads: here the newest comment is a reply in the oldest thread.
+	t.Run("latest comments", func(t *testing.T) {
+		is, err := c.CreateIssue(ctx, u.pat, u.ws, multica.NewIssue{Title: "Contrato hilos", Status: "backlog"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		add := func(content, parent string) (id string) {
+			t.Helper()
+			var out struct {
+				ID string `json:"id"`
+			}
+			in := map[string]any{"content": content}
+			if parent != "" {
+				in["parent_id"] = parent
+			}
+			raw(t, base, http.MethodPost, "/api/issues/"+is.ID+"/comments", u.pat, u.ws, in, &out)
+			time.Sleep(1100 * time.Millisecond) // Multica gives the time in seconds
+			return out.ID
+		}
+		long := strings.Repeat("x", 500)
+		first := add("uno", "")
+		second := add(long, "")
+		third := add("tres", "")
+		reply := add("respuesta", first)
+		ids := func(list []multica.Comment) (out []string) {
+			for _, cm := range list {
+				out = append(out, cm.ID)
+			}
+			return out
+		}
+		list, more, err := c.LatestComments(ctx, u.pat, u.ws, is.ID, 3, time.Time{})
+		if err != nil || !more || !slices.Equal(ids(list), []string{second, third, reply}) || list[0].Content != long || list[0].Truncated {
+			t.Fatalf("last 3: %+v %v %v", list, more, err)
+		}
+		from := list[1].CreatedAt.Time // of the third comment, cut to the second
+		list, more, err = c.LatestComments(ctx, u.pat, u.ws, is.ID, 50, from)
+		if err != nil || more || !slices.Equal(ids(list), []string{third, reply}) {
+			t.Fatalf("from %s: %+v %v %v", from, list, more, err)
+		}
+		list, more, err = c.LatestComments(ctx, u.pat, u.ws, is.ID, 1, from)
+		if err != nil || !more || !slices.Equal(ids(list), []string{reply}) {
+			t.Fatalf("last 1 from %s: %+v %v %v", from, list, more, err)
+		}
+		// A deleted comment with a reply stays without content: it does not count.
+		raw(t, base, http.MethodDelete, "/api/comments/"+first, u.pat, u.ws, nil, nil)
+		list, more, err = c.LatestComments(ctx, u.pat, u.ws, is.ID, 50, time.Time{})
+		if err != nil || more || !slices.Equal(ids(list), []string{second, third, reply}) {
+			t.Fatalf("after a delete: %+v %v %v", list, more, err)
 		}
 	})
 
@@ -317,7 +372,8 @@ func TestContractIssues(t *testing.T) {
 		open, err := c.SearchIssues(ctx, u.pat, u.ws, multica.SearchFilter{Query: "buscable", Limit: 21})
 		got := source(open)
 		if err != nil || len(open) != 3 || got[inTitle.ID] != "title" || got[inDesc.ID] != "description" ||
-			got[inComment.ID] != "comment" || open[0].Identifier == "" || open[0].Status == "" {
+			got[inComment.ID] != "comment" || open[0].Identifier == "" || open[0].Status == "" ||
+			open[0].CreatorType != "member" || open[0].CreatorID != u.userID || open[0].CreatedAt.IsZero() || open[0].UpdatedAt.IsZero() {
 			t.Fatalf("open: %+v %v", open, err)
 		}
 		if _, ok := got[closed.ID]; ok {
