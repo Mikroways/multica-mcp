@@ -242,6 +242,36 @@ func TestSearchByDateLargeDescriptions(t *testing.T) {
 	}
 }
 
+// After a large response, the reads grow again: a few large issues do not
+// make one read per result.
+func TestSearchByDateReadsGrowAgain(t *testing.T) {
+	s := &searchStub{read: func(_ context.Context, _ int, f multica.SearchFilter) ([]multica.FoundIssue, error) {
+		if f.Offset == 0 && f.Limit > 1 { // the first 2 do not fit together
+			return nil, multica.ErrTooLarge
+		}
+		return foundIssues(f.Offset, min(f.Limit, 400-f.Offset)), nil
+	}}
+	e := newIssueEnv(t, mode{search: s})
+	_, _, st := searchDates(t, e, nil)
+	if st["total"] != 400.0 || st["parcial"] != nil || len(s.filters) > 35 {
+		t.Fatalf("%d reads, total %v, partial %v", len(s.filters), st["total"], st["parcial"])
+	}
+}
+
+func TestSearchByDateNothingFits(t *testing.T) {
+	s := &searchStub{read: func(_ context.Context, _ int, f multica.SearchFilter) ([]multica.FoundIssue, error) {
+		if f.Offset == 0 {
+			return nil, multica.ErrTooLarge
+		}
+		return nil, nil
+	}}
+	e := newIssueEnv(t, mode{search: s})
+	text, isErr, st := searchDates(t, e, nil)
+	if isErr || st["parcial"] != true || text != "No pude leer los resultados: son muy grandes. Probá con un texto más preciso o con un proyecto." {
+		t.Fatalf("%v: %q", st, text)
+	}
+}
+
 // One result that never fits is skipped: the answer is partial.
 func TestSearchByDateResultTooLarge(t *testing.T) {
 	s := &searchStub{read: func(_ context.Context, _ int, f multica.SearchFilter) ([]multica.FoundIssue, error) {
@@ -312,7 +342,8 @@ func TestSearchByDateReadFails(t *testing.T) {
 	}
 }
 
-// The order of Multica can change between 2 reads: an issue counts once.
+// The order of Multica can change between 2 reads: an issue counts once. If
+// one repeats, another can be missing: the total is not exact.
 func TestSearchByDateRepeatedIssue(t *testing.T) {
 	s := &searchStub{read: func(_ context.Context, n int, _ multica.SearchFilter) ([]multica.FoundIssue, error) {
 		if n == 1 {
@@ -321,8 +352,9 @@ func TestSearchByDateRepeatedIssue(t *testing.T) {
 		return foundIssues(50, 3), nil // MW-50 again
 	}}
 	e := newIssueEnv(t, mode{search: s})
-	_, _, st := searchDates(t, e, map[string]any{"pagina": 3})
-	if st["total"] != 52.0 || identifiers(st) != "MW-41 MW-42 MW-43 MW-44 MW-45 MW-46 MW-47 MW-48 MW-49 MW-50 MW-51 MW-52" {
+	text, _, st := searchDates(t, e, map[string]any{"pagina": 3})
+	contains(t, text, "Encontré al menos 52 issues", "leí 52 resultados")
+	if st["parcial"] != true || st["total"] != 52.0 || identifiers(st) != "MW-41 MW-42 MW-43 MW-44 MW-45 MW-46 MW-47 MW-48 MW-49 MW-50 MW-51 MW-52" {
 		t.Fatalf("total %v: %s", st["total"], identifiers(st))
 	}
 	if len(s.filters) != 2 || s.filters[1].Offset != 50 || s.filters[0].Limit != 50 {

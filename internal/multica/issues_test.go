@@ -247,6 +247,25 @@ func TestLatestCommentsShortForm(t *testing.T) {
 	}
 }
 
+// If the read of the whole comments fails, the short form is the answer.
+func TestLatestCommentsWholeReadFails(t *testing.T) {
+	url := newRawServer(t, func(rw http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Query().Get("summary") == "true":
+			_, _ = io.WriteString(rw, `[`+commentRow("c-1", "corto…", "2026-12-09T10:00:00Z", true)+`]`)
+		case r.URL.Query().Get("since") == "":
+			_, _ = io.WriteString(rw, `["`+strings.Repeat("x", 1<<20)+`"]`)
+		default:
+			rw.WriteHeader(http.StatusServiceUnavailable)
+		}
+	})
+	got, _, err := multica.New(url, nil, "test").WithRetryWait(time.Millisecond).
+		LatestComments(context.Background(), "mul_x", "ws-1", "i-1", 2, time.Time{})
+	if err != nil || len(got) != 1 || !got[0].Truncated {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}
+
 func TestLatestCommentsTooLarge(t *testing.T) {
 	huge := func(string) string { return `["` + strings.Repeat("x", 1<<20) + `"]` }
 	c, _ := commentServer(t, huge, huge)

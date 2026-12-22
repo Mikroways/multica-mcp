@@ -288,8 +288,8 @@ func (c *Client) GetIssue(ctx context.Context, bearer, workspace, ref string) (I
 // The size of the response is the size of all the comments of those threads.
 // If it is too large, this finds the last n comments in the short form
 // (Multica cuts each comment at 200 characters) and reads them again whole,
-// from the date of the first one. A comment that still does not fit stays
-// Truncated. If the short form is also too large, the error is ErrTooLarge.
+// from the date of the first one. If they still do not fit, or that read gets
+// no answer, they stay in the short form (Truncated). If the short form is also too large, the error is ErrTooLarge.
 func (c *Client) LatestComments(ctx context.Context, bearer, workspace, issueID string, n int, from time.Time) (list []Comment, more bool, err error) {
 	list, err = c.threadComments(ctx, bearer, workspace, issueID, n+1, from, false)
 	short := errors.Is(err, ErrTooLarge)
@@ -307,7 +307,7 @@ func (c *Client) LatestComments(ctx context.Context, bearer, workspace, issueID 
 	}
 	whole, err := c.threadComments(ctx, bearer, workspace, issueID, n+1, list[0].CreatedAt.Time, false)
 	switch {
-	case errors.Is(err, ErrTooLarge):
+	case errors.Is(err, ErrTooLarge) || IsUnavailable(err):
 		return list, more, nil
 	case err != nil:
 		return nil, false, err
