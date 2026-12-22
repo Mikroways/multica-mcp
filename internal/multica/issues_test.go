@@ -302,7 +302,7 @@ func TestDirectory(t *testing.T) {
 		t.Fatalf("members: %+v %v", members, err)
 	}
 	agents, err := c.Agents(ctx, "mul_x", "ws-1")
-	if err != nil || !reflect.DeepEqual(agents, []multica.Agent{{ID: "a-1", Name: "Ingeniero"}}) {
+	if err != nil || !reflect.DeepEqual(agents, []multica.Agent{{ID: "a-1", Name: "Ingeniero", Status: "idle"}}) {
 		t.Fatalf("agents: %+v %v", agents, err)
 	}
 	if _, _, h, _ := w.last(); h.Get("X-Workspace-ID") != "ws-1" {

@@ -50,6 +50,12 @@ type directory struct {
 	working  []map[string]any
 	handoff  map[string]string // project id -> agent id of the start step
 	statuses []Status          // custom statuses
+
+	// Agents and runs (agents.go).
+	agentJSON  map[string]map[string]any // agent id -> extra fields of GET /api/agents
+	runtimes   [][2]string               // id, name
+	runs       []map[string]any
+	deniedRuns map[string]bool // agent id -> GET /api/agents/{id}/tasks answers 403
 }
 
 func (s *Server) dirLocked(ws string) *directory {
@@ -774,7 +780,11 @@ func (s *Server) agents(w http.ResponseWriter, _ *http.Request, d *directory) {
 	s.mu.Lock()
 	out := []map[string]any{}
 	for _, a := range d.agents {
-		out = append(out, map[string]any{"id": a[0], "name": a[1], "archived_at": nil})
+		m := map[string]any{"id": a[0], "name": a[1], "archived_at": nil}
+		for k, v := range d.agentJSON[a[0]] {
+			m[k] = v
+		}
+		out = append(out, m)
 	}
 	s.mu.Unlock()
 	writeJSON(w, http.StatusOK, out)

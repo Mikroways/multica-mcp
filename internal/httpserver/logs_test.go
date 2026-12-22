@@ -325,3 +325,74 @@ func TestSearchLogsNeverContainTheText(t *testing.T) {
 		}
 	}
 }
+
+// TestAgentToolsLogsNeverContainSecrets covers listar_agentes and
+// historial_ejecuciones (LABSMW-215): the instructions, the MCP
+// configuration, the environment, the credentials of a run and the emails
+// that Multica sends are not in the logs, also when Multica fails with
+// them in the body.
+func TestAgentToolsLogsNeverContainSecrets(t *testing.T) {
+	e := newEnvLog(t, true)
+	fake := e.linking.Fake
+	user := fake.AddUser(oauthtest.Email, multicatest.Workspace{ID: "ws-1", Name: "Acme", Slug: "acme", IssuePrefix: "MW"})
+	fake.AddMember("ws-1", user, "Ana Pérez")
+	fake.AddAgent("ws-1", "agent-1", "Ingeniero")
+	fake.AddAgent("ws-1", "agent-2", "Privado")
+	fake.AddRuntime("ws-1", "rt-1", "Laptop")
+	secrets := []string{"SECRET-INSTRUCTIONS", "SECRET-SYSTEM", "SECRET-MCP", "SECRET-ARG", "SECRET-ENV",
+		"SECRET-DAEMON", "SECRET-CONTEXT", "SECRET-AUTH", "SECRET-COMMENT", "owner@example.com", "ini@example.com"}
+	fake.SetAgentJSON("ws-1", "agent-1", map[string]any{"instructions": "SECRET-INSTRUCTIONS",
+		"system_instructions": "SECRET-SYSTEM", "mcp_config": map[string]any{"env": map[string]any{"K": "SECRET-MCP"}},
+		"custom_args": []string{"SECRET-ARG"}, "custom_env": map[string]any{"SECRET-ENV": "x"},
+		"runtime_id": "rt-1", "owner_id": user, "owner_email": "owner@example.com"})
+	fake.AddRun("ws-1", map[string]any{"id": "t-1", "agent_id": "agent-1", "status": "failed",
+		"created_at":              time.Now().UTC().Add(-time.Hour).Format(time.RFC3339),
+		"remote_mcp_daemon_token": "SECRET-DAEMON", "workspace_context": "SECRET-CONTEXT", "auth_token": "SECRET-AUTH",
+		"trigger_comment_content": "SECRET-COMMENT", "initiator_email": "ini@example.com",
+		"attribution": map[string]any{"source": "direct_human", "precise": true,
+			"originator": map[string]any{"id": user, "name": "Ana", "email": "ini@example.com"}}})
+	fake.DenyRuns("ws-1", "agent-2")
+	token := e.signer.Token("user-a", nil)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(context.Background(),
+		&mcp.StreamableClientTransport{Endpoint: e.public.URL + "/mcp",
+			HTTPClient: &http.Client{Transport: bearer{token}, Timeout: 10 * time.Second}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	callT := func(name string, args map[string]any) {
+		t.Helper()
+		if _, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	callT("vincular_cuenta", map[string]any{})
+	callT("confirmar_codigo", map[string]any{"codigo": fake.Code(oauthtest.Email)})
+	pat := fake.PATs()[0]
+
+	callT("listar_agentes", map[string]any{})
+	callT("historial_ejecuciones", map[string]any{})
+	callT("historial_ejecuciones", map[string]any{"agente": "Privado"})
+	body := `{"error":"` + strings.Join(secrets, " ") + " " + pat + `"}`
+	fake.FailRead("GET /api/agents/{id}/tasks", 500, body)
+	callT("historial_ejecuciones", map[string]any{"agente": "Ingeniero"})
+	// Without the runtimes, listar_agentes still answers.
+	fake.FailRead("GET /api/runtimes", 500, body)
+	callT("listar_agentes", map[string]any{})
+	fake.FailRead("GET /api/agents", 500, body)
+	callT("listar_agentes", map[string]any{})
+
+	logs := e.logs.String()
+	for _, want := range []string{`"tool":"historial_ejecuciones"`, `"tool":"listar_agentes"`, `"msg":"tool error"`,
+		`"multica_route":"/api/agents"`, `"multica_route":"/api/runtimes"`,
+		`"multica_route":"/api/agents/{id}/tasks"`, `"multica_status":500`} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("logs do not contain %s (the test needs real log lines):\n%s", want, logs)
+		}
+	}
+	for _, s := range append(secrets, token, pat, oauthtest.Email, "agent-1", "agent-2", "Ingeniero", "Privado") {
+		if strings.Contains(logs, s) {
+			t.Fatalf("logs contain a test value %q", s)
+		}
+	}
+}

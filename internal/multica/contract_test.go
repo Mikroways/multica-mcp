@@ -133,7 +133,7 @@ func TestContractIssues(t *testing.T) {
 			t.Fatalf("members: %+v %v", members, err)
 		}
 		agents, err := c.Agents(ctx, u.pat, u.ws)
-		if err != nil || !slices.Contains(agents, multica.Agent{ID: u.agent, Name: "Contrato"}) {
+		if err != nil || !slices.ContainsFunc(agents, func(a multica.Agent) bool { return a.ID == u.agent && a.Name == "Contrato" }) {
 			t.Fatalf("agents: %+v %v", agents, err)
 		}
 		if _, err := c.Squads(ctx, u.pat, u.ws); err != nil {

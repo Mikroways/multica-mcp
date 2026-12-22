@@ -14,6 +14,10 @@
 //
 // Reports (count.go, dates.go): contar_issues, and the date filter and the
 // cursor of listar_issues. They read the issue table of Multica.
+//
+// Agents (agents.go, runs.go): listar_agentes and historial_ejecuciones.
+// They read allow-lists of fields: never the instructions, the MCP
+// configuration, the environment or the credentials of an agent or a run.
 package tools
 
 import (
@@ -140,6 +144,7 @@ func Register(s *mcp.Server, links *linking.Service, opts Options) error {
 	registerRead(s, h)
 	registerSearch(s, h)
 	registerCount(s, h)
+	registerAgents(s, h)
 	registerWrite(s, h)
 	return nil
 }
