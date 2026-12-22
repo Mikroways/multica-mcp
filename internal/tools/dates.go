@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// Date filter of listar_issues and contar_issues. Multica v0.14.3 filters the
+// Date filter of listar_issues, contar_issues and buscar_issues. Multica v0.14.3 filters the
 // issue table by one date field per query, with both ends:
 // start <= field < end (server/internal/handler/issue_table_query.go:848-864).
 
@@ -26,7 +26,7 @@ type dateRange struct {
 	hasStart, hasEnd bool
 }
 
-// DateInput holds the date parameters of listar_issues and contar_issues.
+// DateInput holds the date parameters of listar_issues, contar_issues and buscar_issues.
 type DateInput struct {
 	Fecha string `json:"fecha,omitempty" jsonschema:"Qué fecha filtran desde y hasta: actualizado (por defecto) o creado. Una sola por consulta."`
 	Desde string `json:"desde,omitempty" jsonschema:"Desde esta fecha y hora, incluida. RFC 3339 con zona, por ejemplo 2026-12-07T00:00:00-03:00."`

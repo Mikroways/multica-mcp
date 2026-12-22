@@ -310,6 +310,8 @@ func TestSearchLogsNeverContainTheText(t *testing.T) {
 	// Error paths: Multica fails with the text in the body.
 	fake.FailRead("GET /api/issues/search", 500, `{"error":"`+text+`","code":"`+text+`"}`)
 	callT(map[string]any{"texto": text})
+	fake.FailRead("GET /api/issues/search", 500, `{"error":"`+text+`"}`)
+	callT(map[string]any{"texto": text, "desde": "2026-11-02T00:00:00Z"})
 	fake.FailNext("GET /api/issues/search", 400, `{"error":"bad `+text+`"}`)
 	callT(map[string]any{"texto": text, "incluir_cerrados": true})
 	fake.FailRead("GET /api/projects", 503, `{"error":"`+text+`"}`)
@@ -322,7 +324,7 @@ func TestSearchLogsNeverContainTheText(t *testing.T) {
 			t.Fatalf("logs do not contain %s (the test needs real log lines):\n%s", want, logs)
 		}
 	}
-	for _, s := range []string{text, "otro-texto-sin-resultados", "texto-buscado", "q=", "Multica MCP"} {
+	for _, s := range []string{text, "otro-texto-sin-resultados", "texto-buscado", "q=", "Multica MCP", "2026-11-02"} {
 		if strings.Contains(logs, s) {
 			t.Fatalf("logs contain a test value %q", s)
 		}

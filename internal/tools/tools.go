@@ -83,6 +83,9 @@ type Options struct {
 	API API
 	// Log receives the errors of the tools. Default: no log.
 	Log *slog.Logger
+	// SearchBudget is the time for the reads of one buscar_issues with a
+	// date. Default: 30 s.
+	SearchBudget time.Duration
 }
 
 // confirmationTTL is the life of a `confirmacion` value.
@@ -99,7 +102,10 @@ func NewServer(version string, links *linking.Service, opts Options) (*mcp.Serve
 
 // Register adds all the tools to s.
 func Register(s *mcp.Server, links *linking.Service, opts Options) error {
-	h := &handlers{links: links, api: opts.API, log: opts.Log}
+	h := &handlers{links: links, api: opts.API, log: opts.Log, searchBudget: opts.SearchBudget}
+	if h.searchBudget <= 0 {
+		h.searchBudget = defaultSearchBudget
+	}
 	if h.api == nil {
 		api, ok := links.Multica().(API)
 		if !ok {
@@ -156,6 +162,8 @@ type handlers struct {
 	log   *slog.Logger
 	gate  gate
 	last  lastWorkspace
+	// searchBudget is Options.SearchBudget.
+	searchBudget time.Duration
 }
 
 func text(s string) []mcp.Content { return []mcp.Content{&mcp.TextContent{Text: s}} }

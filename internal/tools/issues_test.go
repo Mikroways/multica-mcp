@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unicode"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -50,6 +51,8 @@ type mode struct {
 	name     string
 	elicit   *elicitor
 	fallback string
+	search   *searchStub   // changes the reads of the search
+	budget   time.Duration // Options.SearchBudget
 }
 
 func newIssueEnv(t *testing.T, m mode) *env {
@@ -58,7 +61,14 @@ func newIssueEnv(t *testing.T, m mode) *env {
 	if m.elicit != nil {
 		handler = m.elicit.handle
 	}
-	cs, le := connectWith(t, nil, handler, tools.Options{Fallback: m.fallback})
+	opts := tools.Options{Fallback: m.fallback, SearchBudget: m.budget}
+	if m.search != nil {
+		opts.API = m.search
+	}
+	cs, le := connectWith(t, nil, handler, opts)
+	if m.search != nil {
+		m.search.API = le.Service.Multica().(tools.API)
+	}
 	f := le.Fake
 	user := f.AddUser(oauthtest.Email, ws1)
 	linkAccount(t, cs, f)

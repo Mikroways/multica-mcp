@@ -306,6 +306,7 @@ func TestIssueToolsHaveNoEmail(t *testing.T) {
 		{"listar_issues", map[string]any{"estado": "todos"}},
 		{"listar_issues", map[string]any{"desde": time.Unix(0, 0).UTC().Format(time.RFC3339)}},
 		{"buscar_issues", map[string]any{"texto": "informe"}},
+		{"buscar_issues", map[string]any{"texto": "informe", "desde": "2026-11-01T00:00:00Z"}},
 	} {
 		text, isErr, st := e.tool(t, tc.tool, tc.args)
 		b, _ := json.Marshal(st)

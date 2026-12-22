@@ -384,6 +384,13 @@ func TestContractIssues(t *testing.T) {
 			t.Fatalf("include_closed: %+v %v", all, err)
 		}
 
+		// buscar_issues filters by date in the MCP: every result has both dates.
+		for _, f := range all {
+			if f.CreatedAt.IsZero() || f.UpdatedAt.Before(f.CreatedAt.Time) {
+				t.Errorf("dates of %s: created %v, updated %v", f.Identifier, f.CreatedAt, f.UpdatedAt)
+			}
+		}
+
 		// limit and offset make pages in a stable order.
 		first, err := c.SearchIssues(ctx, u.pat, u.ws, multica.SearchFilter{Query: "buscable", IncludeClosed: true, Limit: 3})
 		if err != nil || len(first) != 3 {
