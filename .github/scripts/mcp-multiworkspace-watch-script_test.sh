@@ -33,6 +33,7 @@ export RELEASE_CONTEXT_PATTERN="mcp|oauth"
 export WATCH_LABEL="upstream-watch"
 export MARKER_KEY="mcp-multiworkspace-watch"
 export WATCH_NOW="2026-12-20T12:00:00Z"
+export WATCH_RETRY_DELAYS="0 0 0"
 
 ok() { echo "ok   - $1"; }
 fail() { echo "FAIL - $1"; failures=$((failures + 1)); }
@@ -50,6 +51,8 @@ run() {
 }
 
 comments() { if [ -f "$work/state/comments.jsonl" ]; then wc -l < "$work/state/comments.jsonl"; else echo 0; fi; }
+# calls <method and path>: the number of these calls in the last run.
+calls() { grep -cxF "$1" "$work/state/calls.log" || true; }
 writes() { grep -cvE '^GET ' "$work/state/calls.log" || true; }
 
 run first
@@ -95,6 +98,66 @@ else
   ok "invalid marker: the script fails"
 fi
 check "invalid marker: no write" '[ "$(writes)" = 0 ]'
+
+# An older issue with the label and the marker, from another author.
+rm -f "$work"/state/*
+jq -n '[{number: 1, title: "x", user: {login: "someone"}, labels: [{name: "upstream-watch"}],
+  body: "<!-- mcp-multiworkspace-watch last-notice: 2026-12-17T00:00:00Z -->"}]' > "$work/state/issues.json"
+run other-author
+check "other author: no comment in that issue" '[ "$(comments)" = 0 ]'
+check "other author: creates its own tracking issue" \
+  'jq -e "length == 2 and .[1].user.login == \"github-actions[bot]\"" "$work/state/issues.json" > /dev/null'
+
+# A temporary error of the API in a read.
+reviews="GET repos/multica-ai/multica/pulls/12905/reviews"
+rm -f "$work"/state/*
+echo "$reviews|3|No server is currently available (HTTP 503)" > "$work/state/fail"
+run temporary-error
+check "temporary error: 3 retries" '[ "$(calls "$reviews")" = 4 ]'
+check "temporary error: the output of a failed call is not used" \
+  'jq -e ".[0].body | contains(\"Revisiones del PR: 1.\")" "$work/state/issues.json" > /dev/null'
+
+# run_fails <name>: the script must end with an error and without a write.
+run_fails() {
+  : > "$work/state/calls.log"
+  if "$dir/mcp-multiworkspace-watch.sh" > "$work/$1.log" 2>&1; then
+    fail "$1: the script fails"
+  else
+    ok "$1: the script fails"
+  fi
+  check "$1: no write" '[ "$(writes)" = 0 ]'
+}
+
+rm -f "$work"/state/*
+echo "$reviews|9|No server is currently available (HTTP 503)" > "$work/state/fail"
+run_fails long-error
+check "long error: stops after 3 retries" '[ "$(calls "$reviews")" = 4 ]'
+check "long error: the log has the error of gh" 'grep -q "HTTP 503" "$work/long-error.log"'
+
+rm -f "$work"/state/*
+echo "$reviews|9|Not Found (HTTP 404)" > "$work/state/fail"
+run_fails permanent-error
+check "permanent error: no retry" '[ "$(calls "$reviews")" = 1 ]'
+
+# An error in the read of the labels does not mean that the label is missing.
+rm -f "$work"/state/*
+touch "$work/state/label"
+echo "GET repos/example/tracking/labels|9|No server is currently available (HTTP 503)" > "$work/state/fail"
+run_fails label-error
+
+# A write is not repeated: GitHub can create the issue and then answer 5xx.
+rm -f "$work"/state/*
+echo "POST repos/example/tracking/issues|1|Server Error (HTTP 502)" > "$work/state/fail"
+: > "$work/state/calls.log"
+if "$dir/mcp-multiworkspace-watch.sh" > "$work/write-error.log" 2>&1; then
+  fail "write error: the script fails"
+else
+  ok "write error: the script fails"
+fi
+check "write error: 1 write of the issue" '[ "$(calls "POST repos/example/tracking/issues")" = 1 ]'
+
+check "the token is in no output of the runs with errors" \
+  '! grep -rF "$canary" "$work"/*.log "$work/summary.md" "$work/state" > /dev/null'
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures test(s) failed"
