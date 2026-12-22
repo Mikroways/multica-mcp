@@ -3,6 +3,7 @@ package tools_test
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -239,6 +240,38 @@ func TestSearchByDateLargeDescriptions(t *testing.T) {
 	text, isErr, st := searchDates(t, e, nil)
 	if isErr || st["total"] != 60.0 || st["parcial"] != nil {
 		t.Fatalf("error %v, total %v, partial %v: %.200s", isErr, st["total"], st["parcial"], text)
+	}
+}
+
+// The scan does not keep the descriptions: 500 large issues do not fill the
+// memory of the server.
+func TestSearchByDateDropsDescriptions(t *testing.T) {
+	heap := func() uint64 {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return m.HeapAlloc
+	}
+	var before, after uint64
+	s := &searchStub{read: func(_ context.Context, n int, f multica.SearchFilter) ([]multica.FoundIssue, error) {
+		switch n {
+		case 1:
+			before = heap()
+		case 10: // the scan has the results of 9 reads
+			after = heap()
+		}
+		page := foundIssues(f.Offset, f.Limit)
+		for i := range page {
+			page[i].Description = strings.Repeat("d", 60_000)
+		}
+		return page, nil
+	}}
+	e := newIssueEnv(t, mode{search: s})
+	if _, isErr, st := searchDates(t, e, nil); isErr || st["total"] != 500.0 || after == 0 {
+		t.Fatalf("total %v, %d reads", st["total"], len(s.filters))
+	}
+	if grown := int64(after) - int64(before); grown > 5<<20 {
+		t.Errorf("the scan keeps %d MB, want less than 5", grown>>20)
 	}
 }
 

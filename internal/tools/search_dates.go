@@ -91,6 +91,9 @@ func scanSearch(ctx context.Context, c *call, f multica.SearchFilter, dates date
 					when = is.CreatedAt.Time
 				}
 				if dates.contains(when) {
+					// The answer does not use the description, and it can be
+					// large: up to 500 of them would stay in memory.
+					is.Description = ""
 					s.issues = append(s.issues, is)
 				}
 			}
