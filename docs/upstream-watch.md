@@ -32,7 +32,7 @@ Límites:
 ## Cómo funciona
 
 1. El workflow corre todos los días a las 07:41 UTC, sólo en `Mikroways/multica-mcp`. También corre a mano.
-2. Busca un issue abierto con el label `upstream-watch` y con la marca `<!-- mcp-multiworkspace-watch last-notice: <fecha> -->` en el cuerpo. Si hay más de 1, usa el más viejo.
+2. Busca un issue abierto que creó el propio workflow (autor `github-actions[bot]`), con el label `upstream-watch` y con la marca `<!-- mcp-multiworkspace-watch last-notice: <fecha> -->` en el cuerpo. Si hay más de 1, usa el más viejo.
 3. Lee el estado de upstream. Sólo hace pedidos `GET` a `multica-ai/multica`.
 4. Si no hay issue de seguimiento, crea el label `upstream-watch` si falta y crea el issue con el estado actual. No agrega un comentario.
 5. Si hay issue de seguimiento, busca movimiento entre la fecha de la marca y la hora de la corrida.
@@ -48,6 +48,13 @@ La marca es una fecha UTC en un comentario HTML del cuerpo del issue de seguimie
 - Límite: si la API muestra un movimiento tarde, con una fecha anterior a la marca nueva, ese movimiento no genera aviso. El estado actual del cuerpo y del comentario siguiente sí lo refleja.
 - El workflow escribe primero el comentario y después la marca. Si la actualización de la marca falla, la corrida siguiente repite el aviso. Un aviso repetido es mejor que un aviso perdido.
 - Una marca con un formato inválido detiene la corrida con un error. El formato es `AAAA-MM-DDTHH:MM:SSZ`.
+
+### Errores de la API de GitHub
+
+- Lectura: ante un error `5xx`, un `429` o un error de red, el script espera y reintenta. Hace hasta 3 reintentos por pedido, con esperas de 10, 30 y 60 segundos. Si el último falla, la corrida termina con error y no escribe nada.
+- Lectura con otro error `4xx` (por ejemplo `404`): el script no reintenta. La corrida termina con error.
+- Escritura: el script no reintenta. GitHub puede crear el issue o el comentario y después responder con un error: un reintento lo duplicaría.
+- Una corrida que falla no cambia la marca. La corrida siguiente busca desde la misma fecha.
 
 ### Lo que el workflow no hace
 
@@ -90,7 +97,7 @@ El script `.github/scripts/mcp-multiworkspace-watch.sh` lee upstream con `gh api
 Hay 2 tests. Ninguno llama a la API de GitHub:
 
 - `mcp-multiworkspace-watch_test.sh` prueba el filtro con los datos de `.github/scripts/testdata/upstream.json`.
-- `mcp-multiworkspace-watch-script_test.sh` corre el script con un `gh` falso (`.github/scripts/testdata/fake-gh`). Prueba la primera corrida, una corrida sin cambios, una marca vieja y una marca inválida. También verifica que el script no escribe en `multica-ai/multica` y que el token no aparece en ninguna salida.
+- `mcp-multiworkspace-watch-script_test.sh` corre el script con un `gh` falso (`.github/scripts/testdata/fake-gh`). Prueba la primera corrida, una corrida sin cambios, una marca vieja, una marca inválida, un issue de otro autor y los errores de la API. También verifica que el script no escribe en `multica-ai/multica` y que el token no aparece en ninguna salida.
 
 ```bash
 .github/scripts/mcp-multiworkspace-watch_test.sh
