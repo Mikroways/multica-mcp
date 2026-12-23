@@ -83,8 +83,11 @@ func failure(err error) *mcp.CallToolResult {
 
 // clean makes one line from a text of Multica: no control characters, no
 // Unicode format characters (bidi overrides, zero width spaces), no new lines,
-// and at most 80 characters.
-func clean(s string) string { return cleanN(s, 80) }
+// and at most maxLine characters.
+func clean(s string) string { return cleanN(s, maxLine) }
+
+// maxLine is the limit of clean, in characters.
+const maxLine = 80
 
 // oneLine is clean with no limit. It is for a value of the structured output
 // that the client can send back to a tool (a name, a slug, an identifier): a

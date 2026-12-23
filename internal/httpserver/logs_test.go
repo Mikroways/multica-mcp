@@ -441,10 +441,19 @@ func TestDirectoryLogsNeverContainPeople(t *testing.T) {
 	callT("listar_proyectos", map[string]any{})
 	fake.FailRead("POST /api/issues/table/groups", 500, body)
 	callT("listar_proyectos", map[string]any{})
+	// A 403, and a 200 that is not valid JSON.
+	for pattern, tool := range map[string]string{"GET /api/workspaces/{wsid}/members": "listar_miembros",
+		"GET /api/projects": "listar_proyectos", "POST /api/issues/table/groups": "listar_proyectos"} {
+		fake.FailNext(pattern, 403, body)
+		callT(tool, map[string]any{})
+		fake.FailNext(pattern, 200, body[:len(body)-1])
+		callT(tool, map[string]any{})
+	}
 
 	logs := e.logs.String()
 	for _, want := range []string{`"tool":"listar_miembros"`, `"tool":"listar_proyectos"`, `"multica_route":"/api/workspaces/{id}/members"`,
-		`"multica_route":"/api/projects"`, `"multica_route":"/api/issues/table/groups"`, `"multica_status":500`} {
+		`"multica_route":"/api/projects"`, `"multica_route":"/api/issues/table/groups"`, `"multica_status":500`,
+		`"multica_status":403`, `"reason":"other"`} {
 		if !strings.Contains(logs, want) {
 			t.Fatalf("logs do not contain %s (the test needs real log lines):\n%s", want, logs)
 		}

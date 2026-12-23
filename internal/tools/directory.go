@@ -192,7 +192,7 @@ func projectItem(ctx context.Context, c *call, p multica.Project, counts []multi
 		sc := StatusCount{Key: oneLine(n.Key), Name: clean(c.statusName(ctx, n.Key)), Count: n.Count}
 		it.ByStatus = append(it.ByStatus, sc)
 		it.Issues += n.Count
-		words = append(words, fmt.Sprintf("%d %s", sc.Count, sc.Name))
+		words = append(words, fmt.Sprintf("%s: %d", sc.Name, sc.Count))
 	}
 	fmt.Fprintf(b, "\n- %s: %s, ", clean(p.Title), clean(it.Status))
 	switch it.Issues {

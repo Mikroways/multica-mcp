@@ -168,6 +168,7 @@ func TestMentionNames(t *testing.T) {
 		{name: "cut after the name", in: "[@ana@correo.example]…", want: "[@ana]…", cut: true},
 		{name: "cut in the link", in: "[@ana@correo.example](mention://mem…", want: "[@ana](mention://mem…", cut: true},
 		{name: "cut in the old name", in: `[@ id="` + id + `" label="ana@corr…`, want: `[@ id="` + id + `" label="ana…`, cut: true},
+		{name: "cut after a backslash", in: `Hola [@Ana \(ana@correo.example\…`, want: `Hola [@Ana \(ana…`, cut: true},
 		{name: "cut after a mention", in: link("@ana@c.example") + " a@b.example…", want: link("@ana") + " a@b.example…", cut: true},
 		{name: "cut written email", in: "[@Eva] a@b.example…", want: "[@Eva] a@b.example…", cut: true},
 	} {

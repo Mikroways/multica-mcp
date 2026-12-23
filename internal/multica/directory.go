@@ -138,8 +138,9 @@ var (
 	mentionOldRe   = regexp.MustCompile(`\[@\s+[^\]]*\]`)
 	mentionOldID   = regexp.MustCompile(`\bid="[^"]+"`)
 	mentionOldName = regexp.MustCompile(`\blabel="[^"]*"`)
-	// mentionCutRe is a mention without its end at the end of a cut text.
-	mentionCutRe = regexp.MustCompile(`(?s)\[@` + mentionLabel + `(?:\](?:\([^)\s]*)?)?$`)
+	// mentionCutRe is a mention without its end at the end of a cut text. The
+	// cut can leave the "\" of an escape alone.
+	mentionCutRe = regexp.MustCompile(`(?s)\[@` + mentionLabel + `(?:\](?:\([^)\s]*)?|\\)?$`)
 
 	labelEscape   = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`, `(`, `\(`, `)`, `\)`)
 	labelUnescape = strings.NewReplacer(`\\`, `\`, `\[`, `[`, `\]`, `]`, `\(`, `(`, `\)`, `)`)
