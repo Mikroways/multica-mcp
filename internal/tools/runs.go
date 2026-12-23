@@ -442,7 +442,7 @@ func runItem(ctx context.Context, c *call, r multica.Run, issues map[string]stri
 		it.CacheWrite += u.CacheWriteTokens
 	}
 	if p := runOriginator(r.Attribution); p != nil {
-		it.By = &PersonRef{ID: oneLine(p.ID), Name: oneLine(p.Name)}
+		it.By = &PersonRef{ID: oneLine(p.ID), Name: oneLine(string(p.Name))}
 	}
 
 	fmt.Fprintf(b, "\n- %s, %s", clean(it.Agent), voiceTime(r.CreatedAt.Time))

@@ -23,8 +23,8 @@ type Runtime struct {
 // Person is a user in the attribution of a run. Multica also sends the email
 // and the avatar: the client does not read them.
 type Person struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID   string     `json:"id"`
+	Name PersonName `json:"name"`
 }
 
 // Attribution is the human behind a run (agent.go:661-692).

@@ -3,6 +3,7 @@ package multicatest
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -56,6 +57,9 @@ type directory struct {
 	handoff  map[string]string // project id -> agent id of the start step
 	statuses []Status          // custom statuses
 
+	memberJSON  map[string]map[string]any // user id -> fields of GET /api/workspaces/{id}/members
+	projectJSON map[string]map[string]any // project id -> extra fields of GET /api/projects
+
 	// Agents and runs (agents.go).
 	agentJSON  map[string]map[string]any // agent id -> extra fields of GET /api/agents
 	runtimes   [][2]string               // id, name
@@ -85,6 +89,30 @@ func (s *Server) AddMember(ws, userID, name string) {
 	defer s.mu.Unlock()
 	d := s.dirLocked(ws)
 	d.members = append(d.members, [2]string{userID, name})
+}
+
+// SetMemberJSON sets fields of a member, for example role or created_at.
+// Multica hides a member with the role "guest" from a client without the
+// capability workspace-guests-v1 (workspace.go:685-695 in v0.14.3).
+func (s *Server) SetMemberJSON(ws, userID string, fields map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.dirLocked(ws)
+	if d.memberJSON == nil {
+		d.memberJSON = map[string]map[string]any{}
+	}
+	d.memberJSON[userID] = fields
+}
+
+// SetProjectJSON sets fields of a project, for example status.
+func (s *Server) SetProjectJSON(ws, id string, fields map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.dirLocked(ws)
+	if d.projectJSON == nil {
+		d.projectJSON = map[string]map[string]any{}
+	}
+	d.projectJSON[id] = fields
 }
 
 // AddAgent adds an agent to a workspace.
@@ -834,10 +862,18 @@ func (s *Server) members(w http.ResponseWriter, r *http.Request, u *user, _ stri
 		writeError(w, http.StatusNotFound, "workspace not found")
 		return
 	}
-	out := []map[string]string{}
-	for _, m := range s.dirLocked(ws).members {
-		out = append(out, map[string]string{"id": "m-" + m[0], "user_id": m[0], "name": m[1], "role": "member",
-			"email": MemberEmail(m[0]), "avatar_url": "https://avatars.example.com/" + m[0]})
+	d := s.dirLocked(ws)
+	guests := slices.Contains(split(r.Header.Get("X-Client-Capabilities")), "workspace-guests-v1")
+	out := []map[string]any{}
+	for _, m := range d.members {
+		row := map[string]any{"id": "m-" + m[0], "workspace_id": ws, "user_id": m[0], "name": m[1], "role": "member",
+			"created_at": "2026-11-01T10:00:00Z",
+			"email":      MemberEmail(m[0]), "avatar_url": "https://avatars.example.com/" + m[0]}
+		maps.Copy(row, d.memberJSON[m[0]])
+		if row["role"] == "guest" && !guests {
+			continue
+		}
+		out = append(out, row)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -866,12 +902,32 @@ func (s *Server) squads(w http.ResponseWriter, _ *http.Request, d *directory) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) projects(w http.ResponseWriter, _ *http.Request, d *directory) {
+func (s *Server) projects(w http.ResponseWriter, r *http.Request, d *directory) {
+	q := r.URL.Query()
+	limit, offset := 0, 0
+	for name, v := range map[string]*int{"limit": &limit, "offset": &offset} {
+		if q.Get(name) == "" {
+			continue
+		}
+		n, err := strconv.Atoi(q.Get(name))
+		if err != nil || n < 0 || (name == "limit" && (n < 1 || n > 200)) {
+			writeError(w, http.StatusBadRequest, "invalid "+name)
+			return
+		}
+		*v = n
+	}
 	s.mu.Lock()
 	out := []map[string]any{}
 	for _, p := range d.projects {
-		out = append(out, map[string]any{"id": p[0], "title": p[1]})
+		row := map[string]any{"id": p[0], "title": p[1], "status": "planned"}
+		maps.Copy(row, d.projectJSON[p[0]])
+		out = append(out, row)
 	}
 	s.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"projects": out, "total": len(out), "has_more": false})
+	total := len(out)
+	out = out[min(offset, total):]
+	if limit > 0 {
+		out = out[:min(limit, len(out))]
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"projects": out, "total": total, "has_more": offset+len(out) < total})
 }

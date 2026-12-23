@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -37,6 +38,8 @@ type API interface {
 	Agents(ctx context.Context, bearer, workspace string) ([]multica.Agent, error)
 	Squads(ctx context.Context, bearer, workspace string) ([]multica.Squad, error)
 	Projects(ctx context.Context, bearer, workspace string) ([]multica.Project, error)
+	ProjectPage(ctx context.Context, bearer, workspace string, limit, offset int) (multica.ProjectList, error)
+	ProjectStatusCounts(ctx context.Context, bearer, workspace string, projectIDs []string) (map[string][]multica.FacetCount, error)
 	IssueTableRows(ctx context.Context, bearer, workspace string, q multica.TableQuery, limit int, cursor string) (multica.TablePage, error)
 	IssueTableFacets(ctx context.Context, bearer, workspace string, q multica.TableQuery, kinds ...string) (multica.Facets, error)
 	IssueStatuses(ctx context.Context, bearer, workspace string) ([]multica.IssueStatus, error)
@@ -233,10 +236,26 @@ func (h *handlers) pickWorkspace(user string, wss []multica.Workspace, in string
 	return multica.Workspace{}, questionMore(fmt.Sprintf("Tenés %d workspaces. Decí cuál.", len(wss)), names, moreWorkspaces)
 }
 
+// candNames returns the names of cs for a question. A repeated name also has
+// the type and the ID: the user cannot tell the candidates apart without
+// them, and matchName accepts the ID.
 func candNames(cs []candidate) []string {
+	seen := map[string]int{}
+	for _, c := range cs {
+		seen[fold(c.Name)]++
+	}
 	out := make([]string, 0, len(cs))
 	for _, c := range cs {
-		out = append(out, c.Name)
+		name := c.Name
+		if seen[fold(name)] > 1 {
+			mark := " (id " + c.ID + ")"
+			if c.Type != "" {
+				mark = " (" + c.Type + ", id " + c.ID + ")"
+			}
+			// The question cuts a line at maxLine characters: the ID must fit.
+			name = cleanN(name, max(1, maxLine-utf8.RuneCountInString(mark))) + mark
+		}
+		out = append(out, name)
 	}
 	return out
 }
@@ -308,7 +327,7 @@ func (c *call) assigneeName(ctx context.Context, typ, id string) string {
 		if once(ctx, &c.membersErr, c.loadMembers) == nil {
 			for _, m := range c.members {
 				if m.UserID == id {
-					return m.Name
+					return string(m.Name)
 				}
 			}
 		}
@@ -346,21 +365,21 @@ func (c *call) resolveAssignee(ctx context.Context, in string, kinds ...string) 
 				return candidate{}, err
 			}
 			for _, m := range c.members {
-				cands = append(cands, candidate{ID: m.UserID, Name: m.Name, Kind: k})
+				cands = append(cands, candidate{ID: m.UserID, Name: string(m.Name), Kind: k, Type: memberType(m)})
 			}
 		case "agent":
 			if err := c.loadAgents(ctx); err != nil {
 				return candidate{}, err
 			}
 			for _, a := range c.agents {
-				cands = append(cands, candidate{ID: a.ID, Name: a.Name, Kind: k})
+				cands = append(cands, candidate{ID: a.ID, Name: a.Name, Kind: k, Type: assigneeKind[k]})
 			}
 		case "squad":
 			if err := c.loadSquads(ctx); err != nil {
 				return candidate{}, err
 			}
 			for _, s := range c.squads {
-				cands = append(cands, candidate{ID: s.ID, Name: s.Name, Kind: k})
+				cands = append(cands, candidate{ID: s.ID, Name: s.Name, Kind: k, Type: assigneeKind[k]})
 			}
 		}
 	}
@@ -477,6 +496,15 @@ func (c *call) projectName(ctx context.Context, id string) string {
 
 // assigneeKind is the type of an assignee in words.
 var assigneeKind = map[string]string{"member": "persona", "agent": "agente", "squad": "squad"}
+
+// memberType is the type of a member in words. A guest is a person from
+// outside the workspace.
+func memberType(m multica.Member) string {
+	if m.Role == "guest" {
+		return "invitado"
+	}
+	return assigneeKind["member"]
+}
 
 // loadStatuses reads the status catalog of the workspace once per call.
 func (c *call) loadStatuses(ctx context.Context) error {
