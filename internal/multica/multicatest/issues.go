@@ -16,15 +16,20 @@ import (
 type Issue struct {
 	ID, Identifier, Title, Description, Status, Priority string
 	AssigneeType, AssigneeID, ProjectID                  string
+	CreatorType, CreatorID                               string
 	CreatedAt, UpdatedAt                                 time.Time
 }
 
 // issueEpoch is the CreatedAt of the first issue of a workspace without a time.
 var issueEpoch = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 
-// Comment is a comment of the fake server.
+// Comment is a comment of the fake server. A zero CreatedAt is one minute
+// after the comment before. Deleted is a tombstone: a deleted comment that
+// keeps its replies (its content is empty).
 type Comment struct {
-	ID, IssueID, AuthorType, AuthorID, Content string
+	ID, IssueID, AuthorType, AuthorID, Content, ParentID string
+	CreatedAt                                            time.Time
+	Deleted                                              bool
 }
 
 // Task is an agent task of the fake server.
@@ -69,6 +74,10 @@ func (s *Server) dirLocked(ws string) *directory {
 	}
 	return d
 }
+
+// MemberEmail is the email of a member in GET /api/workspaces/{id}/members.
+// No tool gives it.
+func MemberEmail(userID string) string { return userID + "@members.example.com" }
 
 // AddMember adds a member to a workspace. userID is the assignee ID.
 func (s *Server) AddMember(ws, userID, name string) {
@@ -159,7 +168,10 @@ func (s *Server) AddComment(ws string, c Comment) {
 	defer s.mu.Unlock()
 	d := s.dirLocked(ws)
 	if c.ID == "" {
-		c.ID = fmt.Sprintf("comment-%d", len(d.comments)+1)
+		c.ID = fmt.Sprintf("comment-%03d", len(d.comments)+1)
+	}
+	if c.CreatedAt.IsZero() {
+		c.CreatedAt = issueEpoch.Add(time.Hour + time.Duration(len(d.comments))*time.Minute)
 	}
 	d.comments = append(d.comments, &c)
 }
@@ -302,6 +314,7 @@ func issueJSON(is *Issue) map[string]any {
 		"id": is.ID, "identifier": is.Identifier, "title": is.Title, "description": is.Description,
 		"status": is.Status, "status_name": is.Status, "status_category": is.Status, "priority": is.Priority,
 		"assignee_type": assigneeType, "assignee_id": assigneeID, "project_id": projectID,
+		"creator_type": is.CreatorType, "creator_id": is.CreatorID,
 		"created_at": is.CreatedAt.Format(time.RFC3339), "updated_at": is.UpdatedAt.Format(time.RFC3339),
 	}
 }
@@ -657,7 +670,8 @@ func (s *Server) addComment(w http.ResponseWriter, r *http.Request, d *directory
 		writeError(w, http.StatusNotFound, "issue not found")
 		return
 	}
-	c := &Comment{ID: fmt.Sprintf("comment-%d", len(d.comments)+1), IssueID: is.ID, AuthorType: "member", Content: in.Content}
+	c := &Comment{ID: fmt.Sprintf("comment-%03d", len(d.comments)+1), IssueID: is.ID, AuthorType: "member", Content: in.Content,
+		CreatedAt: issueEpoch.Add(time.Hour + time.Duration(len(d.comments))*time.Minute)}
 	d.comments = append(d.comments, c)
 	outcomes := []map[string]string{}
 	for _, t := range s.commentTriggersLocked(d, is, in.Content) {
@@ -678,17 +692,68 @@ func (s *Server) listComments(w http.ResponseWriter, r *http.Request, d *directo
 		writeError(w, http.StatusNotFound, "issue not found")
 		return
 	}
-	var n int
-	_, _ = fmt.Sscan(r.URL.Query().Get("recent"), &n)
-	out := []map[string]any{}
-	for _, c := range d.comments {
-		if c.IssueID == is.ID {
-			out = append(out, map[string]any{"id": c.ID, "issue_id": c.IssueID, "author_type": c.AuthorType,
-				"author_id": c.AuthorID, "content": c.Content, "parent_id": nil})
+	q := r.URL.Query()
+	var since time.Time
+	if v := q.Get("since"); v != "" {
+		var err error
+		if since, err = time.Parse(time.RFC3339Nano, v); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid since parameter; expected RFC3339 format")
+			return
 		}
 	}
-	if n > 0 && len(out) > n {
-		out = out[len(out)-n:]
+	byID := map[string]*Comment{}
+	for _, c := range d.comments {
+		byID[c.ID] = c
+	}
+	// As Multica v0.14.3 (comment.sql, ListRecentThreadCommentsForIssue):
+	// recent counts whole threads, the threads go by last activity and the
+	// comments of a thread by time. since drops comments after that.
+	threads := map[string][]*Comment{}
+	for _, c := range d.comments {
+		if c.IssueID == is.ID {
+			root := c
+			for root.ParentID != "" {
+				root = byID[root.ParentID]
+			}
+			threads[root.ID] = append(threads[root.ID], c)
+		}
+	}
+	byTime := func(a, b *Comment) int {
+		if n := a.CreatedAt.Compare(b.CreatedAt); n != 0 {
+			return n
+		}
+		return strings.Compare(a.ID, b.ID)
+	}
+	list := make([][]*Comment, 0, len(threads))
+	for _, th := range threads {
+		slices.SortFunc(th, byTime)
+		list = append(list, th)
+	}
+	slices.SortFunc(list, func(a, b []*Comment) int { return byTime(a[len(a)-1], b[len(b)-1]) })
+	if n, err := strconv.Atoi(q.Get("recent")); err == nil && n > 0 && len(list) > n {
+		list = list[len(list)-n:]
+	}
+	out := []map[string]any{}
+	for _, c := range slices.Concat(list...) {
+		if !since.IsZero() && !c.CreatedAt.After(since) {
+			continue
+		}
+		m := map[string]any{"id": c.ID, "issue_id": c.IssueID, "author_type": c.AuthorType, "author_id": c.AuthorID,
+			"content": c.Content, "parent_id": nil, "created_at": c.CreatedAt.UTC().Format(time.RFC3339)}
+		if c.ParentID != "" {
+			m["parent_id"] = c.ParentID
+		}
+		if c.Deleted {
+			m["content"], m["deleted_at"] = "", c.CreatedAt.UTC().Format(time.RFC3339)
+		}
+		if q.Get("summary") == "true" {
+			r := []rune(m["content"].(string))
+			m["content_truncated"] = len(r) > 200
+			if len(r) > 200 {
+				m["content"] = string(r[:200]) + "…"
+			}
+		}
+		out = append(out, m)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -771,7 +836,8 @@ func (s *Server) members(w http.ResponseWriter, r *http.Request, u *user, _ stri
 	}
 	out := []map[string]string{}
 	for _, m := range s.dirLocked(ws).members {
-		out = append(out, map[string]string{"id": "m-" + m[0], "user_id": m[0], "name": m[1], "role": "member"})
+		out = append(out, map[string]string{"id": "m-" + m[0], "user_id": m[0], "name": m[1], "role": "member",
+			"email": MemberEmail(m[0]), "avatar_url": "https://avatars.example.com/" + m[0]})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

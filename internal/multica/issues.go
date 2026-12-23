@@ -3,8 +3,10 @@ package multica
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +28,8 @@ type Issue struct {
 	AssigneeType string `json:"assignee_type"`
 	AssigneeID   string `json:"assignee_id"`
 	ProjectID    string `json:"project_id"`
+	CreatorType  string `json:"creator_type"` // member or agent
+	CreatorID    string `json:"creator_id"`
 	CreatedAt    Time   `json:"created_at"`
 	UpdatedAt    Time   `json:"updated_at"`
 }
@@ -85,9 +89,12 @@ type FoundIssue struct {
 // Multica gives no author name: the tools resolve AuthorID.
 type Comment struct {
 	ID         string `json:"id"`
-	AuthorType string `json:"author_type"`
+	AuthorType string `json:"author_type"` // member, agent, system or plugin
 	AuthorID   string `json:"author_id"`
 	Content    string `json:"content"`
+	CreatedAt  Time   `json:"created_at"`
+	// Truncated: Content is the short form of Multica (summary=true).
+	Truncated bool `json:"content_truncated"`
 }
 
 // NewIssue is the body of POST /api/issues. Empty fields are not sent.
@@ -267,12 +274,88 @@ func (c *Client) GetIssue(ctx context.Context, bearer, workspace, ref string) (I
 	return out, err
 }
 
-// ListComments returns the last n comments of an issue, in short form (summary=true).
-func (c *Client) ListComments(ctx context.Context, bearer, workspace, issueID string, n int) ([]Comment, error) {
-	var out []Comment
-	path := "/api/issues/" + esc(issueID) + "/comments?summary=true&recent=" + strconv.Itoa(n)
-	err := c.send(ctx, c.ws(http.MethodGet, "/api/issues/{id}/comments", path, bearer, workspace), nil, &out)
-	return out, err
+// LatestComments returns the last n comments of an issue, the oldest first.
+// With from, only the comments created at from or later. more tells that there
+// are other comments before them (and not before from).
+//
+// The recent parameter of Multica v0.14.3 counts threads, not comments, and
+// the response goes thread by thread (comment.sql,
+// ListRecentThreadCommentsForIssue). The last n comments are always in the n
+// threads with the most recent activity: this asks for n+1 threads, puts the
+// comments in order of time and takes the last n. A deleted comment with
+// replies stays in Multica without content: it does not count.
+//
+// The size of the response is the size of all the comments of those threads.
+// If it is too large, this finds the last n comments in the short form
+// (Multica cuts each comment at 200 characters) and reads them again whole,
+// from the date of the first one. If they still do not fit, or that read gets
+// no answer, they stay in the short form (Truncated). If the short form is also too large, the error is ErrTooLarge.
+func (c *Client) LatestComments(ctx context.Context, bearer, workspace, issueID string, n int, from time.Time) (list []Comment, more bool, err error) {
+	list, err = c.threadComments(ctx, bearer, workspace, issueID, n+1, from, false)
+	short := errors.Is(err, ErrTooLarge)
+	if short {
+		list, err = c.threadComments(ctx, bearer, workspace, issueID, n+1, from, true)
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if len(list) > n {
+		list, more = list[len(list)-n:], true
+	}
+	if !short || len(list) == 0 || list[0].CreatedAt.IsZero() {
+		return list, more, nil
+	}
+	whole, err := c.threadComments(ctx, bearer, workspace, issueID, n+1, list[0].CreatedAt.Time, false)
+	switch {
+	case errors.Is(err, ErrTooLarge) || IsUnavailable(err):
+		return list, more, nil
+	case err != nil:
+		return nil, false, err
+	}
+	for i := range list {
+		if j := slices.IndexFunc(whole, func(w Comment) bool { return w.ID == list[i].ID }); j >= 0 {
+			list[i] = whole[j]
+		}
+	}
+	return list, more, nil
+}
+
+// threadComments returns the comments of the threads with the most recent
+// activity, in order of time, without the deleted ones. With from, only the
+// comments created at from or later.
+func (c *Client) threadComments(ctx context.Context, bearer, workspace, issueID string, threads int, from time.Time, short bool) ([]Comment, error) {
+	q := url.Values{"recent": {strconv.Itoa(threads)}}
+	if short {
+		q.Set("summary", "true")
+	}
+	if !from.IsZero() {
+		// since is exclusive, and Multica keeps microseconds.
+		q.Set("since", from.UTC().Add(-time.Microsecond).Format(time.RFC3339Nano))
+	}
+	var rows []struct {
+		Comment
+		DeletedAt *string `json:"deleted_at"`
+	}
+	err := c.send(ctx, c.ws(http.MethodGet, "/api/issues/{id}/comments",
+		"/api/issues/"+esc(issueID)+"/comments?"+q.Encode(), bearer, workspace), nil, &rows)
+	if err != nil {
+		return nil, err
+	}
+	list := make([]Comment, 0, len(rows))
+	for _, r := range rows {
+		if r.DeletedAt == nil {
+			list = append(list, r.Comment)
+		}
+	}
+	slices.SortStableFunc(list, func(a, b Comment) int {
+		if d := a.CreatedAt.Compare(b.CreatedAt.Time); d != 0 {
+			return d
+		}
+		// Multica gives the time in seconds. Almost all the IDs are UUIDv7,
+		// in order of time; a few internal comments have a random UUID.
+		return strings.Compare(a.ID, b.ID)
+	})
+	return list, nil
 }
 
 // CreateIssue creates an issue. A 409 with Code "active_duplicate_issue" means
