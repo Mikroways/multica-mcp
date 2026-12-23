@@ -198,3 +198,20 @@ func TestListProjectsCountsFail(t *testing.T) {
 		t.Fatal(text)
 	}
 }
+
+// Two people can have the same name without the domain: the question gives
+// the ID of each one, and the ID resolves the person.
+func TestRepeatedNamesShowTheID(t *testing.T) {
+	e := newIssueEnv(t, mode{})
+	e.fake.AddMember("ws-1", "user-uno", "ana.ruiz@uno.example")
+	e.fake.AddMember("ws-1", "user-dos", "ana.ruiz@dos.example")
+	e.fake.AddMember("ws-1", "user-tres", "Ana Ruiz Díaz")
+	text, _, st := e.tool(t, "listar_issues", map[string]any{"asignado": "ana.ruiz"})
+	contains(t, text, "Decí cuál.", "\n- ana.ruiz (id user-uno)", "\n- ana.ruiz (id user-dos)")
+	noEmail(t, text, st)
+	text, _, _ = e.tool(t, "listar_issues", map[string]any{"asignado": "user-dos"})
+	contains(t, text, "asignado a ana.ruiz")
+	// Different names need no ID.
+	text, _, _ = e.tool(t, "listar_issues", map[string]any{"asignado": "an"})
+	contains(t, text, "\n- Ana Pérez\n", "\n- Ana Ruiz Díaz")
+}

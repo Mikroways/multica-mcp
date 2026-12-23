@@ -20,6 +20,7 @@ func TestPersonName(t *testing.T) {
 		"ANA+x@Mail.Example.COM":              "ANA+x",
 		"ana@localhost":                       "ana",
 		"ana＠example.com":                     "ana",
+		"ana﹫example.com":                     "ana",
 		"Ana Pérez <ana.perez@example.com>":   "Ana Pérez <ana.perez>",
 		"Ana (ana@example.com, a@example.es)": "Ana (ana, a)",
 		"ana@example.com@example.org":         "ana",

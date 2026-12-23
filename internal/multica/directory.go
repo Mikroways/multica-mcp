@@ -18,7 +18,7 @@ import (
 type PersonName string
 
 // emailRe finds an email in a name. The domain needs no dot (ana@localhost).
-var emailRe = regexp.MustCompile(`([^\s@＠<>(),;:]+)[@＠][^\s<>(),;:]+`)
+var emailRe = regexp.MustCompile(`([^\s@＠﹫<>(),;:]+)[@＠﹫][^\s<>(),;:]+`)
 
 // UnmarshalJSON reads a string without emails. null is "".
 func (n *PersonName) UnmarshalJSON(b []byte) error {

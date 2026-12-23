@@ -235,10 +235,22 @@ func (h *handlers) pickWorkspace(user string, wss []multica.Workspace, in string
 	return multica.Workspace{}, questionMore(fmt.Sprintf("Tenés %d workspaces. Decí cuál.", len(wss)), names, moreWorkspaces)
 }
 
+// candNames returns the names of cs for a question. A repeated name also has
+// the ID: the user cannot tell the candidates apart without it, and
+// matchName accepts the ID.
 func candNames(cs []candidate) []string {
+	seen := map[string]int{}
+	for _, c := range cs {
+		seen[fold(c.Name)]++
+	}
 	out := make([]string, 0, len(cs))
 	for _, c := range cs {
-		out = append(out, c.Name)
+		name := c.Name
+		if seen[fold(name)] > 1 {
+			// The question cuts a line at 80 characters: the ID must fit.
+			name = cleanN(name, 35) + " (id " + c.ID + ")"
+		}
+		out = append(out, name)
 	}
 	return out
 }
