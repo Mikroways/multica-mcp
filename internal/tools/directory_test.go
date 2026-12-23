@@ -215,3 +215,54 @@ func TestRepeatedNamesShowTheID(t *testing.T) {
 	text, _, _ = e.tool(t, "listar_issues", map[string]any{"asignado": "an"})
 	contains(t, text, "\n- Ana Pérez\n", "\n- Ana Ruiz Díaz")
 }
+
+// Multica copies the name of a person into a mention: ver_issue does not
+// give an email there. An email that a person wrote does not change.
+func TestMentionWithEmailAsName(t *testing.T) {
+	const written = "ventas@cliente.example"
+	mention := "[@" + emailName + "](mention://member/user-mail)"
+	old := `[@ id="user-mail" label="` + emailName + `"]`
+	// ends puts the mention so that the domain is at the limit of n characters.
+	ends := func(n int) string {
+		return strings.Repeat("x", n-len("[@ana.perez@corr")-1) + " " + mention
+	}
+	for _, tc := range []struct{ name, text, want string }{
+		{"link", "Hola " + mention + ", escribí a " + written, "Hola [@ana.perez](mention://member/user-mail), escribí a " + written},
+		{"old", "Hola " + old + ", escribí a " + written, `Hola [@ id="user-mail" label="ana.perez"], escribí a ` + written},
+		{"voice limit of a comment", ends(120), ""},
+		{"voice limit of a description", ends(160), ""},
+		{"limit of a comment", ends(1000), ""},
+		{"limit of a description", ends(4000), ""},
+		{"limit of the short form", ends(200) + strings.Repeat("y", 1<<20), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newIssueEnv(t, mode{})
+			description := tc.text
+			if len(description) > 1<<20 {
+				description = "" // the issue would not fit in a response
+			}
+			is := e.fake.AddIssue("ws-1", multicatest.Issue{Title: "Informe", Description: description})
+			e.fake.AddComment("ws-1", multicatest.Comment{IssueID: is.ID, AuthorType: "member", AuthorID: "user-jose", Content: tc.text})
+			text, isErr, st := e.tool(t, "ver_issue", map[string]any{"issue": is.ID})
+			if isErr {
+				t.Fatal(text)
+			}
+			b, _ := json.Marshal(st)
+			for _, out := range []string{text, string(b)} {
+				if strings.Contains(out, "ana.perez@") {
+					t.Errorf("the output has the email: %s", out)
+				}
+			}
+			comment := st["comentarios"].([]any)[0].(map[string]any)["contenido"].(string)
+			if !strings.Contains(comment, "x") && tc.want == "" {
+				t.Errorf("no comment, the test checks nothing: %q", comment)
+			}
+			if tc.want != "" {
+				contains(t, text, "- Descripción: "+tc.want)
+				if comment != tc.want || st["descripcion"] != tc.want {
+					t.Errorf("comment %q, description %q, want %q", comment, st["descripcion"], tc.want)
+				}
+			}
+		})
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 // Members and projects, as in Multica v0.14.3 (also v0.16.1). The structs are
@@ -20,13 +21,16 @@ type PersonName string
 // emailRe finds an email in a name. The domain needs no dot (ana@localhost).
 var emailRe = regexp.MustCompile(`([^\s@＠﹫<>(),;:]+)[@＠﹫][^\s<>(),;:]+`)
 
+// stripEmails keeps only the part before the "@" of each email of a name.
+func stripEmails(name string) string { return emailRe.ReplaceAllString(name, "$1") }
+
 // UnmarshalJSON reads a string without emails. null is "".
 func (n *PersonName) UnmarshalJSON(b []byte) error {
 	var s string
 	if err := json.Unmarshal(b, &s); err != nil {
 		return err
 	}
-	*n = PersonName(emailRe.ReplaceAllString(s, "$1"))
+	*n = PersonName(stripEmails(s))
 	return nil
 }
 
@@ -121,4 +125,69 @@ func (c *Client) ProjectStatusCounts(ctx context.Context, bearer, workspace stri
 		}
 	}
 	return counts, nil
+}
+
+// Mentions of a person in a description or a comment. The editor of Multica
+// writes a link, with the brackets of the name escaped
+// (packages/views/editor/schema/mention.ts). Old records have a shortcode
+// (packages/ui/markdown/mentions.ts).
+const mentionLabel = `(?:\\.|\[[^\[\]]*\]|[^\[\]\\])+`
+
+var (
+	mentionLinkRe  = regexp.MustCompile(`(?s)\[(` + mentionLabel + `)\]\(mention://member/`)
+	mentionOldRe   = regexp.MustCompile(`\[@\s+[^\]]*\]`)
+	mentionOldID   = regexp.MustCompile(`\bid="[^"]+"`)
+	mentionOldName = regexp.MustCompile(`\blabel="[^"]*"`)
+	// mentionCutRe is a mention without its end at the end of a cut text.
+	mentionCutRe = regexp.MustCompile(`(?s)\[@` + mentionLabel + `(?:\](?:\([^)\s]*)?)?$`)
+
+	labelEscape   = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`, `(`, `\(`, `)`, `\)`)
+	labelUnescape = strings.NewReplacer(`\\`, `\`, `\[`, `[`, `\]`, `]`, `\(`, `(`, `\)`, `)`)
+)
+
+// MentionNames applies the rule of PersonName to the names in the mentions of
+// people of s. Multica copies the name of the person into the text: the
+// author did not write it. The rest of the text does not change. Use it
+// before a cut: a cut mention is not a mention.
+//
+// cut tells that Multica already cut s (Comment.Truncated): an open mention
+// at the end also follows the rule.
+func MentionNames(s string, cut bool) string {
+	s = mentionLinkRe.ReplaceAllStringFunc(s, func(m string) string {
+		label := mentionLinkRe.FindStringSubmatch(m)[1]
+		name := labelUnescape.Replace(label)
+		clean := stripEmails(name)
+		if clean == name {
+			return m
+		}
+		return "[" + labelEscape.Replace(clean) + "](mention://member/"
+	})
+	s = mentionOldRe.ReplaceAllStringFunc(s, func(m string) string {
+		if !mentionOldID.MatchString(m) {
+			return m // Multica does not read it as a mention
+		}
+		return mentionOldName.ReplaceAllStringFunc(m, func(attr string) string {
+			name := strings.TrimSuffix(strings.TrimPrefix(attr, `label="`), `"`)
+			return `label="` + stripEmails(name) + `"`
+		})
+	})
+	if !cut {
+		return s
+	}
+	const mark = "…" // Multica ends a cut text with it (comment.go:186-196)
+	body, marked := strings.CutSuffix(s, mark)
+	body = mentionCutRe.ReplaceAllStringFunc(body, func(m string) string {
+		// Only the name: the "[@", the "]" and the start of the link stay.
+		name, link, closed := strings.Cut(strings.TrimPrefix(m, "[@"), "](")
+		if closed {
+			link = "](" + link
+		} else if name, closed = strings.CutSuffix(name, "]"); closed {
+			link = "]"
+		}
+		return "[@" + stripEmails(name) + link
+	})
+	if marked {
+		body += mark
+	}
+	return body
 }

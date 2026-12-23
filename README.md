@@ -437,7 +437,7 @@ Autores (`creador` y `autor`):
 
 - `tipo`: `persona`, `agente`, `sistema`, `plugin` u `otro`. Un creador es siempre una persona o un agente.
 - `nombre` e `id`. Sin email (ver [Nombres de personas](#nombres-de-personas)).
-- El MCP no cambia el contenido de una descripción ni de un comentario. Un email que está ahí sale. Puede venir de una mención: Multica copia en el texto el nombre de la persona mencionada, y ese nombre puede ser un email.
+- El MCP no cambia el contenido de una descripción ni de un comentario. Un email que una persona escribió ahí sale. La única excepción es el nombre dentro de una mención a una persona (ver [Nombres de personas](#nombres-de-personas)).
 - Un autor `sistema` no trae `nombre` ni `id`.
 - Una persona o un agente sin `nombre`: Multica no dio el nombre. Por ejemplo, la persona ya no es miembro, o el agente está archivado o no lo podés ver. El `id` queda.
 
@@ -550,7 +550,9 @@ Vale para todas las herramientas que muestran personas de Multica:
 - Para buscar a esa persona, decí `ana.perez`. El email completo no coincide.
 - Multica usa como nombre inicial la parte del email anterior a la `@`. Ese nombre sale sin cambios. Quien conoce el dominio puede armar el email.
 
-La regla no cambia los títulos, las descripciones ni los comentarios. Una mención dentro de esos textos lleva el nombre tal como está en Multica (ver [Detalle de un issue](#detalle-de-un-issue)).
+Menciones en `ver_issue`: Multica copia el nombre de la persona mencionada dentro de la descripción o del comentario. La regla vale también para ese nombre. Ejemplo: `[@ana.perez@example.com](mention://member/…)` sale como `[@ana.perez](mention://member/…)`.
+
+La regla no cambia el resto del texto. Un email que una persona escribió en un título, una descripción o un comentario sale.
 
 ### Miembros y proyectos
 
@@ -591,7 +593,11 @@ Resultado estructurado (una persona):
 
 #### `listar_proyectos`
 
-`listar_proyectos` hace 2 lecturas por página: `GET /api/projects` y `POST /api/issues/table/groups`. La segunda cuenta los issues por proyecto y por estado.
+`listar_proyectos` hace 2 o 3 lecturas por página:
+
+1. `GET /api/projects`: los proyectos de la página.
+2. `POST /api/issues/table/groups`: la cantidad de issues por proyecto y por estado. Si la página no tiene proyectos, el MCP no hace esta lectura.
+3. `GET /api/issue-statuses`: los nombres de los estados propios del workspace. El MCP hace esta lectura sólo si hay issues en uno de esos estados.
 
 - Por proyecto: `nombre`, `id`, `estado` (`planificado`, `en curso`, `pausado`, `completado` o `cancelado`), `issues` (cantidad total) e `issues_por_estado`.
 - `issues_por_estado` trae sólo los estados con issues, también los propios del workspace. Cada uno trae `clave`, `nombre` y `cantidad`.

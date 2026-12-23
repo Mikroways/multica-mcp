@@ -136,3 +136,43 @@ func TestProjectStatusCounts(t *testing.T) {
 		t.Fatalf("no projects: %+v %v", got, err)
 	}
 }
+
+// The name in a mention of a person follows PersonName. The rest of the text
+// does not change.
+func TestMentionNames(t *testing.T) {
+	const id = "0190a1b2-0000-7000-8000-000000000001"
+	link := func(label string) string { return "[" + label + "](mention://member/" + id + ")" }
+	old := func(label string) string { return `[@ id="` + id + `" label="` + label + `"]` }
+	for _, tc := range []struct {
+		name, in, want string
+		cut            bool
+	}{
+		{name: "link", in: "Hola " + link("@ana.perez@correo.example") + ", mirá", want: "Hola " + link("@ana.perez") + ", mirá"},
+		{name: "link without @", in: link("ana@correo.example"), want: link("ana")},
+		{name: "two links", in: link("@ana@uno.example") + " " + link("@eva@dos.example"), want: link("@ana") + " " + link("@eva")},
+		{name: "escaped brackets", in: link(`@Ana \(ana@correo.example\) \[TF\]`), want: link(`@Ana \(ana\) \[TF\]`)},
+		{name: "plain brackets", in: link(`@Ana[TF] ana@correo.example`), want: link(`@Ana\[TF\] ana`)},
+		{name: "old", in: "Hola " + old("ana.perez@correo.example") + ", mirá", want: "Hola " + old("ana.perez") + ", mirá"},
+		{name: "old, other order", in: `[@ label="ana@correo.example" id="` + id + `"]`, want: `[@ label="ana" id="` + id + `"]`},
+		// Not the name of a person in a mention: no change.
+		{name: "name", in: link("@Ana Pérez") + old("Ana"), want: link("@Ana Pérez") + old("Ana")},
+		{name: "written email", in: "a@b.example " + link("@Ana") + " c@d.example", want: "a@b.example " + link("@Ana") + " c@d.example"},
+		{name: "written after a bracket", in: "[ver a@b.example " + link("@ana@c.example"), want: "[ver a@b.example " + link("@ana")},
+		{name: "written in brackets", in: "[@Eva] a@b.example " + link("@ana@c.example"), want: "[@Eva] a@b.example " + link("@ana")},
+		{name: "agent", in: "[@bot@x.example](mention://agent/" + id + ")", want: "[@bot@x.example](mention://agent/" + id + ")"},
+		{name: "other link", in: "[a@b.example](mailto:a@b.example)", want: "[a@b.example](mailto:a@b.example)"},
+		{name: "old without id", in: `[@ label="a@b.example"]`, want: `[@ label="a@b.example"]`},
+		{name: "open, not cut", in: "[@ana@correo.example", want: "[@ana@correo.example"},
+		// The short form of Multica can end inside a mention.
+		{name: "cut in the name", in: "Hola [@ana.perez@corr…", want: "Hola [@ana.perez…", cut: true},
+		{name: "cut after the name", in: "[@ana@correo.example]…", want: "[@ana]…", cut: true},
+		{name: "cut in the link", in: "[@ana@correo.example](mention://mem…", want: "[@ana](mention://mem…", cut: true},
+		{name: "cut in the old name", in: `[@ id="` + id + `" label="ana@corr…`, want: `[@ id="` + id + `" label="ana…`, cut: true},
+		{name: "cut after a mention", in: link("@ana@c.example") + " a@b.example…", want: link("@ana") + " a@b.example…", cut: true},
+		{name: "cut written email", in: "[@Eva] a@b.example…", want: "[@Eva] a@b.example…", cut: true},
+	} {
+		if got := multica.MentionNames(tc.in, tc.cut); got != tc.want {
+			t.Errorf("%s:\n got %s\nwant %s", tc.name, got, tc.want)
+		}
+	}
+}
