@@ -417,7 +417,7 @@ func TestDirectory(t *testing.T) {
 	})
 	ctx := context.Background()
 	members, err := c.Members(ctx, "mul_x", "ws-1")
-	if err != nil || !reflect.DeepEqual(members, []multica.Member{{UserID: "u-1", Name: "Ana"}}) {
+	if err != nil || !reflect.DeepEqual(members, []multica.Member{{UserID: "u-1", Name: "Ana", Role: "member"}}) {
 		t.Fatalf("members: %+v %v", members, err)
 	}
 	agents, err := c.Agents(ctx, "mul_x", "ws-1")

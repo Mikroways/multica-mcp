@@ -401,3 +401,57 @@ func TestAgentToolsLogsNeverContainSecrets(t *testing.T) {
 		}
 	}
 }
+
+// listar_miembros and listar_proyectos: no email, no avatar and no name in
+// the logs, also when Multica fails with those values in the body.
+func TestDirectoryLogsNeverContainPeople(t *testing.T) {
+	e := newEnvLog(t, true)
+	fake := e.linking.Fake
+	user := fake.AddUser(oauthtest.Email, multicatest.Workspace{ID: "ws-1", Name: "Acme", Slug: "acme", IssuePrefix: "MW"})
+	fake.AddMember("ws-1", user, "Ana Pérez")
+	fake.AddMember("ws-1", "user-mail", "eva.gomez@correo.example")
+	fake.AddProject("ws-1", "proj-1", "Proyecto Secreto")
+	fake.AddIssue("ws-1", multicatest.Issue{Title: "Login", ProjectID: "proj-1"})
+	token := e.signer.Token("user-a", nil)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(context.Background(),
+		&mcp.StreamableClientTransport{Endpoint: e.public.URL + "/mcp",
+			HTTPClient: &http.Client{Transport: bearer{token}, Timeout: 10 * time.Second}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	callT := func(name string, args map[string]any) {
+		t.Helper()
+		if _, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	callT("vincular_cuenta", map[string]any{})
+	callT("confirmar_codigo", map[string]any{"codigo": fake.Code(oauthtest.Email)})
+	pat := fake.PATs()[0]
+	people := []string{"Ana Pérez", "eva.gomez", "correo.example", "avatars.example.com",
+		multicatest.MemberEmail(user), multicatest.MemberEmail("user-mail"), "Proyecto Secreto", "proj-1", "user-mail"}
+	body := `{"error":"` + strings.Join(people, " ") + " " + pat + `"}`
+
+	callT("listar_miembros", map[string]any{})
+	callT("listar_proyectos", map[string]any{})
+	fake.FailRead("GET /api/workspaces/{wsid}/members", 500, body)
+	callT("listar_miembros", map[string]any{})
+	fake.FailRead("GET /api/projects", 500, body)
+	callT("listar_proyectos", map[string]any{})
+	fake.FailRead("POST /api/issues/table/groups", 500, body)
+	callT("listar_proyectos", map[string]any{})
+
+	logs := e.logs.String()
+	for _, want := range []string{`"tool":"listar_miembros"`, `"tool":"listar_proyectos"`, `"multica_route":"/api/workspaces/{id}/members"`,
+		`"multica_route":"/api/projects"`, `"multica_route":"/api/issues/table/groups"`, `"multica_status":500`} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("logs do not contain %s (the test needs real log lines):\n%s", want, logs)
+		}
+	}
+	for _, s := range append(people, token, pat, oauthtest.Email) {
+		if strings.Contains(logs, s) {
+			t.Fatalf("logs contain a test value %q", s)
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -75,4 +76,31 @@ func badCursor() *ask { return question("Ese cursor no sirve. Pedí la página 1
 
 func otherCursor() *ask {
 	return question("Ese cursor es de otra consulta. Mandá los mismos filtros o pedí la página 1.", nil)
+}
+
+// cursorPager returns the pager of a list whose only page parameter is the
+// cursor. hash is the filterHash of the list. No cursor is page 1.
+func cursorPager(in, hash string) (pager, error) {
+	if strings.TrimSpace(in) == "" {
+		return pager{number: 1}, nil
+	}
+	cur, ok := decodeCursor(in)
+	switch {
+	case !ok:
+		return pager{}, badCursor()
+	case cur.Filter != hash || cur.Mode != cursorOffset:
+		return pager{}, otherCursor()
+	}
+	return pager{number: cur.Page}, nil
+}
+
+// next writes the last line of a page that shows shown elements and returns
+// the cursor of the next page. On the last page it writes nothing.
+func (p pager) next(b *strings.Builder, shown int, hash string) string {
+	rest := p.rest(shown)
+	if rest == 0 {
+		return ""
+	}
+	fmt.Fprintf(b, "\nHay %d más. Pedí la página %d con el cursor.", rest, p.number+1)
+	return listCursor{Version: 1, Mode: cursorOffset, Page: p.number + 1, Filter: hash}.encode()
 }

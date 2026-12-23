@@ -170,12 +170,6 @@ type WorkingAgent struct {
 // Progress is the progress of the sub-issues of one issue.
 type Progress struct{ Total, Done int }
 
-// Member is a member of a workspace. UserID is the assignee ID of a member.
-type Member struct {
-	UserID string `json:"user_id"`
-	Name   string `json:"name"`
-}
-
 // Agent is an agent of a workspace (not archived). It is an allow-list of
 // the fields of AgentResponse (agent.go:58-146 in v0.14.3): the response also
 // has instructions, system_instructions, mcp_config, custom_args and
@@ -198,10 +192,12 @@ type Squad struct {
 	LeaderID string `json:"leader_id"`
 }
 
-// Project is a project of a workspace.
+// Project is a project of a workspace. Status is planned, in_progress, paused,
+// completed or cancelled.
 type Project struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Status string `json:"status"`
 }
 
 func (c *Client) ws(method, route, path, bearer, workspace string) call {
@@ -468,14 +464,6 @@ func (c *Client) ChildProgress(ctx context.Context, bearer, workspace string) (m
 		m[p.ParentIssueID] = Progress{Total: p.Total, Done: p.Done}
 	}
 	return m, nil
-}
-
-// Members returns the members of a workspace.
-func (c *Client) Members(ctx context.Context, bearer, workspace string) ([]Member, error) {
-	var out []Member
-	err := c.send(ctx, c.ws(http.MethodGet, "/api/workspaces/{id}/members",
-		"/api/workspaces/"+esc(workspace)+"/members", bearer, workspace), nil, &out)
-	return out, err
 }
 
 // Agents returns the agents of a workspace that are not archived.

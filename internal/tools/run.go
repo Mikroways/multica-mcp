@@ -37,6 +37,8 @@ type API interface {
 	Agents(ctx context.Context, bearer, workspace string) ([]multica.Agent, error)
 	Squads(ctx context.Context, bearer, workspace string) ([]multica.Squad, error)
 	Projects(ctx context.Context, bearer, workspace string) ([]multica.Project, error)
+	ProjectPage(ctx context.Context, bearer, workspace string, limit, offset int) (multica.ProjectList, error)
+	ProjectStatusCounts(ctx context.Context, bearer, workspace string, projectIDs []string) (map[string][]multica.FacetCount, error)
 	IssueTableRows(ctx context.Context, bearer, workspace string, q multica.TableQuery, limit int, cursor string) (multica.TablePage, error)
 	IssueTableFacets(ctx context.Context, bearer, workspace string, q multica.TableQuery, kinds ...string) (multica.Facets, error)
 	IssueStatuses(ctx context.Context, bearer, workspace string) ([]multica.IssueStatus, error)
@@ -308,7 +310,7 @@ func (c *call) assigneeName(ctx context.Context, typ, id string) string {
 		if once(ctx, &c.membersErr, c.loadMembers) == nil {
 			for _, m := range c.members {
 				if m.UserID == id {
-					return m.Name
+					return string(m.Name)
 				}
 			}
 		}
@@ -346,7 +348,7 @@ func (c *call) resolveAssignee(ctx context.Context, in string, kinds ...string) 
 				return candidate{}, err
 			}
 			for _, m := range c.members {
-				cands = append(cands, candidate{ID: m.UserID, Name: m.Name, Kind: k})
+				cands = append(cands, candidate{ID: m.UserID, Name: string(m.Name), Kind: k})
 			}
 		case "agent":
 			if err := c.loadAgents(ctx); err != nil {
