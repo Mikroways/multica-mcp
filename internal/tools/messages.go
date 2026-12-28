@@ -45,7 +45,7 @@ func message(err error) string {
 		return msgNotLinked
 	case errors.Is(err, linking.ErrLinkInvalid):
 		return msgLinkInvalid
-	case errors.Is(err, linking.ErrRateLimited):
+	case errors.Is(err, linking.ErrRateLimited), errors.Is(err, errLongReads):
 		return msgRateLimited
 	case errors.Is(err, linking.ErrNoAccount), errors.Is(err, linking.ErrNoAccess):
 		return msgNoAccess
@@ -82,8 +82,8 @@ func failure(err error) *mcp.CallToolResult {
 }
 
 // clean makes one line from a text of Multica: no control characters, no
-// Unicode format characters (bidi overrides, zero width spaces), no new lines,
-// and at most maxLine characters.
+// Unicode format characters (bidi overrides, zero width spaces), no variation
+// selectors, no new lines, and at most maxLine characters.
 func clean(s string) string { return cleanN(s, maxLine) }
 
 // maxLine is the limit of clean, in characters.
@@ -95,10 +95,15 @@ const maxLine = 80
 func oneLine(s string) string { return cleanN(s, 0) }
 
 // cleanN is clean with a limit of n characters. With n <= 0 there is no limit.
+// A variation selector goes away without a space: it is part of the character
+// before it. A run of them can carry text that a person does not see.
 func cleanN(s string, n int) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == ' ' || r == ' ' {
 			return ' '
+		}
+		if unicode.Is(unicode.Variation_Selector, r) {
+			return -1
 		}
 		return r
 	}, s)

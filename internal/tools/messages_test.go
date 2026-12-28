@@ -22,6 +22,21 @@ func TestCleanRemovesFormatCharacters(t *testing.T) {
 	}
 }
 
+// LABSMW-241: a variation selector has no shape of its own. A run of them can
+// carry text that a person does not see. They go away and leave no space.
+func TestCleanRemovesVariationSelectors(t *testing.T) {
+	in := "Cora\uFE00zón \u2764\uFE0F"
+	for r := rune(0xE0100); r <= 0xE01EF; r++ {
+		in += string(r)
+	}
+	const want = "Corazón \u2764"
+	for name, got := range map[string]string{"clean": clean(in), "oneLine": oneLine(in), "cleanN": cleanN(in, 9)} {
+		if got != want {
+			t.Errorf("%s: %+q, want %+q", name, got, want)
+		}
+	}
+}
+
 // LABSMW-195: "aviso" is the first key of every structured output with text of
 // Multica, so a client that shows the JSON shows the fixed line first.
 func TestAvisoIsTheFirstKey(t *testing.T) {
