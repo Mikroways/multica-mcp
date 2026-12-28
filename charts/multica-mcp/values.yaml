@@ -64,7 +64,12 @@ containers:
     # -- Key value pairs created as environment of container pod. This key has a
     # higher precedence than `config.env` and `config.secretEnv`. It allows gotpl
     # expressions.
-    env: {}
+    env:
+      # -- Soft memory limit of the Go runtime, about 80% of
+      # `resources.limits.memory`: near it, the server frees memory more often.
+      # Change the two values together. It helps, but it does not replace the
+      # limit of long reads of the server.
+      GOMEMLIMIT: 100MiB
 
     # -- Container configuration using Configmap and / or Secret
     # @default -- See `config.env`

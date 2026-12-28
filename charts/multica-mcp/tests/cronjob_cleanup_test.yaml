@@ -48,6 +48,16 @@ tests:
           path: spec.jobTemplate.spec.template.spec.containers[0].image
           value: ghcr.io/mikroways/multica-mcp:0.4.0
 
+  # The cleanup job has less memory than the server: the value of the server
+  # is of no use there.
+  - it: does not get the GOMEMLIMIT of the server
+    asserts:
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: GOMEMLIMIT
+          any: true
+
   - it: reads the same configuration as the server
     asserts:
       - contains:

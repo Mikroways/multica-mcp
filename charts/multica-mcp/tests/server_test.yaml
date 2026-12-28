@@ -49,6 +49,8 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].env
           value:
+            - name: GOMEMLIMIT
+              value: 100MiB
             - name: PGHOST
               valueFrom:
                 configMapKeyRef:
@@ -78,6 +80,20 @@ tests:
               value: verify-full
             - name: PGSSLROOTCERT
               value: /etc/multica-mcp/db-ca/rds-ca.pem
+
+  # GOMEMLIMIT is below the memory limit of the container. The two change
+  # together.
+  - it: GOMEMLIMIT goes with the memory limit of the server
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 128Mi
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GOMEMLIMIT
+            value: 100MiB
 
   - it: database.host and database.port replace the ConfigMap of db-operator
     template: templates/deployment.yaml
