@@ -24,11 +24,37 @@ trap 'rm -rf "$work"' EXIT
 # WATCH_NOW is only for the tests.
 now="${WATCH_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
 
-# 1. Find the tracking issue: open, with the label and the marker. The oldest
-# one wins.
-gh api --paginate "repos/${GITHUB_REPOSITORY}/issues?state=open&labels=${WATCH_LABEL}&per_page=100" \
+# Seconds to wait before each retry. The tests use 0.
+read -r -a retry_delays <<< "${WATCH_RETRY_DELAYS:-10 30 60}"
+
+# api_get <arguments of gh api>: a GET request with retries. It retries a 5xx,
+# a 429 and a network error. Another 4xx is permanent: it fails at once.
+# The output goes to a file first: a "--paginate" that fails halfway has
+# already written some pages.
+# Do not use it for a write: GitHub can do the write and then answer 5xx.
+api_get() {
+  local out err delay
+  out="$(mktemp "$work/get.XXXXXX")"
+  err="$(mktemp "$work/get.XXXXXX")"
+  for delay in "${retry_delays[@]}" ""; do
+    if gh api "$@" > "$out" 2> "$err"; then
+      cat "$out"
+      return 0
+    fi
+    cat "$err" >&2
+    if [ -z "$delay" ] || { grep -q 'HTTP 4[0-9][0-9]' "$err" && ! grep -q 'HTTP 429' "$err"; }; then
+      return 1
+    fi
+    echo "Retry in ${delay} s." >&2
+    sleep "$delay"
+  done
+}
+
+# 1. Find the tracking issue: open, created by this workflow, with the label
+# and the marker. The oldest one wins.
+api_get --paginate "repos/${GITHUB_REPOSITORY}/issues?state=open&labels=${WATCH_LABEL}&per_page=100" \
   | jq -s --arg key "<!-- ${MARKER_KEY} last-notice: " \
-    '[.[][] | select(.pull_request == null and ((.body // "") | contains($key)))] | sort_by(.number) | first // empty' \
+    '[.[][] | select(.pull_request == null and .user.login == "github-actions[bot]" and ((.body // "") | contains($key)))] | sort_by(.number) | first // empty' \
   > "$work/tracking.json"
 
 since=""
@@ -38,19 +64,19 @@ if [ -s "$work/tracking.json" ]; then
     '.body | capture("<!-- " + $key + " last-notice: (?<t>[^ ]+) -->").t' "$work/tracking.json")"
   echo "Tracking issue: #${number}. Last notice: ${since}."
 else
-  echo "No open tracking issue with the label ${WATCH_LABEL}."
+  echo "No open tracking issue of this workflow with the label ${WATCH_LABEL}."
 fi
 
 # 2. Read the upstream state. Only GET requests.
 up="repos/${UPSTREAM_REPO}"
-gh api "${up}/issues/${WATCH_ISSUE}" > "$work/issue.json"
-gh api --paginate "${up}/issues/${WATCH_ISSUE}/events?per_page=100" | jq -s 'add // []' > "$work/issue_events.json"
-gh api --paginate "${up}/issues/${WATCH_ISSUE}/comments?per_page=100" | jq -s 'add // []' > "$work/issue_comments.json"
-gh api "${up}/pulls/${WATCH_PR}" > "$work/pr.json"
-gh api --paginate "${up}/issues/${WATCH_PR}/events?per_page=100" | jq -s 'add // []' > "$work/pr_events.json"
-gh api --paginate "${up}/issues/${WATCH_PR}/comments?per_page=100" | jq -s 'add // []' > "$work/pr_comments.json"
-gh api --paginate "${up}/pulls/${WATCH_PR}/reviews?per_page=100" | jq -s 'add // []' > "$work/pr_reviews.json"
-gh api --paginate "${up}/releases?per_page=100" | jq -s 'add // []' > "$work/releases.json"
+api_get "${up}/issues/${WATCH_ISSUE}" > "$work/issue.json"
+api_get --paginate "${up}/issues/${WATCH_ISSUE}/events?per_page=100" | jq -s 'add // []' > "$work/issue_events.json"
+api_get --paginate "${up}/issues/${WATCH_ISSUE}/comments?per_page=100" | jq -s 'add // []' > "$work/issue_comments.json"
+api_get "${up}/pulls/${WATCH_PR}" > "$work/pr.json"
+api_get --paginate "${up}/issues/${WATCH_PR}/events?per_page=100" | jq -s 'add // []' > "$work/pr_events.json"
+api_get --paginate "${up}/issues/${WATCH_PR}/comments?per_page=100" | jq -s 'add // []' > "$work/pr_comments.json"
+api_get --paginate "${up}/pulls/${WATCH_PR}/reviews?per_page=100" | jq -s 'add // []' > "$work/pr_reviews.json"
+api_get --paginate "${up}/releases?per_page=100" | jq -s 'add // []' > "$work/releases.json"
 
 jq -n \
   --arg since "$since" --arg now "$now" --arg key "$MARKER_KEY" --arg topic "$RELEASE_TOPIC_PATTERN" --arg context "$RELEASE_CONTEXT_PATTERN" \
@@ -71,7 +97,8 @@ jq -n \
 
 # 3. Write the result.
 if [ -z "$since" ]; then
-  if ! gh api "repos/${GITHUB_REPOSITORY}/labels/${WATCH_LABEL}" > /dev/null 2>&1; then
+  api_get --paginate "repos/${GITHUB_REPOSITORY}/labels?per_page=100" | jq -s 'add // []' > "$work/labels.json"
+  if ! jq -e --arg label "$WATCH_LABEL" 'any(.[]; .name == $label)' "$work/labels.json" > /dev/null; then
     gh api -X POST "repos/${GITHUB_REPOSITORY}/labels" \
       -f name="$WATCH_LABEL" -f color=c5def5 \
       -f description="Seguimiento automático de un tema upstream" > /dev/null
