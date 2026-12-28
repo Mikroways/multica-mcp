@@ -110,7 +110,8 @@ func TestAgentTasksKeepsOnlyTheAllowList(t *testing.T) {
 			StartedAt:   multica.Time{Time: time.Date(2026, 12, 8, 10, 0, 5, 0, time.UTC)},
 			CompletedAt: multica.Time{Time: time.Date(2026, 12, 8, 13, 2, 5, 0, time.UTC)},
 			Attribution: &multica.Attribution{Source: "delegation",
-				Initiator: &multica.Person{ID: "u-1", Name: "Ana"}, Originator: &multica.Person{ID: "u-2", Name: "José"}},
+				Initiator: &multica.Person{ID: "u-1", Name: "Ana"}, Originator: &multica.Person{ID: "u-2", Name: "José"},
+				Evidence: &multica.Evidence{Kind: "comment"}},
 			Usage: []multica.Usage{{Model: "opus", InputTokens: 100, OutputTokens: 20, CacheReadTokens: 5, CacheWriteTokens: 1}},
 		}, {
 			ID: "t-2", AgentID: "a-1", Status: "completed", Restricted: true,

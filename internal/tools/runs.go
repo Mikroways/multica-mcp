@@ -27,8 +27,11 @@ const (
 	OriginNone       = "sin_atribuir"
 )
 
-// runOrigin translates attribution.source (agent.go:661-692). An unknown
-// or empty source, and no attribution, is sin_atribuir.
+// runOrigin translates attribution.source (agent.go:661-692). A schedule or a
+// webhook of an autopilot is trigger_owner, or rule_owner without a known
+// creator (attribution.go:54-69). A wakeup of an issue is trigger_owner too
+// (issue_wakeup.go:1399), but it is not an autopilot: it is sin_atribuir, as an
+// unknown or empty source and no attribution.
 func runOrigin(a *multica.Attribution) string {
 	if a == nil {
 		return OriginNone
@@ -38,6 +41,11 @@ func runOrigin(a *multica.Attribution) string {
 		return OriginPerson
 	case "delegation":
 		return OriginDelegation
+	case "trigger_owner":
+		if a.Evidence != nil && a.Evidence.Kind == "issue_wakeup" {
+			return OriginNone
+		}
+		return OriginAutopilot
 	case "rule_owner":
 		return OriginAutopilot
 	}
@@ -48,7 +56,8 @@ func runOrigin(a *multica.Attribution) string {
 // (the human who authorized the run; for a delegation, the human who started
 // the chain). For persona and delegacion without an originator, the
 // accountable human. An autopilot or an unattributed run has no person
-// unless Multica sends an originator.
+// unless Multica sends an originator: for trigger_owner, the person who
+// created the trigger or the wakeup.
 func runOriginator(a *multica.Attribution) *multica.Person {
 	if a == nil {
 		return nil
