@@ -21,6 +21,9 @@
 //
 // Directory (directory.go): listar_miembros and listar_proyectos. A person has
 // a name and an ID, never an email (multica.PersonName).
+//
+// Use (usage.go): uso_personas, who used Multica and how much. Only names, IDs
+// and numbers.
 package tools
 
 import (
@@ -161,6 +164,7 @@ func Register(s *mcp.Server, links *linking.Service, opts Options) error {
 	registerCount(s, h)
 	registerAgents(s, h)
 	registerDirectory(s, h)
+	registerUsage(s, h)
 	registerWrite(s, h)
 	return nil
 }

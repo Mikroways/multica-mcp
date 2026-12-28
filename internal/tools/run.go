@@ -25,6 +25,7 @@ type API interface {
 	SearchIssues(ctx context.Context, bearer, workspace string, f multica.SearchFilter) ([]multica.FoundIssue, error)
 	GetIssue(ctx context.Context, bearer, workspace, ref string) (multica.Issue, error)
 	LatestComments(ctx context.Context, bearer, workspace, issueID string, n int, from time.Time) ([]multica.Comment, bool, error)
+	CommentAuthors(ctx context.Context, bearer, workspace, issueID string, from time.Time) ([]multica.CommentAuthor, bool, error)
 	CreateIssue(ctx context.Context, bearer, workspace string, in multica.NewIssue) (multica.Issue, error)
 	AssignIssue(ctx context.Context, bearer, workspace, issueID, assigneeType, assigneeID string) (multica.Issue, *multica.Outcome, error)
 	AddComment(ctx context.Context, bearer, workspace, issueID, content, key string) (multica.Comment, []multica.Outcome, error)

@@ -712,6 +712,10 @@ func (s *Server) addComment(w http.ResponseWriter, r *http.Request, d *directory
 		"author_id": "", "content": c.Content, "trigger_outcomes": outcomes})
 }
 
+// CommentCap is the most comments of one GET /api/issues/{id}/comments with
+// since (comment.go, commentHardCap).
+const CommentCap = 2000
+
 func (s *Server) listComments(w http.ResponseWriter, r *http.Request, d *directory) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -762,7 +766,18 @@ func (s *Server) listComments(w http.ResponseWriter, r *http.Request, d *directo
 		list = list[len(list)-n:]
 	}
 	out := []map[string]any{}
-	for _, c := range slices.Concat(list...) {
+	comments := slices.Concat(list...)
+	if q.Get("recent") == "" && !since.IsZero() {
+		// since alone: the comments by time, the oldest first, up to the cap
+		// (comment.go, commentHardCap and HeaderCommentsTruncated).
+		comments = slices.DeleteFunc(comments, func(c *Comment) bool { return !c.CreatedAt.After(since) })
+		slices.SortFunc(comments, byTime)
+		if len(comments) > CommentCap {
+			comments = comments[:CommentCap]
+			w.Header().Set("X-Comments-Truncated", "true")
+		}
+	}
+	for _, c := range comments {
 		if !since.IsZero() && !c.CreatedAt.After(since) {
 			continue
 		}

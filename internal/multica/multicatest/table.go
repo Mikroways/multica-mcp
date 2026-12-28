@@ -17,7 +17,7 @@ import (
 // The issue table of Multica v0.14.3, as the contract test checks it
 // (server/internal/handler/issue_table_*.go): the scope is the workspace,
 // the filters are statuses, assignees, project_ids and one date field, the
-// order is updated_at desc. Unknown fields are a 400, like Multica.
+// order is updated_at desc, or created_at desc. Unknown fields are a 400, like Multica.
 
 type tableActor struct {
 	Type string `json:"type"`
@@ -155,7 +155,7 @@ func (s *Server) matchLocked(w http.ResponseWriter, d *directory, raw json.RawMe
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i], out[j]
-		if !a.UpdatedAt.Equal(b.UpdatedAt) {
+		if q.Sort.Field != "created_at" && !a.UpdatedAt.Equal(b.UpdatedAt) {
 			return a.UpdatedAt.After(b.UpdatedAt)
 		}
 		if !a.CreatedAt.Equal(b.CreatedAt) {
@@ -276,6 +276,8 @@ func (s *Server) tableFacets(w http.ResponseWriter, r *http.Request, d *director
 				} else {
 					counts[is.AssigneeType+":"+is.AssigneeID]++
 				}
+			case "creator":
+				counts[is.CreatorType+":"+is.CreatorID]++
 			case "project":
 				if is.ProjectID == "" {
 					counts["__none__"]++

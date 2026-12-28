@@ -354,6 +354,44 @@ func (c *Client) threadComments(ctx context.Context, bearer, workspace, issueID 
 	return list, nil
 }
 
+// CommentAuthor tells who wrote a comment and when. It has no text: Multica
+// sends it, and the client does not read it.
+type CommentAuthor struct {
+	AuthorType string `json:"author_type"` // member, agent, system or plugin
+	AuthorID   string `json:"author_id"`
+	CreatedAt  Time   `json:"created_at"`
+}
+
+// commentsTruncatedHeader marks a list of comments that Multica cut: 2000 at
+// most (comment.go, HeaderCommentsTruncated).
+const commentsTruncatedHeader = "X-Comments-Truncated"
+
+// CommentAuthors returns the authors of the comments of an issue created at
+// from or later, the oldest first, without the deleted ones. more tells that
+// Multica left the most recent ones out. summary=true makes the response
+// smaller: Multica cuts each text at 200 characters.
+func (c *Client) CommentAuthors(ctx context.Context, bearer, workspace, issueID string, from time.Time) (list []CommentAuthor, more bool, err error) {
+	// since is exclusive, and Multica keeps microseconds.
+	q := url.Values{"summary": {"true"}, "since": {from.UTC().Add(-time.Microsecond).Format(time.RFC3339Nano)}}
+	var rows []struct {
+		CommentAuthor
+		DeletedAt *string `json:"deleted_at"`
+	}
+	var truncated string
+	cl := c.ws(http.MethodGet, "/api/issues/{id}/comments", "/api/issues/"+esc(issueID)+"/comments?"+q.Encode(), bearer, workspace)
+	cl.header, cl.headerOut = commentsTruncatedHeader, &truncated
+	if err := c.send(ctx, cl, nil, &rows); err != nil {
+		return nil, false, err
+	}
+	list = make([]CommentAuthor, 0, len(rows))
+	for _, r := range rows {
+		if r.DeletedAt == nil {
+			list = append(list, r.CommentAuthor)
+		}
+	}
+	return list, truncated == "true", nil
+}
+
 // CreateIssue creates an issue. A 409 with Code "active_duplicate_issue" means
 // that an equal active issue exists (use AllowDuplicate).
 func (c *Client) CreateIssue(ctx context.Context, bearer, workspace string, in NewIssue) (Issue, error) {
@@ -515,6 +553,9 @@ type TableQuery struct {
 	// field per query: Start <= field < End. Both are required.
 	DateField  string
 	Start, End time.Time
+	// Sort is updated_at (also "") or created_at, always the most recent
+	// first. With created_at, an update between 2 pages does not move an issue.
+	Sort string
 }
 
 // TablePage is one page of the issue table, the most recently updated first.
@@ -527,7 +568,7 @@ type TablePage struct {
 }
 
 // FacetCount is a value of a facet and its number of issues. The assignee key
-// is "type:id"; "__none__" is no assignee or no project.
+// and the creator keys are "type:id"; "__none__" is no assignee or no project.
 type FacetCount struct {
 	Key   string
 	Count int
@@ -535,8 +576,8 @@ type FacetCount struct {
 
 // Facets holds the counts of the issue table, by facet kind.
 type Facets struct {
-	Total                     int
-	Status, Assignee, Project []FacetCount
+	Total                              int
+	Status, Assignee, Creator, Project []FacetCount
 }
 
 // IssueStatus is a status of the workspace catalog.
@@ -579,6 +620,9 @@ func (q TableQuery) spec() tableSpec {
 	s := tableSpec{
 		Scope: map[string]string{"kind": "workspace"},
 		Sort:  map[string]string{"field": "updated_at", "direction": "desc"},
+	}
+	if q.Sort != "" {
+		s.Sort["field"] = q.Sort
 	}
 	if len(q.Statuses) > 0 {
 		s.Filters.Statuses = q.Statuses
@@ -634,7 +678,7 @@ func (c *Client) IssueTableRows(ctx context.Context, bearer, workspace string, q
 }
 
 // IssueTableFacets counts the issues of the table by each kind (status,
-// assignee or project), and gives the total. A facet does not apply its own
+// assignee, creator or project), and gives the total. A facet does not apply its own
 // filter (issue_table_facets.go:44-100).
 func (c *Client) IssueTableFacets(ctx context.Context, bearer, workspace string, q TableQuery, kinds ...string) (Facets, error) {
 	facets := make([]map[string]string, 0, len(kinds))
@@ -669,6 +713,8 @@ func (c *Client) IssueTableFacets(ctx context.Context, bearer, workspace string,
 			f.Status = values
 		case "assignee":
 			f.Assignee = values
+		case "creator":
+			f.Creator = values
 		case "project":
 			f.Project = values
 		}
