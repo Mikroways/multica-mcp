@@ -61,10 +61,10 @@ type directory struct {
 	projectJSON map[string]map[string]any // project id -> extra fields of GET /api/projects
 
 	// Agents and runs (agents.go).
-	agentJSON  map[string]map[string]any // agent id -> extra fields of GET /api/agents
-	runtimes   [][2]string               // id, name
-	runs       []map[string]any
-	deniedRuns map[string]bool // agent id -> GET /api/agents/{id}/tasks answers 403
+	agentJSON  map[string]map[string]any   // agent id -> extra fields of GET /api/agents
+	runtimes   [][2]string                 // id, name
+	runs       map[string][]map[string]any // agent id -> runs
+	deniedRuns map[string]bool             // agent id -> GET /api/agents/{id}/tasks answers 403
 }
 
 func (s *Server) dirLocked(ws string) *directory {
@@ -893,13 +893,16 @@ func (s *Server) members(w http.ResponseWriter, r *http.Request, u *user, _ stri
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) agents(w http.ResponseWriter, _ *http.Request, d *directory) {
+func (s *Server) agents(w http.ResponseWriter, r *http.Request, d *directory) {
 	s.mu.Lock()
 	out := []map[string]any{}
 	for _, a := range d.agents {
 		m := map[string]any{"id": a[0], "name": a[1], "archived_at": nil}
 		for k, v := range d.agentJSON[a[0]] {
 			m[k] = v
+		}
+		if m["archived_at"] != nil && r.URL.Query().Get("include_archived") != "true" {
+			continue
 		}
 		out = append(out, m)
 	}

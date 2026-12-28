@@ -512,6 +512,14 @@ func (c *Client) Agents(ctx context.Context, bearer, workspace string) ([]Agent,
 	return out, err
 }
 
+// AllAgents returns the agents of a workspace, also the archived ones.
+func (c *Client) AllAgents(ctx context.Context, bearer, workspace string) ([]Agent, error) {
+	var out []Agent
+	err := c.send(ctx, c.ws(http.MethodGet, "/api/agents", "/api/agents?include_archived=true&workspace_id="+url.QueryEscape(workspace),
+		bearer, workspace), nil, &out)
+	return out, err
+}
+
 // Squads returns the squads of a workspace that are not archived.
 func (c *Client) Squads(ctx context.Context, bearer, workspace string) ([]Squad, error) {
 	var raw []struct {

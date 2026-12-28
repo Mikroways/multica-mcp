@@ -131,11 +131,11 @@ func TestContractAgents(t *testing.T) {
 			}
 			issues = append(issues, is)
 		}
-		page, err := c.AgentTasks(ctx, u.pat, u.ws, u.agent, 1, "")
+		page, err := c.AgentTasks(ctx, u.pat, u.ws, u.agent, 1, "", true)
 		if err != nil || len(page.Runs) != 1 || page.NextCursor == "" {
 			t.Fatalf("first page: %+v %v", page, err)
 		}
-		next, err := c.AgentTasks(ctx, u.pat, u.ws, u.agent, 1, page.NextCursor)
+		next, err := c.AgentTasks(ctx, u.pat, u.ws, u.agent, 1, page.NextCursor, true)
 		if err != nil || len(next.Runs) != 1 || next.Runs[0].ID == page.Runs[0].ID {
 			t.Fatalf("second page: %+v %v", next, err)
 		}
@@ -154,12 +154,12 @@ func TestContractAgents(t *testing.T) {
 		}
 		// A cursor that only bounds the time: the runs before a time.
 		at := page.Runs[0].CreatedAt.Add(time.Hour).Format(time.RFC3339Nano) + "|00000000-0000-0000-0000-000000000000"
-		all, err := c.AgentTasks(ctx, u.pat, u.ws, u.agent, 200, at)
+		all, err := c.AgentTasks(ctx, u.pat, u.ws, u.agent, 200, at, true)
 		if err != nil || len(all.Runs) < 2 || all.NextCursor != "" {
 			t.Fatalf("time cursor: %+v %v", all, err)
 		}
 		before := page.Runs[0].CreatedAt.Add(-time.Hour).Format(time.RFC3339Nano) + "|00000000-0000-0000-0000-000000000000"
-		none, err := c.AgentTasks(ctx, u.pat, u.ws, u.agent, 200, before)
+		none, err := c.AgentTasks(ctx, u.pat, u.ws, u.agent, 200, before, true)
 		if err != nil || len(none.Runs) != 0 {
 			t.Fatalf("old time cursor: %+v %v", none, err)
 		}
@@ -174,10 +174,10 @@ func TestContractAgents(t *testing.T) {
 		if slices.ContainsFunc(agents, func(a multica.Agent) bool { return a.ID == private.ID }) {
 			t.Fatalf("the member sees the private agent")
 		}
-		if _, err := c.AgentTasks(ctx, pat, u.ws, private.ID, 10, ""); multica.StatusOf(err) != 403 {
+		if _, err := c.AgentTasks(ctx, pat, u.ws, private.ID, 10, "", true); multica.StatusOf(err) != 403 {
 			t.Fatalf("runs of the private agent: %v", err)
 		}
-		if page, err := c.AgentTasks(ctx, pat, u.ws, u.agent, 10, ""); err != nil || len(page.Runs) == 0 {
+		if page, err := c.AgentTasks(ctx, pat, u.ws, u.agent, 10, "", true); err != nil || len(page.Runs) == 0 {
 			t.Fatalf("runs of the workspace agent: %+v %v", page, err)
 		}
 	})

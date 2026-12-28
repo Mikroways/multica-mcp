@@ -29,35 +29,41 @@ const (
 
 // runOrigin translates attribution.source (agent.go:661-692). A schedule or a
 // webhook of an autopilot is trigger_owner, or rule_owner without a known
-// creator (attribution.go:54-69). A wakeup of an issue is trigger_owner too
-// (issue_wakeup.go:1399), but it is not an autopilot: it is sin_atribuir, as an
-// unknown or empty source and no attribution.
+// creator (attribution.go:54-69). A run that a wakeup of an issue started has
+// one of these sources too, or direct_human: Multica names who created the
+// wakeup or the issue (issue_wakeup.go:1399, issue_wakeup_join.go:138-144).
+// Nobody acted then: it is sin_atribuir, as an unknown or empty source and no
+// attribution. A delegation is always delegacion.
 func runOrigin(a *multica.Attribution) string {
 	if a == nil {
+		return OriginNone
+	}
+	if a.Source == "delegation" {
+		return OriginDelegation
+	}
+	if byWakeup(a) {
 		return OriginNone
 	}
 	switch a.Source {
 	case "direct_human", "comment_source":
 		return OriginPerson
-	case "delegation":
-		return OriginDelegation
-	case "trigger_owner":
-		if a.Evidence != nil && a.Evidence.Kind == "issue_wakeup" {
-			return OriginNone
-		}
-		return OriginAutopilot
-	case "rule_owner":
+	case "trigger_owner", "rule_owner":
 		return OriginAutopilot
 	}
 	return OriginNone
+}
+
+// byWakeup reports whether a wakeup of an issue started the run.
+func byWakeup(a *multica.Attribution) bool {
+	return a != nil && a.Evidence != nil && a.Evidence.Kind == "issue_wakeup"
 }
 
 // runOriginator returns the person who originated a run: the originator
 // (the human who authorized the run; for a delegation, the human who started
 // the chain). For persona and delegacion without an originator, the
 // accountable human. An autopilot or an unattributed run has no person
-// unless Multica sends an originator: for trigger_owner, the person who
-// created the trigger or the wakeup.
+// unless Multica sends an originator: the person who created the trigger, the
+// wakeup or the issue of the wakeup.
 func runOriginator(a *multica.Attribution) *multica.Person {
 	if a == nil {
 		return nil
@@ -89,8 +95,8 @@ const minUUID = "00000000-0000-0000-0000-000000000000"
 // An agent that the user cannot see (403 or 404) has no runs.
 // partial is true when the scan of an agent stopped at maxRunReads: older runs
 // of that agent in the range are missing.
-// uso_personas uses it too.
-func scanRuns(ctx context.Context, c *call, agentIDs []string, from, to time.Time, add func(multica.Run)) (partial bool, err error) {
+// tokens asks for the token use of the runs. uso_personas uses it too.
+func scanRuns(ctx context.Context, c *call, agentIDs []string, from, to time.Time, tokens bool, add func(multica.Run)) (partial bool, err error) {
 	start := to.UTC().Format(time.RFC3339Nano) + "|" + minUUID
 	for _, id := range agentIDs {
 		before, reads := start, 0
@@ -100,7 +106,7 @@ func scanRuns(ctx context.Context, c *call, agentIDs []string, from, to time.Tim
 				break
 			}
 			reads++
-			page, err := c.api.AgentTasks(ctx, c.pat, c.ws.ID, id, runPageSize, before)
+			page, err := c.api.AgentTasks(ctx, c.pat, c.ws.ID, id, runPageSize, before, tokens)
 			if st := multica.StatusOf(err); st == 403 || st == 404 {
 				break
 			}
@@ -339,7 +345,7 @@ func (h *handlers) runHistory(ctx context.Context, req *mcp.CallToolRequest, in 
 			// the same on every page.
 			page := runPage{position: position}
 			var summary RunSummary
-			partial, err := scanRuns(ctx, c, agentIDs, from, to, func(r multica.Run) {
+			partial, err := scanRuns(ctx, c, agentIDs, from, to, true, func(r multica.Run) {
 				summary.add(r)
 				page.add(r)
 			})

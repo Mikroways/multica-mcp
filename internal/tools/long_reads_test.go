@@ -51,7 +51,7 @@ func (s *slowAPI) SearchIssues(ctx context.Context, bearer, ws string, f multica
 	return nil, s.wait(ctx)
 }
 
-func (s *slowAPI) AgentTasks(ctx context.Context, _, _, _ string, _ int, _ string) (multica.RunPage, error) {
+func (s *slowAPI) AgentTasks(ctx context.Context, _, _, _ string, _ int, _ string, _ bool) (multica.RunPage, error) {
 	if s.runs != nil {
 		return multica.RunPage{Runs: s.runs}, nil
 	}

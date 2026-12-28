@@ -3,7 +3,7 @@
 // Contract test of the reads of uso_personas (LABSMW-239) against a real
 // Multica: a comment sets updated_at of its issue, the authors of the
 // comments, the creator facet, the order by creation, and the attribution of
-// the runs of an autopilot and of a wakeup.
+// the runs of an autopilot and of a wakeup, and the runs of an archived agent.
 // Run it with test/contract/run.sh.
 package multica_test
 
@@ -141,6 +141,49 @@ func TestContractUsage(t *testing.T) {
 			t.Fatalf("attribution: %+v %+v", at, at.Evidence)
 		}
 	})
+
+	// The end of the sub-issues wakes the agent of the issue: Multica names the
+	// person who created the issue as if they had started the run.
+	t.Run("a run of a wakeup of the system", func(t *testing.T) {
+		parent, err := c.CreateIssue(ctx, u.pat, u.ws, multica.NewIssue{Title: "Uso padre", Status: "in_progress", AssigneeType: "agent", AssigneeID: u.agent})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lastRun(t, c, u, 3)
+		// A run that waits to start takes the wakeup: this one ends first.
+		page, err := c.AgentTasks(ctx, u.pat, u.ws, u.agent, 1, "", true)
+		if err != nil || len(page.Runs) != 1 {
+			t.Fatalf("runs: %+v %v", page, err)
+		}
+		raw(t, base, http.MethodPost, "/api/issues/"+parent.ID+"/tasks/"+page.Runs[0].ID+"/cancel", u.pat, u.ws, map[string]any{}, nil)
+		var child struct {
+			ID string `json:"id"`
+		}
+		raw(t, base, http.MethodPost, "/api/issues", u.pat, u.ws, map[string]any{"title": "Uso hijo", "status": "todo", "parent_issue_id": parent.ID}, &child)
+		raw(t, base, http.MethodPut, "/api/issues/"+child.ID, u.pat, u.ws, map[string]any{"status": "done"}, nil)
+		at := lastRun(t, c, u, 4)
+		if at.Source != "direct_human" || at.Evidence == nil || at.Evidence.Kind != "issue_wakeup" {
+			t.Fatalf("attribution: %+v %+v", at, at.Evidence)
+		}
+	})
+
+	// The last one: it archives the agent.
+	t.Run("an archived agent", func(t *testing.T) {
+		raw(t, base, http.MethodPost, "/api/agents/"+u.agent+"/archive", u.pat, u.ws, map[string]any{}, nil)
+		has := func(list []multica.Agent, err error) bool {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return slices.ContainsFunc(list, func(a multica.Agent) bool { return a.ID == u.agent })
+		}
+		if has(c.Agents(ctx, u.pat, u.ws)) || !has(c.AllAgents(ctx, u.pat, u.ws)) {
+			t.Fatal("the archived agent is only in the list of all the agents")
+		}
+		if page, err := c.AgentTasks(ctx, u.pat, u.ws, u.agent, 10, "", true); err != nil || len(page.Runs) != 4 {
+			t.Fatalf("runs of the archived agent: %+v %v", page, err)
+		}
+	})
 }
 
 // lastRun waits for the agent of u to have n runs, and returns the attribution
@@ -148,7 +191,7 @@ func TestContractUsage(t *testing.T) {
 func lastRun(t *testing.T, c *multica.Client, u contractUser, n int) multica.Attribution {
 	t.Helper()
 	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(300 * time.Millisecond) {
-		page, err := c.AgentTasks(context.Background(), u.pat, u.ws, u.agent, 10, "")
+		page, err := c.AgentTasks(context.Background(), u.pat, u.ws, u.agent, 10, "", true)
 		if err != nil {
 			t.Fatal(err)
 		}

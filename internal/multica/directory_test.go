@@ -68,7 +68,7 @@ func TestPeopleHaveNoEmail(t *testing.T) {
 	if err != nil || me != (multica.User{ID: "u-1", Name: "ana.perez", Email: "ana.perez@example.com"}) {
 		t.Fatalf("me: %+v %v", me, err)
 	}
-	page, err := c.AgentTasks(ctx, "mul_x", "ws-1", "a-1", 1, "")
+	page, err := c.AgentTasks(ctx, "mul_x", "ws-1", "a-1", 1, "", true)
 	if err != nil || len(page.Runs) != 1 {
 		t.Fatalf("runs: %+v %v", page, err)
 	}

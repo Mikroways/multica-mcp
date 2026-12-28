@@ -215,6 +215,9 @@ func TestRunOrigins(t *testing.T) {
 		{"trigger_owner", "issue_assignment", "autopilot"}, {"trigger_owner", "", "autopilot"},
 		// A wakeup of an issue is not an autopilot (LABSMW-239).
 		{"trigger_owner", "issue_wakeup", "sin_atribuir"},
+		// A wakeup of the system has the source of its issue.
+		{"direct_human", "issue_wakeup", "sin_atribuir"}, {"rule_owner", "issue_wakeup", "sin_atribuir"},
+		{"delegation", "issue_wakeup", "delegacion"},
 		{"owner_fallback", "", "sin_atribuir"}, {"backfill", "", "sin_atribuir"},
 		{"unattributed", "", "sin_atribuir"}, {"", "", "sin_atribuir"}, {"something_new", "", "sin_atribuir"},
 	}
@@ -425,7 +428,7 @@ type runsStub struct {
 	read func(agent string, from int) []multica.Run
 }
 
-func (s *runsStub) AgentTasks(_ context.Context, _, _, agent string, limit int, before string) (multica.RunPage, error) {
+func (s *runsStub) AgentTasks(_ context.Context, _, _, agent string, limit int, before string, _ bool) (multica.RunPage, error) {
 	from := 0
 	if n, err := strconv.Atoi(before); err == nil {
 		from = n

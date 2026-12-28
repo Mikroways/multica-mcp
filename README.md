@@ -723,16 +723,16 @@ Resumen (`resumen`), igual en todas las páginas:
 - `fallos` y `tasa_fallos` (`fallos / terminadas`, de 0 a 1, con 4 decimales).
 - `por_origen`: cantidad por origen.
 
-Origen (`origen`), desde `attribution.source` de Multica. Un wakeup se reconoce por `attribution.evidence.kind` (`issue_wakeup`):
+Origen (`origen`), desde `attribution.source` de Multica. Un wakeup se reconoce por `attribution.evidence.kind` (`issue_wakeup`). Una `delegation` es siempre `delegacion`, también si la arrancó un wakeup:
 
 | `origen` | `attribution.source` |
 |---|---|
-| `persona` | `direct_human`, `comment_source` |
+| `persona` | `direct_human` y `comment_source` (si no es un wakeup) |
 | `delegacion` | `delegation` |
-| `autopilot` | `trigger_owner` (si no es un wakeup), `rule_owner` |
-| `sin_atribuir` | `trigger_owner` de un wakeup de un issue, `owner_fallback`, `backfill`, `unattributed`, un valor nuevo o ninguno |
+| `autopilot` | `trigger_owner` y `rule_owner` (si no es un wakeup) |
+| `sin_atribuir` | un wakeup de un issue, `owner_fallback`, `backfill`, `unattributed`, un valor nuevo o ninguno |
 
-`originada_por` es la persona que originó la ejecución (el `originator` de Multica). En una delegación, es la persona que empezó la cadena. En un autopilot (`trigger_owner`), es la persona que creó el disparador: no arrancó esa ejecución. En un wakeup, es la persona que lo creó, o la persona por la que trabajaba el agente que lo creó. Un autopilot con `rule_owner` no trae `originada_por`.
+`originada_por` es la persona que originó la ejecución (el `originator` de Multica). En una delegación, es la persona que empezó la cadena. En un autopilot (`trigger_owner`), es la persona que creó el disparador: no arrancó esa ejecución. En un wakeup, es la persona que lo creó, o la persona por la que trabajaba el agente que lo creó. En un wakeup del sistema (por ejemplo, al terminar los sub-issues), es quien creó el issue: tampoco arrancó esa ejecución. Un autopilot con `rule_owner` no trae `originada_por`.
 
 Por ejecución: `agente`, `issue` (sólo el identificador) o `chat`, `creada`, `inicio`, `fin`, `duracion_segundos`, `estado` (`ok`, `fallo`, `cancelado`, `en_curso` o `pendiente`), los tokens (`tokens_entrada`, `tokens_salida`, `tokens_cache_lectura` y `tokens_cache_escritura`), `origen` y `originada_por`. Un campo de tokens que falta vale 0. En el texto, los tokens son la suma de los 4.
 
@@ -815,18 +815,18 @@ Qué cuenta:
 |---|---|---|
 | `issues_creados` | Issues creados en el rango. | `POST /api/issues/table/facets`, por creador. Una lectura. |
 | `comentarios` | Comentarios escritos en el rango. No cuenta los borrados. | `GET /api/issues/{id}/comments` de cada issue actualizado desde `desde`. |
-| `ejecuciones` | Ejecuciones creadas en el rango. | Lo mismo que [`historial_ejecuciones`](#historial_ejecuciones). |
+| `ejecuciones` | Ejecuciones creadas en el rango. | Las mismas lecturas que [`historial_ejecuciones`](#historial_ejecuciones), también de los agentes archivados. |
 
 Dónde va cada cosa:
 
 - `personas`: una persona está en la lista si hizo al menos una de las 3 cosas. `total_personas` es la cantidad de personas distintas. Van de mayor a menor actividad.
-- Una ejecución cuenta para una persona sólo si el origen es `persona` o `delegacion` y Multica dice quién la originó.
+- Una ejecución cuenta para una persona sólo si el origen es `persona` o `delegacion`, Multica dice quién la originó, y la cadena no empezó en un autopilot ni en un wakeup (ver [Cadenas de ejecuciones](#cadenas-de-ejecuciones)).
 - `agentes`: el total de issues y comentarios de todos los agentes.
-- `autopilots`: el total de ejecuciones que arrancó un autopilot. No cuentan para la persona que lo creó.
-- `sin_atribuir`: el total de ejecuciones sin una persona ni un autopilot que las originó. Incluye los wakeups de issues, las ejecuciones restringidas y las delegaciones en las que Multica no dice quién las originó.
+- `autopilots`: el total de ejecuciones que arrancó un autopilot, y las que salieron de ellas. No cuentan para la persona que lo creó.
+- `sin_atribuir`: el total de ejecuciones sin una persona ni un autopilot que las originó. Incluye los wakeups de issues y las ejecuciones que salieron de ellos, las ejecuciones sobre proyectos privados que no ves y las delegaciones en las que Multica no dice quién las originó.
 - Los comentarios del sistema y de los plugins no cuentan.
 
-Datos que la respuesta nunca trae: emails, títulos, descripciones, comentarios, e identificadores de issues o de ejecuciones.
+Datos que la respuesta nunca trae: emails, títulos, descripciones, textos de comentarios, e identificadores de issues o de ejecuciones.
 
 Ejemplo: "¿Quiénes usaron Multica la semana pasada?". Texto de la respuesta:
 
@@ -861,22 +861,44 @@ Resultado estructurado (una persona):
 
 El texto muestra hasta 20 personas y dice cuántas faltan. El resultado estructurado trae todas: no hay `cursor`.
 
-Si 2 personas tienen el mismo nombre, el texto agrega los primeros 8 caracteres del id. Una persona que ya no es miembro del workspace puede salir como "una persona (id …)": Multica da su nombre sólo en las ejecuciones.
+Si 2 personas tienen el mismo nombre, el texto agrega los primeros 8 caracteres del id. Una persona que ya no es miembro del workspace puede salir como "una persona (id …)". Su nombre sale sólo si originó una ejecución en el rango.
 
 Resultado parcial: con demasiados datos, la respuesta trae `parcial: true`, el texto dice "Al menos N personas" y explica el motivo. Si no encontró ninguna, dice "En lo que leí, ninguna persona usó Multica". `faltan` dice qué no se contó completo:
 
 - `comentarios`: hay más de 500 issues para leer, o un issue tiene demasiados comentarios (más de 2000, o una respuesta de más de 1 MB). `issues_leidos` dice cuántos issues leyó. Lee primero los issues creados más recientemente: con más de 500, quedan afuera los más viejos.
-- `ejecuciones`: un agente tiene más de 2000 ejecuciones en el rango.
+- `ejecuciones`, por uno de estos motivos:
+  - Un agente tiene más de 2000 ejecuciones en el rango.
+  - Hay más de 20.000 ejecuciones delegadas, de autopilots o de wakeups. El MCP las guarda en memoria para seguir las cadenas. No cuenta las que pasan ese número.
+  - La lista de agentes con los archivados pasa 1 MB. El MCP lee sólo los agentes activos.
 
 Límites:
 
-- Un rango viejo lee más issues que uno reciente: el MCP lee los issues actualizados desde `desde` hasta ahora. Un issue comentado en el rango puede tener una actualización posterior.
-- La visibilidad es la tuya. Un owner o admin ve todos los agentes; otro miembro no ve los agentes privados de otras personas. Los proyectos privados que no ves no cuentan. La respuesta no avisa de lo que no ves.
-- No cuenta las ejecuciones de agentes archivados ni de agentes internos de Multica (por ejemplo, el que ayuda a crear agentes). Tampoco los issues o comentarios borrados.
+- Un rango viejo lee más issues que uno reciente. El MCP lee los issues actualizados desde `desde` hasta ahora, porque un issue comentado en el rango puede tener una actualización posterior. Los issues creados después de `hasta` también se leen, y no cuentan para el tope de 500.
+- La visibilidad es la tuya. Un owner o admin ve todos los agentes; otro miembro no ve los agentes privados de otras personas. Los issues y los comentarios de los proyectos privados que no ves no cuentan. Las ejecuciones sobre esos proyectos cuentan en `sin_atribuir`: Multica no dice quién las originó. La respuesta no avisa de lo que no ves.
+- Un invitado no ve ejecuciones: esos totales le salen en 0.
+- Las ejecuciones de un chat privado cuentan para quien lo escribió. Las ve cualquier miembro que pueda ver ese agente. La respuesta no dice que son de un chat.
+- No cuenta las ejecuciones de agentes internos de Multica (por ejemplo, el que ayuda a crear agentes). Tampoco los issues o comentarios borrados.
 - No separa las cuentas de servicio: Multica no las marca.
-- Una ejecución delegada cuenta para la persona que empezó la cadena. Si la cadena empezó en un autopilot, Multica puede poner ahí a quien creó el disparador. Esa persona cuenta aunque no haya hecho nada en el rango.
+- Si el MCP no leyó el inicio de una cadena, sus ejecuciones cuentan para la persona que dice Multica. Esa persona puede no haber hecho nada en el rango (ver [Cadenas de ejecuciones](#cadenas-de-ejecuciones)).
 
 Después de 60 segundos, la respuesta es un error (ver [Lecturas largas simultáneas](#lecturas-largas-simultáneas)).
+
+#### Cadenas de ejecuciones
+
+Un agente puede causar la ejecución de otro agente. Multica copia en la ejecución nueva la persona de la anterior. Lo hace también si la primera la arrancó un autopilot o un wakeup. En ese caso, la persona sólo creó el autopilot, el wakeup o el issue.
+
+Por eso `uso_personas` busca el inicio de la cadena. Sigue `attribution.delegated_from_task_id` en las ejecuciones `delegation` y `comment_source`:
+
+| La cadena empezó en | Sus ejecuciones cuentan en |
+|---|---|
+| Una persona | La persona. |
+| Un autopilot | `autopilots`. |
+| Un wakeup de un issue | `sin_atribuir`. |
+| Un inicio que el MCP no leyó | La persona que dice Multica. Sin persona, `sin_atribuir`. |
+
+- Un wakeup empieza una cadena nueva, también si lo creó un agente o si la ejecución es una `delegation`.
+- El MCP no hace lecturas nuevas para buscar el inicio. No lo encuentra si es anterior a `desde`, si es de un agente o de un proyecto que no ves, o si está a más de 100 ejecuciones de distancia.
+- `historial_ejecuciones` no busca el inicio: muestra esas ejecuciones con el origen que dice Multica (`delegacion` o `persona`).
 
 ### Lecturas largas simultáneas
 
@@ -885,7 +907,7 @@ Después de 60 segundos, la respuesta es un error (ver [Lecturas largas simultá
 - 2 a la vez por usuario, sumando las 3 herramientas.
 - 8 a la vez en total, por pod.
 
-Si no hay lugar, la respuesta es un error que dice "Probá de nuevo en un minuto.". La llamada no espera en cola y no lee los issues ni las ejecuciones. El lugar queda libre cuando la otra llamada termina, falla o se cancela.
+Si no hay lugar, la respuesta es un error que dice "Probá de nuevo en un minuto.". La llamada no espera en cola y no lee los issues, los comentarios ni las ejecuciones. El lugar queda libre cuando la otra llamada termina, falla o se cancela.
 
 Cerrar la app puede no cancelar la llamada: el MCP sigue leyendo. Por eso cada llamada tiene un máximo de 60 segundos desde que toma el lugar. Al vencer, el lugar queda libre y la respuesta es un error, sin datos parciales:
 

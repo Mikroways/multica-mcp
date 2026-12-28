@@ -3,6 +3,7 @@ package tools
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -25,7 +26,9 @@ import (
 //     the tool reads the comments of the issues updated since the start of
 //     the range. There is no end in that filter: an issue with a comment in
 //     the range can have a later update.
-//   - Runs: scanRuns, as historial_ejecuciones.
+//   - Runs: scanRuns, as historial_ejecuciones, but also of the archived
+//     agents. A run that copied its originator from another run counts for who
+//     started the chain (see chainRun).
 const (
 	// maxUsageIssues is the most issues whose comments one call reads.
 	maxUsageIssues = 500
@@ -37,6 +40,12 @@ const (
 	// time. More readers are faster, but 8 long reads at a time have to fit in
 	// the memory of the container, and a response can have 1 MB.
 	commentReaders = 2
+	// maxChain is the most runs that the tool follows to the start of a chain.
+	// It also ends a cycle.
+	maxChain = 100
+	// maxChainRuns is the most runs that one call keeps in the memory to
+	// follow the chains.
+	maxChainRuns = 20_000
 )
 
 // UsageInput is the input of uso_personas.
@@ -85,8 +94,8 @@ type UsageOutput struct {
 	Total       int         `json:"total_personas" jsonschema:"Personas distintas que crearon issues, comentaron u originaron ejecuciones."`
 	People      []PersonUse `json:"personas" jsonschema:"Todas las personas, de mayor a menor actividad."`
 	Agents      AgentsUse   `json:"agentes" jsonschema:"Lo que hicieron los agentes, en total."`
-	Autopilots  RunsUse     `json:"autopilots" jsonschema:"Ejecuciones que arrancó un autopilot."`
-	None        RunsUse     `json:"sin_atribuir" jsonschema:"Ejecuciones sin una persona ni un autopilot que las originó."`
+	Autopilots  RunsUse     `json:"autopilots" jsonschema:"Ejecuciones que arrancó un autopilot, y las que salieron de ellas."`
+	None        RunsUse     `json:"sin_atribuir" jsonschema:"Ejecuciones sin una persona ni un autopilot que las originó, por ejemplo las de un wakeup."`
 }
 
 func registerUsage(s *mcp.Server, h *handlers) {
@@ -103,11 +112,40 @@ func registerUsage(s *mcp.Server, h *handlers) {
 
 // usage counts what people, agents and autopilots did.
 type usage struct {
-	people     map[string]*PersonUse // by user ID
+	people     map[string]*PersonUse // by user ID; one without activity is not in the answer
 	agents     AgentsUse
 	autopilots int
 	none       int
+	chains     map[runKey]chainRun
+	full       bool // there were more than maxChainRuns: some runs are not counted
 }
+
+// runKey is the start of the SHA-256 of a run ID. There can be tens of
+// thousands of runs in the memory: the key has no pointer and half of the size
+// of the text.
+type runKey [16]byte
+
+func keyOfRun(id string) runKey {
+	sum := sha256.Sum256([]byte(id))
+	return runKey(sum[:16])
+}
+
+// chainRun is a run that can be a part of a chain. Multica copies the
+// originator of a run to the runs that it causes (attribution.go:241-275), also
+// when an autopilot or a wakeup started the first one: that person did nothing.
+// A run that is not here (a person started it, or the tool did not read it)
+// leaves the runs of the chain to their originator.
+type chainRun struct {
+	start  byte       // startLink, startAutopilot or startWakeup
+	parent runKey     // for startLink
+	person *PersonUse // for startLink: the originator, or nil
+}
+
+const (
+	startLink byte = iota // the start is the one of the parent
+	startAutopilot
+	startWakeup
+)
 
 // person returns the counts of a person. name is for a person who is not a
 // member any more, or "".
@@ -147,20 +185,64 @@ func (u *usage) addComment(c multica.CommentAuthor) {
 }
 
 // addRun counts a run. It is of a person only with the origin persona or
-// delegacion and an originator: Multica names no originator for a chain that
-// an autopilot rule started, and the accountable person did not use Multica.
+// delegacion and an originator: the accountable person did not use Multica.
+// A run that can be a part of a chain waits for endRuns: its parent can come
+// later.
 func (u *usage) addRun(r multica.Run) {
-	switch runOrigin(r.Attribution) {
-	case OriginPerson, OriginDelegation:
-		if o := r.Attribution.Originator; o != nil && o.ID != "" {
-			u.person(o.ID, o.Name).Runs++
-			return
-		}
-	case OriginAutopilot:
-		u.autopilots++
+	a := r.Attribution
+	origin := runOrigin(a)
+	var person *PersonUse
+	if (origin == OriginPerson || origin == OriginDelegation) && a.Originator != nil && a.Originator.ID != "" {
+		person = u.person(a.Originator.ID, a.Originator.Name)
+	}
+	var c chainRun
+	switch {
+	case byWakeup(a): // also a delegation: the wakeup started this run
+		c.start = startWakeup
+	case origin == OriginAutopilot:
+		c.start = startAutopilot
+	case a != nil && a.DelegatedFrom != "" && (a.Source == "delegation" || a.Source == "comment_source"):
+		c.parent, c.person = keyOfRun(a.DelegatedFrom), person
+	default:
+		u.countRun(person)
 		return
 	}
-	u.none++
+	if len(u.chains) == maxChainRuns {
+		u.full = true
+		return
+	}
+	u.chains[keyOfRun(r.ID)] = c
+}
+
+// countRun counts a run of a person, or of nobody (nil).
+func (u *usage) countRun(p *PersonUse) {
+	if p == nil {
+		u.none++
+		return
+	}
+	p.Runs++
+}
+
+// endRuns counts the runs of the chains, each one for the start of its chain.
+func (u *usage) endRuns() {
+	for _, r := range u.chains {
+		first := r
+		for range maxChain {
+			next, ok := u.chains[first.parent]
+			if first.start != startLink || !ok {
+				break
+			}
+			first = next
+		}
+		switch first.start {
+		case startAutopilot:
+			u.autopilots++
+		case startWakeup:
+			u.none++
+		default:
+			u.countRun(r.person)
+		}
+	}
 }
 
 // list returns the people with their names, the most active first. The name
@@ -173,6 +255,9 @@ func (u *usage) list(members []multica.Member) []PersonUse {
 	}
 	out := make([]PersonUse, 0, len(u.people))
 	for _, p := range u.people {
+		if p.total() == 0 {
+			continue // only the originator of runs of an autopilot or a wakeup
+		}
 		p.ID, p.Name = oneLine(p.ID), oneLine(p.Name)
 		out = append(out, *p)
 	}
@@ -291,7 +376,7 @@ func (h *handlers) peopleUse(ctx context.Context, req *mcp.CallToolRequest, in U
 		}
 		var got UsageOutput
 		res, err := h.longRead(ctx, c, errUsageTime, func(ctx context.Context) (*mcp.CallToolResult, error) {
-			u := usage{people: map[string]*PersonUse{}}
+			u := usage{people: map[string]*PersonUse{}, chains: map[runKey]chainRun{}}
 			facets, err := c.api.IssueTableFacets(ctx, c.pat, c.ws.ID,
 				multica.TableQuery{DateField: "created_at", Start: from, End: to}, "creator")
 			if err != nil {
@@ -308,17 +393,23 @@ func (h *handlers) peopleUse(ctx context.Context, req *mcp.CallToolRequest, in U
 				return nil, err
 			}
 
-			if err := c.loadAgents(ctx); err != nil {
-				return nil, err
+			agents, err := c.api.AllAgents(ctx, c.pat, c.ws.ID)
+			noArchived := errors.Is(err, multica.ErrTooLarge)
+			if noArchived { // Multica sends the instructions of each agent
+				agents, err = c.api.Agents(ctx, c.pat, c.ws.ID)
 			}
-			agentIDs := make([]string, 0, len(c.agents))
-			for _, a := range c.agents {
-				agentIDs = append(agentIDs, a.ID)
-			}
-			moreRuns, err := scanRuns(ctx, c, agentIDs, from, to, u.addRun)
 			if err != nil {
 				return nil, err
 			}
+			agentIDs := make([]string, 0, len(agents))
+			for _, a := range agents {
+				agentIDs = append(agentIDs, a.ID)
+			}
+			moreRuns, err := scanRuns(ctx, c, agentIDs, from, to, false, u.addRun)
+			if err != nil {
+				return nil, err
+			}
+			u.endRuns()
 
 			// Without the names the tool fails: the answer has to say who.
 			if err := c.loadMembers(ctx); err != nil {
@@ -337,8 +428,16 @@ func (h *handlers) peopleUse(ctx context.Context, req *mcp.CallToolRequest, in U
 			if len(why) > 0 {
 				got.Missing = append(got.Missing, missingComments)
 			}
-			if moreRuns {
+			switch {
+			case u.full:
+				why = append(why, "hay demasiadas ejecuciones")
+			case moreRuns:
 				why = append(why, "un agente tiene demasiadas ejecuciones")
+			}
+			if noArchived {
+				why = append(why, noArchivedRuns)
+			}
+			if moreRuns || u.full || noArchived {
 				got.Missing = append(got.Missing, missingRuns)
 			}
 			got.Partial = len(why) > 0
@@ -367,6 +466,9 @@ func count(n int, one, many string) string {
 func issuesCreated(n int) string { return count(n, "issue creado", "issues creados") }
 func commentsMade(n int) string  { return count(n, "comentario", "comentarios") }
 func runsMade(n int) string      { return count(n, "ejecución", "ejecuciones") }
+
+// noArchivedRuns is a reason of a partial result.
+const noArchivedRuns = "no pude leer las ejecuciones de los agentes archivados"
 
 // usageText is the text of uso_personas. why are the reasons of a partial
 // result.
@@ -397,7 +499,10 @@ func usageText(c *call, out UsageOutput, from, to time.Time, why []string) strin
 	fmt.Fprintf(&b, ".\nAgentes: %s y %s. Autopilots: %s. Sin atribuir: %s.", issuesCreated(out.Agents.Issues),
 		commentsMade(out.Agents.Comments), runsMade(out.Autopilots.Runs), runsMade(out.None.Runs))
 	if len(why) > 0 {
-		b.WriteString("\nResultado parcial: " + strings.Join(why, "; ") + ". Pedí un rango más corto o más reciente.")
+		b.WriteString("\nResultado parcial: " + strings.Join(why, "; ") + ".")
+		if len(why) > 1 || why[0] != noArchivedRuns { // the range does not change that one
+			b.WriteString(" Pedí un rango más corto o más reciente.")
+		}
 	}
 
 	// Names of Multica go after the fixed line.

@@ -125,6 +125,171 @@ Workspace: Acme.
 		t.Errorf("output\n got %v\nwant %v", st, w)
 	}
 	noSecrets(t, text, st)
+	// The answer has no tokens: the tool does not ask for them.
+	if n := e.fake.Calls(multicatest.RunsWithTokens); n != 0 {
+		t.Errorf("%d reads of runs with tokens", n)
+	}
+	if e.tool(t, "historial_ejecuciones", week); e.fake.Calls(multicatest.RunsWithTokens) == 0 {
+		t.Error("historial_ejecuciones does not ask for the tokens")
+	}
+}
+
+// from makes an attribution one that a run copied from its parent.
+func from(parent string, attr map[string]any) map[string]any {
+	attr["delegated_from_task_id"] = parent
+	return attr
+}
+
+func wakeup(attr map[string]any) map[string]any {
+	attr["evidence"] = map[string]any{"kind": "issue_wakeup", "ref_id": "w-1"}
+	return attr
+}
+
+// A chain of runs copies the originator of its first run. When an autopilot or
+// a wakeup started the chain, the originator only created it: the runs are not
+// of that person, who is not in the answer without other activity.
+func TestPeopleUseFollowsTheChains(t *testing.T) {
+	ana, jose, eva := person("user-ana", "Ana"), person("user-jose", "José"), person("user-eva", "Eva")
+	type item struct {
+		id   string
+		attr map[string]any
+	}
+	auto := item{"auto", attribution("trigger_owner", jose, jose)}
+	wake := item{"wake", wakeup(attribution("trigger_owner", jose, jose))}
+	var long []item // the last ones are too far from the start
+	for i := range 150 {
+		parent := "auto"
+		if i > 0 {
+			parent = fmt.Sprintf("long-%03d", i-1)
+		}
+		long = append(long, item{fmt.Sprintf("long-%03d", i), from(parent, attribution("delegation", eva, eva))})
+	}
+	for name, tc := range map[string]struct {
+		runs              []item
+		autopilots, nones int
+		people            string
+	}{
+		"autopilot": {[]item{auto, {"a", from("auto", attribution("delegation", jose, jose))},
+			{"b", from("a", attribution("comment_source", jose, jose))}}, 3, 0, ""},
+		"autopilot without an originator": {[]item{{"rule", attribution("rule_owner", jose, nil)},
+			{"a", from("rule", attribution("delegation", jose, nil))}}, 2, 0, ""},
+		"wakeup": {[]item{wake, {"a", from("wake", attribution("delegation", jose, jose))}}, 0, 2, ""},
+		// A wakeup of the system: the person created the issue.
+		"wakeup of the system": {[]item{{"sys", wakeup(attribution("direct_human", jose, jose))},
+			{"a", from("sys", attribution("comment_source", jose, jose))}}, 0, 2, ""},
+		// The same, for an issue that an agent created.
+		"wakeup of a delegated issue": {[]item{{"p", attribution("direct_human", ana, ana)},
+			{"sys", wakeup(from("p", attribution("delegation", ana, ana)))},
+			{"a", from("sys", attribution("delegation", ana, ana))}}, 0, 2, "Ana 1"},
+		// An agent created the wakeup: the chain starts again there.
+		"wakeup of an agent": {[]item{{"p", attribution("direct_human", ana, ana)},
+			{"w", wakeup(from("p", attribution("trigger_owner", ana, ana)))},
+			{"a", from("w", attribution("delegation", ana, ana))}}, 0, 2, "Ana 1"},
+		"person": {[]item{{"p", attribution("direct_human", ana, ana)}, {"a", from("p", attribution("delegation", ana, ana))},
+			{"b", from("a", attribution("comment_source", ana, ana))}}, 0, 0, "Ana 3"},
+		// A click on "run now" or on "rerun" is a new act of a person.
+		"person after an autopilot": {[]item{auto, {"p", from("auto", attribution("direct_human", ana, ana))}}, 1, 0, "Ana 1"},
+		// The start is not one of the runs that the tool read.
+		"unknown start":                       {[]item{{"a", from("old", attribution("delegation", eva, eva))}}, 0, 0, "Eva 1"},
+		"unknown start without an originator": {[]item{{"a", from("old", attribution("delegation", eva, nil))}}, 0, 1, ""},
+		"restricted start":                    {[]item{{"r", nil}, {"a", from("r", attribution("delegation", eva, eva))}}, 0, 1, "Eva 1"},
+		"cycle": {[]item{{"a", from("b", attribution("delegation", eva, eva))}, {"b", from("a", attribution("delegation", eva, eva))},
+			{"c", from("c", attribution("delegation", eva, eva))}}, 0, 0, "Eva 3"},
+		"very long": {append([]item{auto}, long...), 101, 0, "Eva 50"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newUsageEnv(t)
+			// Out of the week: the tool does not know this start.
+			e.fake.AddRun("ws-1", run("old", "agent-1", "2026-12-06T10:00:00Z", "completed", attribution("trigger_owner", eva, eva)))
+			for i, r := range tc.runs {
+				// The tool reads agent-1 first: a run can come before its parent, and after it.
+				e.fake.AddRun("ws-1", run(r.id, fmt.Sprintf("agent-%d", 1+i%2), "2026-12-08T10:00:00Z", "completed", r.attr))
+			}
+			text, isErr, st := e.tool(t, "uso_personas", week)
+			if isErr {
+				t.Fatal(text)
+			}
+			var people []string
+			for _, p := range st["personas"].([]any) {
+				m := p.(map[string]any)
+				people = append(people, strings.Fields(m["nombre"].(string))[0]+" "+fmt.Sprint(m["ejecuciones"]))
+			}
+			if got := strings.Join(people, ", "); got != tc.people || st["total_personas"] != float64(len(people)) {
+				t.Errorf("people %q, want %q", got, tc.people)
+			}
+			if a, n := st["autopilots"].(map[string]any)["ejecuciones"], st["sin_atribuir"].(map[string]any)["ejecuciones"]; a != float64(tc.autopilots) || n != float64(tc.nones) {
+				t.Errorf("autopilots %v, want %d; sin_atribuir %v, want %d", a, tc.autopilots, n, tc.nones)
+			}
+			if tc.people == "" && strings.Contains(text, "José") {
+				t.Errorf("text %s", text)
+			}
+		})
+	}
+}
+
+// The runs of the chains stay in the memory until the end: there is a limit.
+// The runs after it do not count, and the answer says so.
+func TestPeopleUseWithTooManyChains(t *testing.T) {
+	e := newUsageEnv(t)
+	autopilot := map[string]any{"source": "rule_owner"}
+	for a := range 11 {
+		agent := fmt.Sprintf("agent-many-%02d", a)
+		e.fake.AddAgent("ws-1", agent, agent)
+		for i := range 1900 { // 20,900 runs
+			e.fake.AddRun("ws-1", map[string]any{"id": fmt.Sprintf("%s-%04d", agent, i), "agent_id": agent,
+				"created_at": "2026-12-08T10:00:00Z", "attribution": autopilot})
+		}
+	}
+	text, isErr, st := e.tool(t, "uso_personas", week)
+	if isErr {
+		t.Fatal(text)
+	}
+	contains(t, text, "En lo que leí, ninguna persona usó", "Autopilots: 20000 ejecuciones.",
+		"Resultado parcial: hay demasiadas ejecuciones. Pedí un rango más corto o más reciente.")
+	if st["parcial"] != true || fmt.Sprint(st["faltan"]) != "[ejecuciones]" {
+		t.Errorf("parcial %v, faltan %v", st["parcial"], st["faltan"])
+	}
+}
+
+// The runs of an agent that is archived now count too. If the list with the
+// archived agents is too large, the tool reads the others and says so.
+func TestPeopleUseOfArchivedAgents(t *testing.T) {
+	for _, large := range []bool{false, true} {
+		t.Run(fmt.Sprintf("large %v", large), func(t *testing.T) {
+			e := newUsageEnv(t)
+			e.fake.AddAgent("ws-1", "agent-old", "Viejo")
+			fields := map[string]any{"archived_at": "2026-12-10T00:00:00Z"}
+			if large {
+				fields["instructions"] = strings.Repeat("x", 1<<20)
+			}
+			e.fake.SetAgentJSON("ws-1", "agent-old", fields)
+			eva := person("user-eva", "Eva")
+			e.fake.AddRun("ws-1", run("t-1", "agent-old", "2026-12-08T10:00:00Z", "completed", attribution("direct_human", eva, eva)))
+			e.fake.AddRun("ws-1", run("t-2", "agent-1", "2026-12-08T10:00:00Z", "completed", attribution("direct_human", eva, eva)))
+			text, isErr, st := e.tool(t, "uso_personas", week)
+			if isErr {
+				t.Fatal(text)
+			}
+			if large {
+				contains(t, text, "- Eva: 1 ejecución.", "Resultado parcial: no pude leer las ejecuciones de los agentes archivados.\n")
+				if st["parcial"] != true || fmt.Sprint(st["faltan"]) != "[ejecuciones]" {
+					t.Errorf("output %v", st)
+				}
+				return
+			}
+			contains(t, text, "- Eva: 2 ejecuciones.")
+			if st["parcial"] != nil {
+				t.Errorf("output %v", st)
+			}
+		})
+	}
+	// The other tools do not show it.
+	e := newUsageEnv(t)
+	e.fake.AddAgent("ws-1", "agent-old", "Viejo")
+	e.fake.SetAgentJSON("ws-1", "agent-old", map[string]any{"archived_at": "2026-12-10T00:00:00Z"})
+	if text, _, _ := e.tool(t, "listar_agentes", nil); strings.Contains(text, "Viejo") {
+		t.Errorf("listar_agentes: %s", text)
+	}
 }
 
 // Only names, IDs and numbers: no email, also when the name is one, and no
@@ -137,14 +302,23 @@ func TestPeopleUseShowsNoEmailAndNoContent(t *testing.T) {
 		CreatedAt: utc("2026-12-08T10:00:00Z")})
 	e.fake.AddRun("ws-1", run("t-mail", "agent-1", "2026-12-08T10:00:00Z", "failed",
 		attribution("direct_human", nil, person("user-out", "raul@example.com"))))
+	// A chain, and an archived agent with its configuration.
+	e.fake.AddRun("ws-1", run("t-child", "agent-1", "2026-12-08T10:00:00Z", "failed",
+		from("t-parent", attribution("delegation", nil, person("user-out", "raul@example.com")))))
+	e.fake.AddAgent("ws-1", "agent-old", "Viejo")
+	e.fake.SetAgentJSON("ws-1", "agent-old", sensitiveAgent(map[string]any{"archived_at": "2026-12-10T00:00:00Z",
+		"mcp_config": map[string]any{"token": "SECRET-MCP-OLD"}, "custom_args": []string{"SECRET-ARGS-OLD"}}))
+	e.fake.AddRun("ws-1", run("t-old", "agent-old", "2026-12-08T10:00:00Z", "completed",
+		attribution("direct_human", nil, person("user-out", "raul@example.com"))))
 	text, isErr, st := e.tool(t, "uso_personas", week)
 	if isErr {
 		t.Fatal(text)
 	}
 	noSecrets(t, text, st)
-	contains(t, text, "- eva.gomez: 1 issue creado.", "- raul: 1 ejecución.")
+	contains(t, text, "- eva.gomez: 1 issue creado.", "- raul: 3 ejecuciones.")
 	b, _ := json.Marshal(st)
-	for _, s := range []string{is.ID, is.Identifier, "@", "t-mail", "agent-1", "Ingeniero"} {
+	for _, s := range []string{is.ID, is.Identifier, "@", "t-mail", "t-child", "t-parent", "t-old", "agent-1", "agent-old", "Ingeniero", "Viejo",
+		"SECRET-MCP-OLD", "SECRET-ARGS-OLD"} {
 		if strings.Contains(text, s) || strings.Contains(string(b), s) {
 			t.Errorf("the output has %q:\n%s\n%s", s, text, b)
 		}

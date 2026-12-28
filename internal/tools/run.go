@@ -37,6 +37,7 @@ type API interface {
 	ChildProgress(ctx context.Context, bearer, workspace string) (map[string]multica.Progress, error)
 	Members(ctx context.Context, bearer, workspace string) ([]multica.Member, error)
 	Agents(ctx context.Context, bearer, workspace string) ([]multica.Agent, error)
+	AllAgents(ctx context.Context, bearer, workspace string) ([]multica.Agent, error)
 	Squads(ctx context.Context, bearer, workspace string) ([]multica.Squad, error)
 	Projects(ctx context.Context, bearer, workspace string) ([]multica.Project, error)
 	ProjectPage(ctx context.Context, bearer, workspace string, limit, offset int) (multica.ProjectList, error)
@@ -45,7 +46,7 @@ type API interface {
 	IssueTableFacets(ctx context.Context, bearer, workspace string, q multica.TableQuery, kinds ...string) (multica.Facets, error)
 	IssueStatuses(ctx context.Context, bearer, workspace string) ([]multica.IssueStatus, error)
 	Runtimes(ctx context.Context, bearer, workspace string) ([]multica.Runtime, error)
-	AgentTasks(ctx context.Context, bearer, workspace, agentID string, limit int, before string) (multica.RunPage, error)
+	AgentTasks(ctx context.Context, bearer, workspace, agentID string, limit int, before string, tokens bool) (multica.RunPage, error)
 }
 
 // lastWorkspace keeps the last workspace that each user used.

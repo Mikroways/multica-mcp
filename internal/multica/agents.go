@@ -37,6 +37,8 @@ type Attribution struct {
 	Initiator  *Person   `json:"initiator"`
 	Originator *Person   `json:"originator"`
 	Evidence   *Evidence `json:"evidence"`
+	// DelegatedFrom is the ID of the run whose originator this one copied, or "".
+	DelegatedFrom string `json:"delegated_from_task_id"`
 }
 
 // Evidence is the direct cause of a run. Kind is, for example, comment,
@@ -104,14 +106,17 @@ func (c *Client) Runtimes(ctx context.Context, bearer, workspace string) ([]Runt
 	return out, nil
 }
 
-// AgentTasks returns one page of the runs of an agent, with their token use.
+// AgentTasks returns one page of the runs of an agent. tokens asks for their
+// token use too.
 // limit is 1 to 200. before is "" for the first page, or a cursor of the
 // form "<created_at RFC 3339>|<run ID>": the page has the runs before it.
 // The order is global, so the cursor of one agent also applies to another.
 // A private agent that the user cannot see answers 403 (agent.go:3221).
-func (c *Client) AgentTasks(ctx context.Context, bearer, workspace, agentID string, limit int, before string) (RunPage, error) {
+func (c *Client) AgentTasks(ctx context.Context, bearer, workspace, agentID string, limit int, before string, tokens bool) (RunPage, error) {
 	q := url.Values{}
-	q.Set("include_usage", "true")
+	if tokens {
+		q.Set("include_usage", "true")
+	}
 	q.Set("limit", strconv.Itoa(limit))
 	if before != "" {
 		q.Set("before", before)

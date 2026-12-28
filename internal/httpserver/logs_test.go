@@ -480,6 +480,13 @@ func TestPeopleUseLogsNeverContainPeople(t *testing.T) {
 	fake.AddRun("ws-1", map[string]any{"id": "t-1", "agent_id": "agent-1", "status": "completed",
 		"created_at": now.Add(-time.Hour).Format(time.RFC3339), "attribution": map[string]any{"source": "direct_human",
 			"originator": map[string]any{"id": "user-out", "name": "Raúl", "email": "raul@example.com"}}})
+	// A chain, on an archived agent with its configuration.
+	fake.AddAgent("ws-1", "agent-old", "Viejo")
+	fake.SetAgentJSON("ws-1", "agent-old", map[string]any{"archived_at": "2026-12-10T00:00:00Z",
+		"mcp_config": map[string]any{"token": "SECRET-MCP"}, "custom_args": []string{"SECRET-ARGS"}})
+	fake.AddRun("ws-1", map[string]any{"id": "run-child", "agent_id": "agent-old", "status": "completed",
+		"created_at": now.Add(-time.Hour).Format(time.RFC3339), "attribution": map[string]any{"source": "delegation",
+			"delegated_from_task_id": "run-parent", "originator": map[string]any{"id": "user-out", "name": "Raúl"}}})
 	token := e.signer.Token("user-a", nil)
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(context.Background(),
 		&mcp.StreamableClientTransport{Endpoint: e.public.URL + "/mcp",
@@ -500,11 +507,12 @@ func TestPeopleUseLogsNeverContainPeople(t *testing.T) {
 	callT("confirmar_codigo", map[string]any{"codigo": fake.Code(oauthtest.Email)})
 	pat := fake.PATs()[0]
 	secrets := []string{"Ana Pérez", "Raúl", "raul@example.com", "user-out", multicatest.MemberEmail(user),
-		"SECRET-TITLE", "SECRET-DESCRIPTION", "SECRET-COMMENT", is.ID, "2026-12-01"}
+		"SECRET-TITLE", "SECRET-DESCRIPTION", "SECRET-COMMENT", is.ID, "2026-12-01",
+		"run-child", "run-parent", "agent-old", "Viejo", "SECRET-MCP", "SECRET-ARGS"}
 	body := `{"error":"` + strings.Join(secrets, " ") + " " + pat + `"}`
 
-	if res := callT("uso_personas", map[string]any{}); res.IsError {
-		t.Fatalf("error: %+v", res.Content)
+	if res := callT("uso_personas", map[string]any{}); res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "Raúl: 2 ejecuciones") {
+		t.Fatalf("error: %+v", res.Content[0])
 	}
 	callT("uso_personas", map[string]any{"desde": "2026-12-01"}) // not a valid date
 	wants := []string{`"tool":"uso_personas"`, `"multica_status":403`, `"reason":"other"`}
@@ -512,6 +520,7 @@ func TestPeopleUseLogsNeverContainPeople(t *testing.T) {
 		"POST /api/issues/table/facets":      "/api/issues/table/facets",
 		"POST /api/issues/table/rows":        "/api/issues/table/rows",
 		"GET /api/issues/{id}/comments":      "/api/issues/{id}/comments",
+		"GET /api/agents":                    "/api/agents",
 		"GET /api/agents/{id}/tasks":         "/api/agents/{id}/tasks",
 		"GET /api/workspaces/{wsid}/members": "/api/workspaces/{id}/members",
 	} {
