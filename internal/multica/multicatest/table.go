@@ -72,6 +72,7 @@ func (s *Server) TableQueries() []json.RawMessage {
 func (s *Server) registerTable(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/issues/table/rows", s.wsAuth(s.tableRows))
 	mux.HandleFunc("POST /api/issues/table/facets", s.wsAuth(s.tableFacets))
+	mux.HandleFunc("POST /api/issues/table/groups", s.wsAuth(s.tableGroups))
 	mux.HandleFunc("GET /api/issue-statuses", s.wsAuth(s.issueStatuses))
 }
 
@@ -302,6 +303,65 @@ func (s *Server) tableFacets(w http.ResponseWriter, r *http.Request, d *director
 		total = len(match)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"query_fingerprint": fp, "total": total, "facets": facets})
+}
+
+// tableGroups is the compound group "project" and "status" of Multica
+// v0.14.3 (issue_table_group.go): one group per project with issues (here in
+// the order of the key), with all the statuses, also with a count of 0.
+func (s *Server) tableGroups(w http.ResponseWriter, r *http.Request, d *directory) {
+	var req struct {
+		Query json.RawMessage `json:"query"`
+		Group struct {
+			Kind      string `json:"kind"`
+			Primary   string `json:"primary"`
+			Secondary string `json:"secondary"`
+		} `json:"group"`
+		Page struct {
+			Limit int `json:"limit"`
+		} `json:"page"`
+	}
+	if err := decodeStrict(r, &req); err != nil || req.Page.Limit < 1 || req.Page.Limit > 100 {
+		writeError(w, http.StatusBadRequest, "invalid issue table query")
+		return
+	}
+	if req.Group.Kind != "compound" || req.Group.Primary != "project" || req.Group.Secondary != "status" {
+		writeError(w, http.StatusUnprocessableEntity, "unsupported_group")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tableQueries = append(s.tableQueries, req.Query)
+	match, fp, ok := s.matchLocked(w, d, req.Query)
+	if !ok {
+		return
+	}
+	counts := map[string]map[string]int{}
+	for _, is := range match {
+		if counts[is.ProjectID] == nil {
+			counts[is.ProjectID] = map[string]int{}
+		}
+		counts[is.ProjectID][is.Status]++
+	}
+	groups := []map[string]any{}
+	for id, byStatus := range counts {
+		value, key, count := map[string]any{"kind": "project", "actor": nil}, "project:none", 0
+		if id != "" {
+			key, value["project_id"] = "project:"+id, id
+		}
+		cells := []map[string]any{}
+		for _, st := range slices.Concat(builtInStatuses, d.statuses) {
+			count += byStatus[st.Key]
+			cells = append(cells, map[string]any{"key": "compound:" + key + ":status:" + st.Key, "count": byStatus[st.Key],
+				"value": map[string]any{"kind": "status", "status": st.Key, "actor": nil}})
+		}
+		groups = append(groups, map[string]any{"key": key, "value": value, "count": count, "secondary_groups": cells})
+	}
+	sort.Slice(groups, func(i, j int) bool { return groups[i]["key"].(string) < groups[j]["key"].(string) })
+	var next any
+	if len(groups) > req.Page.Limit {
+		groups, next = groups[:req.Page.Limit], "next"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"query_fingerprint": fp, "total": len(match), "groups": groups, "next_cursor": next})
 }
 
 // statusNameLocked returns the catalog name of a custom status, or the key.

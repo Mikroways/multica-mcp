@@ -120,6 +120,13 @@ func (s *Server) AddUser(email string, workspaces ...Workspace) string {
 	return u.id
 }
 
+// SetUserName changes the name of a user in /api/me.
+func (s *Server) SetUserName(email, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.users[strings.ToLower(email)].name = name
+}
+
 // SetWorkspaces replaces the workspaces of a user.
 func (s *Server) SetWorkspaces(email string, workspaces ...Workspace) {
 	s.mu.Lock()

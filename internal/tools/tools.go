@@ -18,6 +18,9 @@
 // Agents (agents.go, runs.go): listar_agentes and historial_ejecuciones.
 // They read allow-lists of fields: never the instructions, the MCP
 // configuration, the environment or the credentials of an agent or a run.
+//
+// Directory (directory.go): listar_miembros and listar_proyectos. A person has
+// a name and an ID, never an email (multica.PersonName).
 package tools
 
 import (
@@ -151,6 +154,7 @@ func Register(s *mcp.Server, links *linking.Service, opts Options) error {
 	registerSearch(s, h)
 	registerCount(s, h)
 	registerAgents(s, h)
+	registerDirectory(s, h)
 	registerWrite(s, h)
 	return nil
 }

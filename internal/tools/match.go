@@ -16,6 +16,7 @@ type candidate struct {
 	ID   string
 	Name string
 	Kind string // "member", "agent", "squad" or "project"
+	Type string // the kind in words, for a question; "" for a project or a workspace
 }
 
 var (

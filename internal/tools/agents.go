@@ -81,16 +81,9 @@ func (h *handlers) listAgents(ctx context.Context, req *mcp.CallToolRequest, in 
 	var out AgentListOutput
 	res, err := h.run(ctx, req, "listar_agentes", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
 		hash := filterHash("listar_agentes", c.ws.ID)
-		pg := pager{number: 1}
-		if strings.TrimSpace(in.Cursor) != "" {
-			cur, ok := decodeCursor(in.Cursor)
-			switch {
-			case !ok:
-				return nil, badCursor()
-			case cur.Filter != hash || cur.Mode != cursorOffset:
-				return nil, otherCursor()
-			}
-			pg.number = cur.Page
+		pg, err := cursorPager(in.Cursor, hash)
+		if err != nil {
+			return nil, err
 		}
 		// Multica v0.14.3 gives all the agents that the user can see in one
 		// response (agent.go:1244-1373): the server makes the pages.
@@ -114,26 +107,13 @@ func (h *handlers) listAgents(ctx context.Context, req *mcp.CallToolRequest, in 
 		}
 
 		var b strings.Builder
-		switch pg.total {
-		case 0:
-			b.WriteString("No hay agentes que puedas ver.")
-		case 1:
-			b.WriteString("Hay 1 agente.")
-		default:
-			fmt.Fprintf(&b, "Hay %d agentes.", pg.total)
-		}
-		b.WriteString(pg.title())
-		// Names of Multica go after the fixed line.
-		b.WriteString("\n" + untrustedHeader + "\nWorkspace: " + clean(c.ws.Name) + ".")
+		listHeader(&b, c, pg, "No hay agentes que puedas ver.", "agente")
 		lo, hi := pg.bounds()
 		for _, a := range c.agents[lo:hi] {
 			out.Agents = append(out.Agents, agentItem(ctx, c, a, runtimeName, &b))
 		}
 		out.Page = pg.out(hi - lo)
-		if out.Page.HasNext {
-			fmt.Fprintf(&b, "\nHay %d más. Pedí la página %d con el cursor.", pg.rest(hi-lo), pg.number+1)
-			out.Cursor = listCursor{Version: 1, Mode: cursorOffset, Page: pg.number + 1, Filter: hash}.encode()
-		}
+		out.Cursor = pg.next(&b, hi-lo, hash)
 		return plain(b.String()), nil
 	})
 	out.Notice = untrustedHeader

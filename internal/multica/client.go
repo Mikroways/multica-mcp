@@ -58,7 +58,7 @@ type Token struct {
 	ExpiresAt time.Time // zero: no expiration
 }
 
-// User is the response of /api/me.
+// User is the response of /api/me. Name has no email (PersonName).
 type User struct{ ID, Email, Name string }
 
 // Workspace is one element of /api/workspaces.
@@ -118,6 +118,7 @@ type call struct {
 	method, route, path, bearer string
 	workspace                   string // X-Workspace-ID
 	idempotencyKey              string // Idempotency-Key
+	capabilities                string // X-Client-Capabilities
 	// read marks a POST without side effects (a query). GET is always a read.
 	read bool
 	// header is a response header to keep in headerOut after a 2xx.
@@ -206,6 +207,9 @@ func (c *Client) sendOnce(ctx context.Context, cl call, payload []byte, hasBody 
 	}
 	if cl.idempotencyKey != "" {
 		req.Header.Set("Idempotency-Key", cl.idempotencyKey)
+	}
+	if cl.capabilities != "" {
+		req.Header.Set("X-Client-Capabilities", cl.capabilities)
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
@@ -331,14 +335,14 @@ func (c *Client) RenewCurrentToken(ctx context.Context, pat string) (time.Time, 
 func (c *Client) Me(ctx context.Context, bearer string) (User, error) {
 	var out User
 	var raw struct {
-		ID    string `json:"id"`
-		Email string `json:"email"`
-		Name  string `json:"name"`
+		ID    string     `json:"id"`
+		Email string     `json:"email"`
+		Name  PersonName `json:"name"`
 	}
 	if err := c.do(ctx, http.MethodGet, "/api/me", "/api/me", bearer, nil, &raw); err != nil {
 		return out, err
 	}
-	return User{ID: raw.ID, Email: raw.Email, Name: raw.Name}, nil
+	return User{ID: raw.ID, Email: raw.Email, Name: string(raw.Name)}, nil
 }
 
 // ListWorkspaces returns the workspaces of the bearer.

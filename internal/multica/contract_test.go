@@ -140,7 +140,7 @@ func TestContractIssues(t *testing.T) {
 			t.Fatalf("squads: %v", err)
 		}
 		projects, err := c.Projects(ctx, u.pat, u.ws)
-		if err != nil || !slices.Contains(projects, multica.Project{ID: u.project, Title: "Proyecto contrato"}) {
+		if err != nil || !slices.Contains(projects, multica.Project{ID: u.project, Title: "Proyecto contrato", Status: "planned"}) {
 			t.Fatalf("projects: %+v %v", projects, err)
 		}
 	})

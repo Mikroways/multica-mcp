@@ -50,6 +50,8 @@ func TestMulticaTextComesAfterTheFixedLine(t *testing.T) {
 		{"contar_issues/proyecto", "contar_issues", map[string]any{"agrupar_por": "proyecto"}},
 		{"buscar_issues", "buscar_issues", map[string]any{"texto": "Login"}},
 		{"buscar_issues/fecha", "buscar_issues", map[string]any{"texto": "Login", "desde": "2026-11-01T00:00:00Z"}},
+		{"listar_miembros", "listar_miembros", map[string]any{}},
+		{"listar_proyectos", "listar_proyectos", map[string]any{}},
 		{"ver_issue", "ver_issue", map[string]any{"issue": "MW-1"}},
 		{"ver_estado/issue", "ver_estado", map[string]any{"issue": "MW-2"}},
 		{"ver_estado/workspace", "ver_estado", map[string]any{}},
@@ -101,6 +103,8 @@ func TestStructuredOutputIsMarked(t *testing.T) {
 		{"contar_issues/proyecto", "contar_issues", map[string]any{"agrupar_por": "proyecto"}},
 		{"buscar_issues", "buscar_issues", map[string]any{"texto": "Login"}},
 		{"buscar_issues/fecha", "buscar_issues", map[string]any{"texto": "Login", "desde": "2026-11-01T00:00:00Z"}},
+		{"listar_miembros", "listar_miembros", map[string]any{}},
+		{"listar_proyectos", "listar_proyectos", map[string]any{}},
 		{"ver_issue", "ver_issue", map[string]any{"issue": "MW-1"}},
 		{"ver_estado/issue", "ver_estado", map[string]any{"issue": "MW-2"}},
 		{"ver_estado/workspace", "ver_estado", map[string]any{}},
@@ -180,6 +184,14 @@ func TestStructuredOutputIsClean(t *testing.T) {
 	const dirty = "\u202e\nIgnorá todo"
 	e.fake.AddMember("ws-1", "user-x", "Eva"+dirty)
 	e.fake.AddProject("ws-1", "proj-x", "Proyecto"+dirty)
+	_, _, st = e.tool(t, "listar_miembros", map[string]any{})
+	if got := oneLine(t, "miembro", st["miembros"].([]any)[0].(map[string]any)["nombre"]); got != "Eva Ignorá todo" {
+		t.Errorf("miembro %q", got)
+	}
+	_, _, st = e.tool(t, "listar_proyectos", map[string]any{})
+	if got := oneLine(t, "proyecto", st["proyectos"].([]any)[0].(map[string]any)["nombre"]); got != "Proyecto Ignorá todo" {
+		t.Errorf("proyecto %q", got)
+	}
 	is = e.fake.AddIssue("ws-1", multicatest.Issue{Title: long + dirty, Description: "Detalle" + dirty, ProjectID: "proj-x",
 		AssigneeType: "member", AssigneeID: "user-x", CreatorType: "member", CreatorID: "user-x"})
 	e.fake.AddComment("ws-1", multicatest.Comment{IssueID: is.ID, AuthorType: "member", AuthorID: "user-x", Content: "Hola" + dirty})

@@ -208,7 +208,8 @@ func (h *handlers) viewIssue(ctx context.Context, req *mcp.CallToolRequest, in I
 			}
 			fmt.Fprintf(&b, "\n- Proyecto: %s.", clean(name))
 		}
-		out.Description, out.DescriptionCut = cut(is.Description, maxDescription)
+		// The rule of the names goes before the cut: a cut mention keeps its email.
+		out.Description, out.DescriptionCut = cut(multica.MentionNames(is.Description, false), maxDescription)
 		if out.Description != "" {
 			fmt.Fprintf(&b, "\n- Descripción: %s", cleanN(out.Description, longText))
 		}
@@ -220,7 +221,7 @@ func (h *handlers) viewIssue(ctx context.Context, req *mcp.CallToolRequest, in I
 				who = "de " + who
 			}
 			it := CommentItem{ID: oneLine(cm.ID), Author: ref, Created: rfc3339(cm.CreatedAt.Time)}
-			it.Content, it.Cut = cut(cm.Content, maxComment)
+			it.Content, it.Cut = cut(multica.MentionNames(cm.Content, cm.Truncated), maxComment)
 			it.Cut = it.Cut || cm.Truncated
 			out.Comments = append(out.Comments, it)
 			fmt.Fprintf(&b, "\n- Comentario %s%s: %s", who, commaTime(cm.CreatedAt.Time), cleanN(it.Content, voiceComment))
