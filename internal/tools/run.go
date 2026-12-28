@@ -175,13 +175,18 @@ func (h *handlers) run(ctx context.Context, req *mcp.CallToolRequest, tool, wsIn
 func (h *handlers) logError(tool string, id oauth.Identity, err error) {
 	attrs := []any{slog.String("tool", tool), slog.String("sub", id.Subject)}
 	var ae *multica.APIError
+	var lt *longReadTimeout
 	switch {
+	case errors.As(err, &lt):
+		attrs = append(attrs, slog.String("reason", "long_read_time"))
 	case errors.As(err, &ae):
 		attrs = append(attrs, slog.String("multica_method", ae.Method), slog.String("multica_route", ae.Path),
 			slog.Int("multica_status", ae.Status))
 		if ae.Code != "" {
 			attrs = append(attrs, slog.String("multica_code", ae.Code))
 		}
+	case errors.Is(err, errLongReads):
+		attrs = append(attrs, slog.String("reason", "long_read_limit"))
 	case multica.IsUnavailable(err):
 		attrs = append(attrs, slog.String("reason", "multica_unavailable"))
 	default:

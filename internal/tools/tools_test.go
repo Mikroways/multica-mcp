@@ -23,11 +23,17 @@ import (
 )
 
 // bearer adds an Authorization header to every request.
-type bearer struct{ token string }
+type bearer struct {
+	token string
+	base  http.RoundTripper // nil: http.DefaultTransport
+}
 
 func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("Authorization", "Bearer "+b.token)
+	if b.base != nil {
+		return b.base.RoundTrip(r)
+	}
 	return http.DefaultTransport.RoundTrip(r)
 }
 
@@ -52,7 +58,20 @@ func connectEnv(t *testing.T, mutate func(map[string]any),
 func connectWith(t *testing.T, mutate func(map[string]any),
 	elicit func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error), opts tools.Options) (*mcp.ClientSession, *linkingtest.Env) {
 	t.Helper()
-	le := linkingtest.New(t, slog.New(slog.DiscardHandler))
+	st := newSite(t, linkingtest.New(t, slog.New(slog.DiscardHandler)), opts)
+	return st.connect(t, "user-a", mutate, elicit), st.linking
+}
+
+// site is an MCP server behind the real token verifier. Many users can
+// connect to it.
+type site struct {
+	linking *linkingtest.Env
+	signer  *oauthtest.Signer
+	url     string
+}
+
+func newSite(t *testing.T, le *linkingtest.Env, opts tools.Options) *site {
+	t.Helper()
 	if opts.Fallback == tools.FallbackSigned && opts.ConfirmationMAC == nil {
 		mac, err := keyring.NewMAC(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32)))
 		if err != nil {
@@ -75,18 +94,31 @@ func connectWith(t *testing.T, mutate func(map[string]any),
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
 	ts := httptest.NewServer(auth.RequireBearerToken(v.Verify, nil)(h))
 	t.Cleanup(ts.Close)
+	return &site{linking: le, signer: s, url: ts.URL}
+}
 
+// connect returns a client session for the user sub.
+func (s *site) connect(t *testing.T, sub string, mutate func(map[string]any),
+	elicit func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error)) *mcp.ClientSession {
+	t.Helper()
+	return s.connectVia(t, nil, sub, mutate, elicit)
+}
+
+// connectVia is connect over the transport base.
+func (s *site) connectVia(t *testing.T, base http.RoundTripper, sub string, mutate func(map[string]any),
+	elicit func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error)) *mcp.ClientSession {
+	t.Helper()
 	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1"},
 		&mcp.ClientOptions{ElicitationHandler: elicit})
 	cs, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{
-		Endpoint:   ts.URL,
-		HTTPClient: &http.Client{Transport: bearer{s.Token("user-a", mutate)}, Timeout: 10 * time.Second},
+		Endpoint:   s.url,
+		HTTPClient: &http.Client{Transport: bearer{token: s.signer.Token(sub, mutate), base: base}, Timeout: 10 * time.Second},
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cs.Close() })
-	return cs, le
+	return cs
 }
 
 func callTool(t *testing.T, cs *mcp.ClientSession, name string) (string, map[string]any) {

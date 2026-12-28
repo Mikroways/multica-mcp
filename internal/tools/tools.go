@@ -89,6 +89,9 @@ type Options struct {
 	// SearchBudget is the time for the reads of one buscar_issues with a
 	// date. Default: 30 s.
 	SearchBudget time.Duration
+	// LongReadBudget is the time that one long read can keep its place.
+	// Default: 60 s.
+	LongReadBudget time.Duration
 }
 
 // confirmationTTL is the life of a `confirmacion` value.
@@ -105,9 +108,12 @@ func NewServer(version string, links *linking.Service, opts Options) (*mcp.Serve
 
 // Register adds all the tools to s.
 func Register(s *mcp.Server, links *linking.Service, opts Options) error {
-	h := &handlers{links: links, api: opts.API, log: opts.Log, searchBudget: opts.SearchBudget}
+	h := &handlers{links: links, api: opts.API, log: opts.Log, searchBudget: opts.SearchBudget, longReadBudget: opts.LongReadBudget}
 	if h.searchBudget <= 0 {
 		h.searchBudget = defaultSearchBudget
+	}
+	if h.longReadBudget <= 0 {
+		h.longReadBudget = defaultLongReadBudget
 	}
 	if h.api == nil {
 		api, ok := links.Multica().(API)
@@ -166,8 +172,12 @@ type handlers struct {
 	log   *slog.Logger
 	gate  gate
 	last  lastWorkspace
+	// long limits the long reads at a time.
+	long longReads
 	// searchBudget is Options.SearchBudget.
 	searchBudget time.Duration
+	// longReadBudget is Options.LongReadBudget.
+	longReadBudget time.Duration
 }
 
 func text(s string) []mcp.Content { return []mcp.Content{&mcp.TextContent{Text: s}} }

@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -94,40 +95,50 @@ func (h *handlers) searchIssues(ctx context.Context, req *mcp.CallToolRequest, i
 		// Multica v0.14.3 makes the pages (limit, offset) but gives no total:
 		// one more result tells if there is a next page.
 		s := search{dates: dates, filter: multica.SearchFilter{Query: text, IncludeClosed: in.Cerrados, Limit: maxItems + 1, Offset: pg.offset()}}
-		if strings.TrimSpace(in.Proyecto) != "" {
-			p, err := c.resolveProject(ctx, in.Proyecto)
+		read := func(ctx context.Context) (*mcp.CallToolResult, error) {
+			if strings.TrimSpace(in.Proyecto) != "" {
+				p, err := c.resolveProject(ctx, in.Proyecto)
+				if err != nil {
+					return nil, err
+				}
+				s.filter.ProjectID = p.ID
+				s.who = ", del proyecto " + clean(p.Name)
+			}
+			if dates.set() {
+				return h.searchByDate(ctx, c, s, pg, &out)
+			}
+			found, err := c.api.SearchIssues(ctx, c.pat, c.ws.ID, s.filter)
 			if err != nil {
 				return nil, err
 			}
-			s.filter.ProjectID = p.ID
-			s.who = ", del proyecto " + clean(p.Name)
-		}
-		if dates.set() {
-			return h.searchByDate(ctx, c, s, pg, &out)
-		}
-		found, err := c.api.SearchIssues(ctx, c.pat, c.ws.ID, s.filter)
-		if err != nil {
-			return nil, err
-		}
-		if len(found) == 0 {
-			if pg.number > 1 {
-				return plain(searchOutOfRange(pg.number)), nil
+			if len(found) == 0 {
+				if pg.number > 1 {
+					return plain(searchOutOfRange(pg.number)), nil
+				}
+				if in.Cerrados {
+					return plain("No encontré issues para eso."), nil
+				}
+				return plain("No encontré issues abiertos para eso. Pedime buscar también en los cerrados."), nil
 			}
-			if in.Cerrados {
-				return plain("No encontré issues para eso."), nil
-			}
-			return plain("No encontré issues abiertos para eso. Pedime buscar también en los cerrados."), nil
-		}
-		out.HasNext = len(found) > maxItems
-		found = found[:min(len(found), maxItems)]
+			out.HasNext = len(found) > maxItems
+			found = found[:min(len(found), maxItems)]
 
-		var b strings.Builder
-		b.WriteString(searchCount(pg.number, pg.offset()+len(found), len(found), out.HasNext, in.Cerrados))
-		s.items(ctx, c, &b, found, &out)
-		if out.HasNext {
-			fmt.Fprintf(&b, "\nHay más. Pedí la página %d.", pg.number+1)
+			var b strings.Builder
+			b.WriteString(searchCount(pg.number, pg.offset()+len(found), len(found), out.HasNext, in.Cerrados))
+			s.items(ctx, c, &b, found, &out)
+			if out.HasNext {
+				fmt.Fprintf(&b, "\nHay más. Pedí la página %d.", pg.number+1)
+			}
+			return plain(b.String()), nil
 		}
-		return plain(b.String()), nil
+		if !dates.set() {
+			return read(ctx)
+		}
+		res, err := h.longRead(ctx, c, errSearchTime, read)
+		if errors.Is(err, errSearchTime) {
+			out = SearchOutput{} // no part of the data
+		}
+		return res, err
 	})
 	out.Notice = untrustedHeader
 	return res, out, err
