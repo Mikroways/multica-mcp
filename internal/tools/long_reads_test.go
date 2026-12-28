@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +29,8 @@ type slowAPI struct {
 	started chan struct{} // one value per read that started
 	finish  chan error    // ends one read
 	stop    chan struct{} // ends all the reads, at the end of the test
+	// With runs, the runs of an agent do not wait: the reads of their issues do.
+	runs []multica.Run
 }
 
 func (s *slowAPI) wait(ctx context.Context) error {
@@ -48,7 +52,17 @@ func (s *slowAPI) SearchIssues(ctx context.Context, bearer, ws string, f multica
 }
 
 func (s *slowAPI) AgentTasks(ctx context.Context, _, _, _ string, _ int, _ string) (multica.RunPage, error) {
+	if s.runs != nil {
+		return multica.RunPage{Runs: s.runs}, nil
+	}
 	return multica.RunPage{}, s.wait(ctx)
+}
+
+func (s *slowAPI) GetIssue(ctx context.Context, bearer, ws, ref string) (multica.Issue, error) {
+	if s.runs == nil {
+		return s.API.GetIssue(ctx, bearer, ws, ref)
+	}
+	return multica.Issue{}, s.wait(ctx)
 }
 
 // syncBuffer is a log that the test reads while the server writes.
@@ -65,6 +79,7 @@ func (b *syncBuffer) Write(p []byte) (int, error) {
 func (b *syncBuffer) String() string { b.mu.Lock(); defer b.mu.Unlock(); return b.b.String() }
 
 type longEnv struct {
+	site  *site
 	api   *slowAPI
 	users []*env // each one with its own account, in the same workspace
 	log   *syncBuffer
@@ -72,10 +87,17 @@ type longEnv struct {
 
 func newLongEnv(t *testing.T, users int) *longEnv {
 	t.Helper()
+	return newLongEnvWith(t, users, 0)
+}
+
+// newLongEnvWith is newLongEnv with Options.LongReadBudget.
+func newLongEnvWith(t *testing.T, users int, budget time.Duration) *longEnv {
+	t.Helper()
 	le := linkingtest.New(t, slog.New(slog.DiscardHandler), func(c *linking.Config) { c.GlobalPerMinute = users })
 	l := &longEnv{log: &syncBuffer{}, api: &slowAPI{API: le.Service.Multica().(tools.API),
 		started: make(chan struct{}, 100), finish: make(chan error), stop: make(chan struct{})}}
-	s := newSite(t, le, tools.Options{API: l.api, Log: slog.New(slog.NewJSONHandler(l.log, nil))})
+	s := newSite(t, le, tools.Options{API: l.api, LongReadBudget: budget, Log: slog.New(slog.NewJSONHandler(l.log, nil))})
+	l.site = s
 	le.Fake.AddAgent("ws-1", "agent-1", "Ingeniero")
 	for i := range users {
 		email := fmt.Sprintf("user%d@example.com", i)
@@ -226,5 +248,104 @@ func TestLongReadsQuestionGivesThePlaceBack(t *testing.T) {
 				t.Fatalf("%s: %q", tool, text)
 			}
 		}
+	}
+}
+
+const (
+	slowRuns     = "La lectura tardó más de un minuto y la corté. Pedí un rango más corto o un solo agente."
+	slowSearches = "La búsqueda tardó más de un minuto y la corté. Probá con un texto más preciso o con un proyecto."
+)
+
+// A long read that takes too long ends with its own error, not with a part of
+// the data, and gives the place back.
+func TestLongReadsTimeLimit(t *testing.T) {
+	for name, tc := range map[string]struct {
+		call *mcp.CallToolParams
+		runs []multica.Run
+		want string
+	}{
+		"buscar_issues":         {call: slowSearch, want: slowSearches},
+		"historial_ejecuciones": {call: runHistory, want: slowRuns},
+		// The runs are complete, but not the identifiers of their issues.
+		"historial_ejecuciones/issues": {call: runHistory, want: slowRuns, runs: []multica.Run{
+			{ID: "r-1", AgentID: "agent-1", IssueID: "i-1", Status: "completed", CreatedAt: multica.Time{Time: time.Now().Add(-time.Hour)}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newLongEnvWith(t, 1, 300*time.Millisecond)
+			l.api.runs = tc.runs
+			e := l.users[0]
+			for range 3 { // more than the places of the user
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				res, err := e.cs.CallTool(ctx, tc.call)
+				cancel()
+				if err != nil {
+					t.Fatalf("no time limit: %v", err)
+				}
+				if text := res.Content[0].(*mcp.TextContent).Text; !res.IsError || text != tc.want {
+					t.Fatalf("error %v, %q", res.IsError, text)
+				}
+				st, _ := res.StructuredContent.(map[string]any)
+				if st["total"] == 1.0 || list(st, "issues")+list(st, "ejecuciones") > 0 {
+					t.Errorf("the error has a part of the data: %v", st)
+				}
+			}
+			if log := l.log.String(); !strings.Contains(log, `"reason":"long_read_time"`) {
+				t.Errorf("log %s", log)
+			}
+		})
+	}
+}
+
+// cutter is a transport that the test can cut, as when the app closes: no
+// message of the client reaches the server after that.
+type cutter struct {
+	http.Transport
+	mu    sync.Mutex
+	conns []net.Conn
+	off   bool
+}
+
+func newCutter() *cutter {
+	c := &cutter{}
+	c.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if err == nil && c.off {
+			conn.Close()
+			return nil, net.ErrClosed
+		}
+		if err == nil {
+			c.conns = append(c.conns, conn)
+		}
+		return conn, err
+	}
+	return c
+}
+
+func (c *cutter) cut() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.off = true
+	for _, conn := range c.conns {
+		conn.Close()
+	}
+}
+
+// If the client goes away without a cancellation, the read goes on: the time
+// limit gives the place back.
+func TestLongReadsTimeLimitWithoutTheClient(t *testing.T) {
+	for _, p := range []*mcp.CallToolParams{slowSearch, runHistory} {
+		t.Run(p.Name, func(t *testing.T) {
+			l := newLongEnvWith(t, 1, 2*time.Second)
+			c := newCutter()
+			gone := &env{fake: l.users[0].fake, cs: l.site.connectVia(t, c, "user-0",
+				func(c map[string]any) { c["email"] = "user0@example.com" }, nil)}
+			l.start(t, gone, p)
+			l.start(t, gone, p)
+			c.cut()
+			l.refused(t, l.users[0]) // the places are still taken
+			waitForPlace(t, l, l.users[0])
+		})
 	}
 }

@@ -37,6 +37,32 @@ func TestCleanRemovesVariationSelectors(t *testing.T) {
 	}
 }
 
+// The other characters that no program has to show (Hangul fillers, reserved
+// code points) can also carry text that a person does not see.
+func TestCleanRemovesInvisibleCharacters(t *testing.T) {
+	n := 0
+	for _, r16 := range unicode.Other_Default_Ignorable_Code_Point.R16 {
+		for r := rune(r16.Lo); r <= rune(r16.Hi); r += rune(r16.Stride) {
+			n++
+			if got := oneLine("a" + string(r) + "b"); got != "ab" {
+				t.Errorf("%U: %+q", r, got)
+			}
+		}
+	}
+	bad := 0
+	for _, r32 := range unicode.Other_Default_Ignorable_Code_Point.R32 {
+		for r := rune(r32.Lo); r <= rune(r32.Hi); r += rune(r32.Stride) {
+			n++
+			if oneLine("a"+string(r)+"b") != "ab" {
+				bad++
+			}
+		}
+	}
+	if bad > 0 || n < 3600 {
+		t.Errorf("%d of %d characters stay", bad, n)
+	}
+}
+
 // LABSMW-195: "aviso" is the first key of every structured output with text of
 // Multica, so a client that shows the JSON shows the fixed line first.
 func TestAvisoIsTheFirstKey(t *testing.T) {

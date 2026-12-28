@@ -23,11 +23,17 @@ import (
 )
 
 // bearer adds an Authorization header to every request.
-type bearer struct{ token string }
+type bearer struct {
+	token string
+	base  http.RoundTripper // nil: http.DefaultTransport
+}
 
 func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("Authorization", "Bearer "+b.token)
+	if b.base != nil {
+		return b.base.RoundTrip(r)
+	}
 	return http.DefaultTransport.RoundTrip(r)
 }
 
@@ -95,11 +101,18 @@ func newSite(t *testing.T, le *linkingtest.Env, opts tools.Options) *site {
 func (s *site) connect(t *testing.T, sub string, mutate func(map[string]any),
 	elicit func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error)) *mcp.ClientSession {
 	t.Helper()
+	return s.connectVia(t, nil, sub, mutate, elicit)
+}
+
+// connectVia is connect over the transport base.
+func (s *site) connectVia(t *testing.T, base http.RoundTripper, sub string, mutate func(map[string]any),
+	elicit func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error)) *mcp.ClientSession {
+	t.Helper()
 	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1"},
 		&mcp.ClientOptions{ElicitationHandler: elicit})
 	cs, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{
 		Endpoint:   s.url,
-		HTTPClient: &http.Client{Transport: bearer{s.signer.Token(sub, mutate)}, Timeout: 10 * time.Second},
+		HTTPClient: &http.Client{Transport: bearer{token: s.signer.Token(sub, mutate), base: base}, Timeout: 10 * time.Second},
 	}, nil)
 	if err != nil {
 		t.Fatal(err)

@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -297,81 +298,82 @@ func (h *handlers) runHistory(ctx context.Context, req *mcp.CallToolRequest, in 
 		if err != nil {
 			return nil, err
 		}
-		done, err := h.long.start(c.user())
-		if err != nil {
-			return nil, err
-		}
-		defer done()
-		if err := c.loadAgents(ctx); err != nil {
-			return nil, err
-		}
-		var agentIDs []string
-		agent := candidate{}
-		if strings.TrimSpace(in.Agente) != "" {
-			if agent, err = c.resolveAssignee(ctx, in.Agente, "agent"); err != nil {
+		res, err := h.longRead(ctx, c, errRunsTime, func(ctx context.Context) (*mcp.CallToolResult, error) {
+			if err := c.loadAgents(ctx); err != nil {
 				return nil, err
 			}
-			agentIDs = []string{agent.ID}
-		} else {
-			for _, a := range c.agents {
-				agentIDs = append(agentIDs, a.ID)
+			var agentIDs []string
+			agent := candidate{}
+			if strings.TrimSpace(in.Agente) != "" {
+				if agent, err = c.resolveAssignee(ctx, in.Agente, "agent"); err != nil {
+					return nil, err
+				}
+				agentIDs = []string{agent.ID}
+			} else {
+				for _, a := range c.agents {
+					agentIDs = append(agentIDs, a.ID)
+				}
 			}
-		}
-		// The filters as the user sent them: a range without hasta gives the
-		// same hash on every page.
-		hash := filterHash("historial_ejecuciones", c.ws.ID, agent.ID,
-			strings.TrimSpace(in.Desde), strings.TrimSpace(in.Hasta))
-		number, position := 1, ""
-		if cur != nil {
-			if cur.Filter != hash || cur.From != rfc3339Nano(from) || cur.To != rfc3339Nano(to) {
-				return nil, otherCursor()
+			// The filters as the user sent them: a range without hasta gives the
+			// same hash on every page.
+			hash := filterHash("historial_ejecuciones", c.ws.ID, agent.ID,
+				strings.TrimSpace(in.Desde), strings.TrimSpace(in.Hasta))
+			number, position := 1, ""
+			if cur != nil {
+				if cur.Filter != hash || cur.From != rfc3339Nano(from) || cur.To != rfc3339Nano(to) {
+					return nil, otherCursor()
+				}
+				number, position = cur.Page, cur.Multica
 			}
-			number, position = cur.Page, cur.Multica
-		}
 
-		// Every page reads the whole range: the summary and the total are
-		// the same on every page.
-		page := runPage{position: position}
-		var summary RunSummary
-		partial, err := scanRuns(ctx, c, agentIDs, from, to, func(r multica.Run) {
-			summary.add(r)
-			page.add(r)
-		})
-		if err != nil {
-			return nil, err
-		}
-		out = RunsOutput{WorkspaceID: c.ws.ID, Agent: oneLine(agent.Name), From: rfc3339(from), To: rfc3339(to),
-			Partial: partial, Summary: summary, Runs: []RunItem{}}
-		shown := len(page.runs)
-		out.Page = Page{Number: number, Total: summary.Runs, HasNext: page.rest > shown}
+			// Every page reads the whole range: the summary and the total are
+			// the same on every page.
+			page := runPage{position: position}
+			var summary RunSummary
+			partial, err := scanRuns(ctx, c, agentIDs, from, to, func(r multica.Run) {
+				summary.add(r)
+				page.add(r)
+			})
+			if err != nil {
+				return nil, err
+			}
+			out = RunsOutput{WorkspaceID: c.ws.ID, Agent: oneLine(agent.Name), From: rfc3339(from), To: rfc3339(to),
+				Partial: partial, Summary: summary, Runs: []RunItem{}}
+			shown := len(page.runs)
+			out.Page = Page{Number: number, Total: summary.Runs, HasNext: page.rest > shown}
 
-		var b strings.Builder
-		runCount(&b, out.Summary, agent.Name, from, to)
-		if number > 1 {
-			fmt.Fprintf(&b, " Página %d.", number)
-		}
-		if partial {
-			b.WriteString(" Resultado parcial: un agente tiene demasiadas ejecuciones. Pedí un rango más corto.")
-		}
-		if shown == 0 {
+			var b strings.Builder
+			runCount(&b, out.Summary, agent.Name, from, to)
 			if number > 1 {
-				out.Page.HasNext = false
-				return plain(b.String() + "\n" + pager{number: number}.changed()), nil
+				fmt.Fprintf(&b, " Página %d.", number)
+			}
+			if partial {
+				b.WriteString(" Resultado parcial: un agente tiene demasiadas ejecuciones. Pedí un rango más corto.")
+			}
+			if shown == 0 {
+				if number > 1 {
+					out.Page.HasNext = false
+					return plain(b.String() + "\n" + pager{number: number}.changed()), nil
+				}
+				return plain(b.String()), nil
+			}
+			// Names of Multica go after the fixed line.
+			b.WriteString("\n" + untrustedHeader + "\nWorkspace: " + clean(c.ws.Name) + ".")
+			issues := map[string]string{}
+			for _, r := range page.runs {
+				out.Runs = append(out.Runs, runItem(ctx, c, r, issues, &b))
+			}
+			if out.Page.HasNext {
+				fmt.Fprintf(&b, "\nHay %d más. Pedí la página %d con el cursor.", page.rest-shown, number+1)
+				out.Cursor = listCursor{Version: 1, Mode: cursorRuns, Page: number + 1, Filter: hash,
+					Multica: runPosition(page.runs[shown-1]), From: rfc3339Nano(from), To: rfc3339Nano(to)}.encode()
 			}
 			return plain(b.String()), nil
+		})
+		if errors.Is(err, errRunsTime) {
+			out = RunsOutput{} // no part of the data
 		}
-		// Names of Multica go after the fixed line.
-		b.WriteString("\n" + untrustedHeader + "\nWorkspace: " + clean(c.ws.Name) + ".")
-		issues := map[string]string{}
-		for _, r := range page.runs {
-			out.Runs = append(out.Runs, runItem(ctx, c, r, issues, &b))
-		}
-		if out.Page.HasNext {
-			fmt.Fprintf(&b, "\nHay %d más. Pedí la página %d con el cursor.", page.rest-shown, number+1)
-			out.Cursor = listCursor{Version: 1, Mode: cursorRuns, Page: number + 1, Filter: hash,
-				Multica: runPosition(page.runs[shown-1]), From: rfc3339Nano(from), To: rfc3339Nano(to)}.encode()
-		}
-		return plain(b.String()), nil
+		return res, err
 	})
 	out.Notice = untrustedHeader
 	return res, out, err
