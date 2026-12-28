@@ -182,6 +182,8 @@ func (h *handlers) logError(tool string, id oauth.Identity, err error) {
 		if ae.Code != "" {
 			attrs = append(attrs, slog.String("multica_code", ae.Code))
 		}
+	case errors.Is(err, errLongReads):
+		attrs = append(attrs, slog.String("reason", "long_read_limit"))
 	case multica.IsUnavailable(err):
 		attrs = append(attrs, slog.String("reason", "multica_unavailable"))
 	default:

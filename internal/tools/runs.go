@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -72,25 +73,20 @@ const (
 // (created_at, id) < (end, minUUID) is created_at < end.
 const minUUID = "00000000-0000-0000-0000-000000000000"
 
-// runScan is the runs of some agents in a range, the most recent first.
-type runScan struct {
-	runs []multica.Run
-	// partial is true when the scan of an agent stopped at maxRunReads:
-	// older runs of that agent in the range are missing.
-	partial bool
-}
-
-// scanRuns reads the runs of the agents created in [from, to), the most
-// recent first. An agent that the user cannot see (403 or 404) has no runs.
+// scanRuns reads the runs of the agents created in [from, to) and calls add
+// with each one: agent by agent, not in the order of the answer. add must not
+// keep them all: there can be 2000 per agent, and they would fill the memory.
+// An agent that the user cannot see (403 or 404) has no runs.
+// partial is true when the scan of an agent stopped at maxRunReads: older runs
+// of that agent in the range are missing.
 // uso_personas uses it too.
-func scanRuns(ctx context.Context, c *call, agentIDs []string, from, to time.Time) (runScan, error) {
-	var s runScan
+func scanRuns(ctx context.Context, c *call, agentIDs []string, from, to time.Time, add func(multica.Run)) (partial bool, err error) {
 	start := to.UTC().Format(time.RFC3339Nano) + "|" + minUUID
 	for _, id := range agentIDs {
 		before, reads := start, 0
 		for {
 			if reads == maxRunReads {
-				s.partial = true
+				partial = true
 				break
 			}
 			reads++
@@ -99,7 +95,7 @@ func scanRuns(ctx context.Context, c *call, agentIDs []string, from, to time.Tim
 				break
 			}
 			if err != nil {
-				return runScan{}, err
+				return false, err
 			}
 			older := false
 			for _, r := range page.Runs {
@@ -107,7 +103,7 @@ func scanRuns(ctx context.Context, c *call, agentIDs []string, from, to time.Tim
 				case r.CreatedAt.Before(from):
 					older = true
 				case r.CreatedAt.Before(to):
-					s.runs = append(s.runs, r)
+					add(r)
 				}
 			}
 			if older || page.NextCursor == "" || len(page.Runs) == 0 {
@@ -116,8 +112,28 @@ func scanRuns(ctx context.Context, c *call, agentIDs []string, from, to time.Tim
 			before = page.NextCursor
 		}
 	}
-	sort.SliceStable(s.runs, func(i, j int) bool { return runAfter(s.runs[i], s.runs[j]) })
-	return s, nil
+	return partial, nil
+}
+
+// runPage collects one page of runs, the most recent first. It keeps only
+// the runs that the page can show.
+type runPage struct {
+	position string // the last run of the page before, or "" on page 1
+	runs     []multica.Run
+	rest     int // runs after position: the ones of this page and of the next
+}
+
+func (p *runPage) add(r multica.Run) {
+	if p.position != "" && (runPosition(r) == p.position || after(r, p.position)) {
+		return
+	}
+	p.rest++
+	i := sort.Search(len(p.runs), func(i int) bool { return runAfter(r, p.runs[i]) })
+	if i == maxItems {
+		return
+	}
+	p.runs = slices.Insert(p.runs, i, r)
+	p.runs = p.runs[:min(len(p.runs), maxItems)]
 }
 
 // runAfter is the order of Multica: created_at, then ID, the most recent first.
@@ -281,6 +297,11 @@ func (h *handlers) runHistory(ctx context.Context, req *mcp.CallToolRequest, in 
 		if err != nil {
 			return nil, err
 		}
+		done, err := h.long.start(c.user())
+		if err != nil {
+			return nil, err
+		}
+		defer done()
 		if err := c.loadAgents(ctx); err != nil {
 			return nil, err
 		}
@@ -310,26 +331,26 @@ func (h *handlers) runHistory(ctx context.Context, req *mcp.CallToolRequest, in 
 
 		// Every page reads the whole range: the summary and the total are
 		// the same on every page.
-		scan, err := scanRuns(ctx, c, agentIDs, from, to)
+		page := runPage{position: position}
+		var summary RunSummary
+		partial, err := scanRuns(ctx, c, agentIDs, from, to, func(r multica.Run) {
+			summary.add(r)
+			page.add(r)
+		})
 		if err != nil {
 			return nil, err
 		}
 		out = RunsOutput{WorkspaceID: c.ws.ID, Agent: oneLine(agent.Name), From: rfc3339(from), To: rfc3339(to),
-			Partial: scan.partial, Summary: summarize(scan.runs), Runs: []RunItem{}}
-		rest := scan.runs
-		if position != "" {
-			i := sort.Search(len(rest), func(i int) bool { return runPosition(rest[i]) != position && !after(rest[i], position) })
-			rest = rest[i:]
-		}
-		shown := min(len(rest), maxItems)
-		out.Page = Page{Number: number, Total: len(scan.runs), HasNext: len(rest) > shown}
+			Partial: partial, Summary: summary, Runs: []RunItem{}}
+		shown := len(page.runs)
+		out.Page = Page{Number: number, Total: summary.Runs, HasNext: page.rest > shown}
 
 		var b strings.Builder
 		runCount(&b, out.Summary, agent.Name, from, to)
 		if number > 1 {
 			fmt.Fprintf(&b, " Página %d.", number)
 		}
-		if scan.partial {
+		if partial {
 			b.WriteString(" Resultado parcial: un agente tiene demasiadas ejecuciones. Pedí un rango más corto.")
 		}
 		if shown == 0 {
@@ -342,13 +363,13 @@ func (h *handlers) runHistory(ctx context.Context, req *mcp.CallToolRequest, in 
 		// Names of Multica go after the fixed line.
 		b.WriteString("\n" + untrustedHeader + "\nWorkspace: " + clean(c.ws.Name) + ".")
 		issues := map[string]string{}
-		for _, r := range rest[:shown] {
+		for _, r := range page.runs {
 			out.Runs = append(out.Runs, runItem(ctx, c, r, issues, &b))
 		}
 		if out.Page.HasNext {
-			fmt.Fprintf(&b, "\nHay %d más. Pedí la página %d con el cursor.", len(rest)-shown, number+1)
+			fmt.Fprintf(&b, "\nHay %d más. Pedí la página %d con el cursor.", page.rest-shown, number+1)
 			out.Cursor = listCursor{Version: 1, Mode: cursorRuns, Page: number + 1, Filter: hash,
-				Multica: runPosition(rest[shown-1]), From: rfc3339Nano(from), To: rfc3339Nano(to)}.encode()
+				Multica: runPosition(page.runs[shown-1]), From: rfc3339Nano(from), To: rfc3339Nano(to)}.encode()
 		}
 		return plain(b.String()), nil
 	})
@@ -367,24 +388,20 @@ func after(r multica.Run, position string) bool {
 	return runAfter(r, multica.Run{ID: id, CreatedAt: multica.Time{Time: at}})
 }
 
-// summarize counts the runs.
-func summarize(runs []multica.Run) RunSummary {
-	var s RunSummary
-	for _, r := range runs {
-		s.Runs++
-		s.ByOrigin.add(runOrigin(r.Attribution))
-		switch r.Status {
-		case "completed", "cancelled":
-			s.Finished++
-		case "failed":
-			s.Finished++
-			s.Failed++
-		}
+// add counts one run.
+func (s *RunSummary) add(r multica.Run) {
+	s.Runs++
+	s.ByOrigin.add(runOrigin(r.Attribution))
+	switch r.Status {
+	case "completed", "cancelled":
+		s.Finished++
+	case "failed":
+		s.Finished++
+		s.Failed++
 	}
 	if s.Finished > 0 {
 		s.FailureRate = math.Round(float64(s.Failed)/float64(s.Finished)*10000) / 10000
 	}
-	return s
 }
 
 // runCount writes the first sentences: the count, the failures and the origins.

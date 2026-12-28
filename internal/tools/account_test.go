@@ -45,9 +45,15 @@ func mustContain(t *testing.T, text string, isErr, wantErr bool, want string) {
 // linkAccount runs vincular_cuenta and confirmar_codigo.
 func linkAccount(t *testing.T, cs *mcp.ClientSession, fake *multicatest.Server) {
 	t.Helper()
+	linkEmail(t, cs, fake, oauthtest.Email)
+}
+
+// linkEmail is linkAccount for the user of another email.
+func linkEmail(t *testing.T, cs *mcp.ClientSession, fake *multicatest.Server, email string) {
+	t.Helper()
 	text, isErr := call(t, cs, "vincular_cuenta", nil)
 	mustContain(t, text, isErr, false, "Te mandé un código a tu email")
-	text, isErr = call(t, cs, "confirmar_codigo", map[string]any{"codigo": fake.Code(oauthtest.Email)})
+	text, isErr = call(t, cs, "confirmar_codigo", map[string]any{"codigo": fake.Code(email)})
 	mustContain(t, text, isErr, false, "Cuenta vinculada")
 }
 

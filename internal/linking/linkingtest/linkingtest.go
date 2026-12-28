@@ -28,8 +28,9 @@ type Env struct {
 
 func key(b byte) string { return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
 
-// New returns a service that logs to log.
-func New(t *testing.T, log *slog.Logger) *Env {
+// New returns a service that logs to log. Each change edits the default
+// configuration, for example to link many users in one test.
+func New(t *testing.T, log *slog.Logger, changes ...func(*linking.Config)) *Env {
 	t.Helper()
 	fake := multicatest.New(t)
 	st, err := store.Open(context.Background(), store.DriverSQLite, filepath.Join(t.TempDir(), "links.db"), store.Options{})
@@ -42,6 +43,10 @@ func New(t *testing.T, log *slog.Logger) *Env {
 		t.Fatal(err)
 	}
 	mac, _ := keyring.NewMAC(key(2))
-	svc := linking.New(st, kr, mac, multica.New(fake.URL(), nil, "test").WithRetryWait(time.Millisecond), log, linking.DefaultConfig())
+	cfg := linking.DefaultConfig()
+	for _, change := range changes {
+		change(&cfg)
+	}
+	svc := linking.New(st, kr, mac, multica.New(fake.URL(), nil, "test").WithRetryWait(time.Millisecond), log, cfg)
 	return &Env{Fake: fake, Store: st, Service: svc}
 }

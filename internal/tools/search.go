@@ -91,6 +91,13 @@ func (h *handlers) searchIssues(ctx context.Context, req *mcp.CallToolRequest, i
 		if pg.number > maxPage {
 			return plain(searchOutOfRange(pg.number)), nil
 		}
+		if dates.set() {
+			done, err := h.long.start(c.user())
+			if err != nil {
+				return nil, err
+			}
+			defer done()
+		}
 		// Multica v0.14.3 makes the pages (limit, offset) but gives no total:
 		// one more result tells if there is a next page.
 		s := search{dates: dates, filter: multica.SearchFilter{Query: text, IncludeClosed: in.Cerrados, Limit: maxItems + 1, Offset: pg.offset()}}

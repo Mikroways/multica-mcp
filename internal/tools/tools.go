@@ -166,6 +166,8 @@ type handlers struct {
 	log   *slog.Logger
 	gate  gate
 	last  lastWorkspace
+	// long limits the long reads at a time.
+	long longReads
 	// searchBudget is Options.SearchBudget.
 	searchBudget time.Duration
 }

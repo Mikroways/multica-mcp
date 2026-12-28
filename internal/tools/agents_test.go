@@ -1,11 +1,20 @@
 package tools_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Mikroways/multica-mcp/internal/linking/linkingtest"
+	"github.com/Mikroways/multica-mcp/internal/multica"
+	"github.com/Mikroways/multica-mcp/internal/oauth/oauthtest"
+	"github.com/Mikroways/multica-mcp/internal/tools"
 )
 
 // secretValues are values of Multica that a tool must never show: agent
@@ -399,4 +408,65 @@ func TestListAgentsWithoutRuntimes(t *testing.T) {
 		t.Fatalf("got %v %s", isErr, text)
 	}
 	contains(t, text, "- Ingeniero: trabajando, visible en el workspace, dueño Ana Pérez, modelo claude-opus.")
+}
+
+// runsStub is the real client, except for the runs: each agent has 2000 in
+// the range.
+type runsStub struct {
+	tools.API
+	read func(agent string, from int) []multica.Run
+}
+
+func (s *runsStub) AgentTasks(_ context.Context, _, _, agent string, limit int, before string) (multica.RunPage, error) {
+	from := 0
+	if n, err := strconv.Atoi(before); err == nil {
+		from = n
+	}
+	return multica.RunPage{Runs: s.read(agent, from), NextCursor: strconv.Itoa(from + limit)}, nil
+}
+
+// The scan keeps only the runs of the page: the runs of many agents do not
+// fill the memory of the server.
+func TestRunHistoryKeepsOnlyThePage(t *testing.T) {
+	const agents = 10
+	heap := func() uint64 {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return m.HeapAlloc
+	}
+	var before, after uint64
+	reads := 0
+	start := time.Now().Add(-time.Hour).UTC()
+	s := &runsStub{read: func(agent string, from int) []multica.Run {
+		switch reads++; reads {
+		case 1:
+			before = heap()
+		case agents * 10: // the last read
+			after = heap()
+		}
+		var out []multica.Run
+		for i := from; i < from+200; i++ {
+			p := &multica.Person{ID: "user-1", Name: "Ana Pérez"}
+			out = append(out, multica.Run{ID: fmt.Sprintf("%s-%036d", agent, i), AgentID: agent, IssueID: fmt.Sprintf("%036d", i),
+				Status: "completed", CreatedAt: multica.Time{Time: start.Add(-time.Duration(i) * time.Second)},
+				Attribution: &multica.Attribution{Source: "direct_human", Originator: p}, Usage: []multica.Usage{{InputTokens: 1}}})
+		}
+		return out
+	}}
+	le := linkingtest.New(t, slog.New(slog.DiscardHandler))
+	s.API = le.Service.Multica().(tools.API)
+	cs := newSite(t, le, tools.Options{API: s}).connect(t, "user-a", nil, nil)
+	le.Fake.AddUser(oauthtest.Email, ws1)
+	linkAccount(t, cs, le.Fake)
+	for i := range agents {
+		le.Fake.AddAgent("ws-1", fmt.Sprintf("agent-%d", i), fmt.Sprintf("Agente %d", i))
+	}
+	text, isErr, st := (&env{cs: cs, fake: le.Fake}).tool(t, "historial_ejecuciones", nil)
+	if isErr || st["total"] != 20000.0 || list(st, "ejecuciones") != 20 || after == 0 {
+		t.Fatalf("total %v, %d reads: %.200s", st["total"], reads, text)
+	}
+	if grown := int64(after) - int64(before); grown > 2<<20 {
+		t.Errorf("the scan keeps %d MB, want less than 2", grown>>20)
+	}
 }
