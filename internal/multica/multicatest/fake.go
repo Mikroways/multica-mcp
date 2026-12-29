@@ -27,6 +27,7 @@ type Workspace struct {
 type user struct {
 	id, name, email string
 	meEmail         string // email that /api/me returns; default email
+	timezone        string // "": /api/me returns null
 	workspaces      []Workspace
 }
 
@@ -94,6 +95,7 @@ func New(t *testing.T) *Server {
 	mux.HandleFunc("GET /api/workspaces", s.auth(s.listWorkspaces))
 	s.registerIssues(mux)
 	s.registerAgents(mux)
+	s.registerUsage(mux)
 	s.srv = httptest.NewServer(s.middleware(mux))
 	t.Cleanup(s.srv.Close)
 	return s
@@ -428,8 +430,13 @@ func (s *Server) me(w http.ResponseWriter, _ *http.Request, u *user, _ string) {
 	if u.meEmail != "" {
 		email = u.meEmail
 	}
+	var tz *string
+	if u.timezone != "" {
+		tz = &u.timezone
+	}
+	out := map[string]any{"id": u.id, "name": u.name, "email": email, "timezone": tz}
 	s.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]string{"id": u.id, "name": u.name, "email": email})
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) listWorkspaces(w http.ResponseWriter, _ *http.Request, u *user, _ string) {

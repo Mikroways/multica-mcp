@@ -53,6 +53,7 @@ type mode struct {
 	fallback string
 	search   *searchStub   // changes the reads of the search
 	budget   time.Duration // Options.SearchBudget
+	now      func() time.Time
 }
 
 func newIssueEnv(t *testing.T, m mode) *env {
@@ -61,7 +62,7 @@ func newIssueEnv(t *testing.T, m mode) *env {
 	if m.elicit != nil {
 		handler = m.elicit.handle
 	}
-	opts := tools.Options{Fallback: m.fallback, SearchBudget: m.budget}
+	opts := tools.Options{Fallback: m.fallback, SearchBudget: m.budget, Now: m.now}
 	if m.search != nil {
 		opts.API = m.search
 	}

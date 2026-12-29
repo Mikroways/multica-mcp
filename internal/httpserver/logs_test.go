@@ -548,3 +548,73 @@ func TestPeopleUseLogsNeverContainPeople(t *testing.T) {
 		}
 	}
 }
+
+// uso_runtime and actividad_runtime (LABSMW-216): no agent, runtime, model or
+// body of Multica in the logs, also when Multica fails with them in the body.
+func TestRuntimeUseLogsNeverContainMulticaData(t *testing.T) {
+	e := newEnvLog(t, true)
+	fake := e.linking.Fake
+	fake.AddUser(oauthtest.Email, multicatest.Workspace{ID: "ws-1", Name: "Acme", Slug: "acme", IssuePrefix: "MW"})
+	fake.AddAgent("ws-1", "agent-1", "Ingeniero")
+	fake.AddRuntime("ws-1", "runtime-1", "Laptop de Ana")
+	fake.AddUse("ws-1", multicatest.Use{At: time.Now(), Agent: "agent-1", Runtime: "runtime-1", Provider: "claude", Model: "SECRET-MODEL", Input: 5, Runs: 1})
+	token := e.signer.Token("user-a", nil)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(context.Background(),
+		&mcp.StreamableClientTransport{Endpoint: e.public.URL + "/mcp",
+			HTTPClient: &http.Client{Transport: bearer{token}, Timeout: 10 * time.Second}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	callT := func(name string, args map[string]any) *mcp.CallToolResult {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return res
+	}
+	callT("vincular_cuenta", map[string]any{})
+	callT("confirmar_codigo", map[string]any{"codigo": fake.Code(oauthtest.Email)})
+	pat := fake.PATs()[0]
+	secrets := []string{"Ingeniero", "agent-1", "runtime-1", "Laptop de Ana", "SECRET-MODEL", "Zona/Secreta"}
+	body := `{"error":"` + strings.Join(secrets, " ") + " " + pat + `"}`
+
+	if res := callT("uso_runtime", map[string]any{}); res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "SECRET-MODEL") {
+		t.Fatalf("error: %+v", res.Content[0])
+	}
+	callT("uso_runtime", map[string]any{"zona_horaria": "Zona/Secreta"})
+	var wants []string
+	for _, r := range []struct {
+		tool, pattern, route string
+		args                 map[string]any
+	}{
+		{"uso_runtime", "GET /api/dashboard/usage/daily", "/api/dashboard/usage/daily", map[string]any{}},
+		{"uso_runtime", "GET /api/dashboard/usage/by-agent", "/api/dashboard/usage/by-agent", map[string]any{"agente": "Ingeniero"}},
+		{"actividad_runtime", "GET /api/runtimes", "/api/runtimes", map[string]any{}},
+		{"actividad_runtime", "GET /api/runtimes/{id}/usage/by-hour", "/api/runtimes/{id}/usage/by-hour", map[string]any{}},
+	} {
+		for _, f := range []struct {
+			status int
+			body   string
+		}{{403, body}, {400, body}, {200, body[:len(body)-1]}} {
+			fake.FailNext(r.pattern, f.status, f.body)
+			if res := callT(r.tool, r.args); !res.IsError {
+				t.Errorf("%s with %s %d: no error", r.tool, r.pattern, f.status)
+			}
+		}
+		wants = append(wants, `"tool":"`+r.tool+`"`, `"multica_route":"`+r.route+`"`)
+	}
+
+	logs := e.logs.String()
+	for _, want := range wants {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("logs do not contain %s (the test needs real log lines):\n%s", want, logs)
+		}
+	}
+	for _, s := range append(secrets, token, pat, oauthtest.Email) {
+		if strings.Contains(logs, s) {
+			t.Fatalf("logs contain a test value %q", s)
+		}
+	}
+}

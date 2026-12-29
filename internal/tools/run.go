@@ -46,6 +46,9 @@ type API interface {
 	IssueTableFacets(ctx context.Context, bearer, workspace string, q multica.TableQuery, kinds ...string) (multica.Facets, error)
 	IssueStatuses(ctx context.Context, bearer, workspace string) ([]multica.IssueStatus, error)
 	Runtimes(ctx context.Context, bearer, workspace string) ([]multica.Runtime, error)
+	UsageDaily(ctx context.Context, bearer, workspace string, days int, tz string) (multica.UsageReport, error)
+	UsageByAgent(ctx context.Context, bearer, workspace string, days int, tz string) (multica.UsageReport, error)
+	RuntimeHours(ctx context.Context, bearer, workspace, runtimeID string, days int, tz string) ([]multica.HourRuns, error)
 	AgentTasks(ctx context.Context, bearer, workspace, agentID string, limit int, before string, tokens bool) (multica.RunPage, error)
 }
 

@@ -24,6 +24,10 @@
 //
 // Use (usage.go): uso_personas, who used Multica and how much. Only names, IDs
 // and numbers.
+//
+// Tokens and hours (runtime_usage.go): uso_runtime and actividad_runtime, the
+// token use of a workspace and the hours with the most runs. Only the names of
+// the models and numbers.
 package tools
 
 import (
@@ -95,6 +99,9 @@ type Options struct {
 	// LongReadBudget is the time that one long read can keep its place.
 	// Default: 60 s.
 	LongReadBudget time.Duration
+	// Now is the clock of the windows in days (uso_runtime and
+	// actividad_runtime). Default: time.Now.
+	Now func() time.Time
 }
 
 // confirmationTTL is the life of a `confirmacion` value.
@@ -111,7 +118,10 @@ func NewServer(version string, links *linking.Service, opts Options) (*mcp.Serve
 
 // Register adds all the tools to s.
 func Register(s *mcp.Server, links *linking.Service, opts Options) error {
-	h := &handlers{links: links, api: opts.API, log: opts.Log, searchBudget: opts.SearchBudget, longReadBudget: opts.LongReadBudget}
+	h := &handlers{links: links, api: opts.API, log: opts.Log, searchBudget: opts.SearchBudget, longReadBudget: opts.LongReadBudget, now: opts.Now}
+	if h.now == nil {
+		h.now = time.Now
+	}
 	if h.searchBudget <= 0 {
 		h.searchBudget = defaultSearchBudget
 	}
@@ -165,6 +175,7 @@ func Register(s *mcp.Server, links *linking.Service, opts Options) error {
 	registerAgents(s, h)
 	registerDirectory(s, h)
 	registerUsage(s, h)
+	registerRuntimeUsage(s, h)
 	registerWrite(s, h)
 	return nil
 }
@@ -182,6 +193,7 @@ type handlers struct {
 	searchBudget time.Duration
 	// longReadBudget is Options.LongReadBudget.
 	longReadBudget time.Duration
+	now            func() time.Time
 }
 
 func text(s string) []mcp.Content { return []mcp.Content{&mcp.TextContent{Text: s}} }
