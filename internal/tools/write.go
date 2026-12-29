@@ -24,7 +24,7 @@ type CreateIssueInput struct {
 	Proyecto          string `json:"proyecto,omitempty" jsonschema:"Nombre del proyecto. Pasalo si el usuario lo nombró."`
 	SinProyecto       bool   `json:"sin_proyecto,omitempty" jsonschema:"true sólo si el usuario dijo que el issue va sin proyecto."`
 	Prioridad         string `json:"prioridad,omitempty" jsonschema:"urgente, alta, media, baja o ninguna. Opcional."`
-	Estado            string `json:"estado,omitempty" jsonschema:"backlog, pendiente (por defecto), en curso, en revisión o bloqueado. Opcional. En backlog no arranca agentes."`
+	Estado            string `json:"estado,omitempty" jsonschema:"backlog, pendiente (por defecto), en curso, en revisión o bloqueado. Opcional. En backlog, un agente asignado puede arrancar o no, según el workspace."`
 	PermitirDuplicado bool   `json:"permitir_duplicado,omitempty" jsonschema:"true para crearlo aunque haya un issue activo con el mismo título."`
 	Confirmacion      string `json:"confirmacion,omitempty" jsonschema:"Valor de confirmación."`
 }
@@ -232,12 +232,16 @@ func (h *handlers) createIssue(ctx context.Context, req *mcp.CallToolRequest, in
 
 		// Always call the preview: with no assignee, the workflow of the
 		// project can hand the new issue to an agent, and the preview mirrors it.
+		// In backlog, only the preview knows if this workspace parks the agents.
 		ids, err := c.api.PreviewTrigger(ctx, c.pat, c.ws.ID, multica.TriggerPreview{IsCreate: true,
 			AssigneeType: ni.AssigneeType, AssigneeID: ni.AssigneeID, Status: ni.Status, ProjectID: ni.ProjectID})
 		if err != nil {
 			return nil, err
 		}
 		pv := c.previewOf(ctx, "crear el issue "+strconv.Quote(clean(title)), ids)
+		if ni.Status == "backlog" {
+			pv.Note = noteBacklog
+		}
 		b := confirm.Binding{UserID: c.user(), Tool: "crear_issue", WorkspaceID: c.ws.ID, TargetID: ni.AssigneeID,
 			Args: argsText(ni.Title, ni.Description, ni.Status, ni.Priority, ni.AssigneeType, ni.ProjectID, strconv.FormatBool(ni.AllowDuplicate))}
 		v := h.gate.check(ctx, req, b, pv, in.Confirmacion)

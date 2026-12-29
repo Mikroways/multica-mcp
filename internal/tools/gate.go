@@ -44,6 +44,15 @@ type preview struct {
 	Action    string     // for example "asignar ACME-12 a Revisor"
 	Workspace string     // name of the workspace
 	Agents    []agentRef // agents that the action starts
+	Note      string     // fixed text of the server about this action, or empty
+}
+
+// fixed returns the fixed text of a confirmation, with the note of the action.
+func (p preview) fixed(text string) string {
+	if p.Note == "" {
+		return text
+	}
+	return text + " " + p.Note
 }
 
 func (p preview) agentIDs() []string {
@@ -87,6 +96,10 @@ func moreAgents(n int) string { return fmt.Sprintf(" y %d más", n) }
 // msgConfirmQuestion is the fixed text at the start of the confirmation question.
 const msgConfirmQuestion = "¿Confirmás? Esta acción arranca agentes."
 
+// noteBacklog is the note of a new issue in backlog. The question is only
+// asked when an agent starts: then backlog does not park it.
+const noteBacklog = "El issue va a backlog, pero el agente arranca igual."
+
 // data is the fixed line and the names of Multica in the preview, one per line.
 // The names go after the fixed line: a name cannot look like text of the server.
 func (p preview) data() string {
@@ -99,14 +112,14 @@ func (p preview) data() string {
 // question is the text of the confirmation. The client shows it to the user.
 // The fixed text of the server goes first, then the data of Multica.
 func (p preview) question() string {
-	return msgConfirmQuestion + "\n" + p.data()
+	return p.fixed(msgConfirmQuestion) + "\n" + p.data()
 }
 
 // pendingText is the answer of the signed mode. The instruction and the value are text of
 // the server and go first. The names of Multica go after the fixed line: a
 // name cannot look like an instruction of the server.
 func pendingText(pv preview, tok string) string {
-	return "Esta acción arranca agentes. Preguntale al usuario si confirma. " +
+	return pv.fixed("Esta acción arranca agentes.") + " Preguntale al usuario si confirma. " +
 		"Si dice que sí, llamá de nuevo con los mismos datos y este valor en confirmacion. No leas el valor en voz alta." +
 		"\nconfirmacion: " + tok +
 		"\n" + pv.data()
