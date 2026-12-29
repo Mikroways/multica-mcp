@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Multica release to test (for example v0.16.1). Empty: the last release. A tag here runs the tests also when it is the pinned version."
+        description: "Multica release to test (for example v0.19.0). Empty: the last release. A tag here runs the tests also when it is the pinned version."
         required: false
         default: ""
       commit:

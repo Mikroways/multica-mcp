@@ -11,7 +11,7 @@ Licencia: Apache 2.0 ([LICENSE](LICENSE)).
 - Validación local del access token: firma, `iss`, `exp`, `typ`, `aud`, `azp` y `email_verified`.
 - Vinculación única con Multica: login por código al email del access token. El MCP guarda el PAT de Multica cifrado (AES-256-GCM) y asociado al `sub` del token. Nunca guarda el email ni el JWT de Multica.
 - Herramientas de issues, con confirmación antes de arrancar agentes.
-- Validado contra Multica `v0.16.1` (tests de contrato en el CI).
+- Validado contra Multica `v0.19.0` (tests de contrato en el CI). Versiones compatibles: [Versiones y compatibilidad con Multica](#versiones-y-compatibilidad-con-multica).
 
 ## Requisitos del servidor de autorización
 
@@ -981,6 +981,24 @@ Para saber si tu cliente muestra la pregunta, decí "probá la confirmación de 
 
 Después de la acción, si arrancó un agente que la lista no mostró, la respuesta lo dice.
 
+### Issues en `backlog`
+
+En `backlog`, un agente asignado puede arrancar o no. Depende del workspace:
+
+| Workspace | Qué pasa con un agente en `backlog` |
+|---|---|
+| Multica anterior a `v0.17.0` | No arranca. |
+| Multica `v0.17.0` o posterior, workspace creado antes de esa versión | No arranca, hasta que un admin lo cambie en Multica. |
+| Multica `v0.17.0` o posterior, workspace creado con esa versión | Arranca, hasta que un admin lo cambie en Multica. |
+
+`crear_issue` no supone ninguno de los dos casos. Le pide a Multica la lista de agentes que van a arrancar:
+
+- Si el agente no arranca, el MCP crea el issue sin preguntar.
+- Si el agente arranca, el MCP te pregunta antes. La pregunta agrega: "El issue va a backlog, pero el agente arranca igual."
+- Si el agente arranca y tu cliente no muestra la pregunta, el MCP no crea el issue y te lo dice.
+
+El freno de `backlog` vale para crear y asignar. Un comentario en un issue de un agente lo arranca también en `backlog` (probado en `v0.14.3` y `v0.19.0`). El MCP te pregunta antes, como en cualquier otro estado.
+
 ### Confirmación firmada (apagada)
 
 Con `MCP_CONFIRMATION_FALLBACK=signed`, un cliente sin pregunta en pantalla recibe una vista previa y un valor `confirmacion`. El modelo llama otra vez con ese valor. El valor vale 5 minutos y una sola vez, y está atado al usuario, a la herramienta, a los datos resueltos y a los argumentos.
@@ -1481,6 +1499,42 @@ helm unittest charts/multica-mcp
 `helm unittest` necesita el plugin [helm-unittest](https://github.com/helm-unittest/helm-unittest) `v1.3.0`.
 
 El chart sale del starter `multiple-containers` de [mw-helm-starter](https://github.com/Mikroways/mw-helm-starter). Para mantenerlo, leé [charts/multica-mcp/README.md](charts/multica-mcp/README.md).
+
+## Versiones y compatibilidad con Multica
+
+El MCP tiene su propio SemVer. No copia el número de versión de Multica. Cada release del MCP declara un rango de versiones de Multica:
+
+| MCP | Multica mínima | Multica máxima probada |
+|---|---|---|
+| próximo release | `v0.14.3` | `v0.19.0` |
+| `v0.3.0` a `v0.5.0` | `v0.14.3` | `v0.14.3` |
+
+Los releases `v0.3.0` a `v0.5.0` se probaron sólo contra `v0.14.3`. No sabemos si funcionan con versiones más nuevas.
+
+Reglas:
+
+1. La máxima probada es la versión fijada en `test/contract/multica.env`. El CI la prueba en cada PR.
+2. La mínima es la versión del servidor de Multica de la organización. El CI no la prueba: se prueba a mano antes de cada tag.
+3. Subir la mínima incrementa el minor del MCP mientras sea `0.x`. Las notas del release lo avisan.
+4. La máxima no bloquea: el MCP funciona con un Multica más nuevo, pero nadie lo probó en un PR. El workflow diario `multica-contract-upstream` prueba el último release y abre un issue si algo se rompe.
+
+### Antes de crear un tag
+
+1. Corré los tests de contrato contra la versión mínima, en el commit que va a llevar el tag:
+
+   ```bash
+   # Multica v0.14.3
+   MULTICA_CONTRACT_IMAGE=ghcr.io/multica-ai/multica-backend@sha256:686227573a03c26172b35d9caedf4323fecc39e6ce43d8dfbfe2a007dd601f17 \
+   MULTICA_CONTRACT_COMMIT=5258ad93a \
+     ./test/contract/run.sh
+   ```
+
+2. Si un test falla, no crees el tag. Corregí el MCP, o subí la versión mínima (regla 3).
+3. En la tabla, reemplazá "próximo release" por la versión del tag. Hacelo en un PR, antes del tag.
+
+En `v0.14.3`, el test `TestContractBacklog/without_parking_the_agent_starts` se saltea: esa versión no tiene la opción, y `backlog` siempre frena a los agentes.
+
+Si cambia la versión mínima, actualizá la tabla y la imagen y el commit de este comando.
 
 ## Imagen
 
