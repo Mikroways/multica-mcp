@@ -985,11 +985,13 @@ Después de la acción, si arrancó un agente que la lista no mostró, la respue
 
 En `backlog`, un agente asignado puede arrancar o no. Depende del workspace:
 
-| Workspace | Qué pasa con un agente en `backlog` |
+| Multica y workspace | ¿Arranca el agente al crear o asignar en `backlog`? |
 |---|---|
-| Multica anterior a `v0.17.0` | No arranca. |
-| Multica `v0.17.0` o posterior, workspace creado antes de esa versión | No arranca, hasta que un admin lo cambie en Multica. |
-| Multica `v0.17.0` o posterior, workspace creado con esa versión | Arranca, hasta que un admin lo cambie en Multica. |
+| Multica anterior a `v0.17.0` | No. |
+| Multica `v0.17.0` o posterior, workspace que ya existía al actualizar Multica | No. |
+| Multica `v0.17.0` o posterior, workspace creado con `v0.17.0` o posterior | Sí. |
+
+Desde Multica `v0.17.0`, un admin del workspace puede cambiar este comportamiento. En Multica, abrí **Ajustes** → **Estados de tarea** y usá **Inicio auto** en el estado Backlog.
 
 `crear_issue` no supone ninguno de los dos casos. Le pide a Multica la lista de agentes que van a arrancar:
 
@@ -997,7 +999,7 @@ En `backlog`, un agente asignado puede arrancar o no. Depende del workspace:
 - Si el agente arranca, el MCP te pregunta antes. La pregunta agrega: "El issue va a backlog, pero el agente arranca igual."
 - Si el agente arranca y tu cliente no muestra la pregunta, el MCP no crea el issue y te lo dice.
 
-El freno de `backlog` vale para crear y asignar. Un comentario en un issue de un agente lo arranca también en `backlog` (probado en `v0.14.3` y `v0.19.0`). El MCP te pregunta antes, como en cualquier otro estado.
+Un comentario es distinto: en un issue asignado a un agente, arranca al agente también en `backlog`. El MCP te pregunta antes, como en cualquier otro estado.
 
 ### Confirmación firmada (apagada)
 
@@ -1513,14 +1515,16 @@ Los releases `v0.3.0` a `v0.5.0` se probaron sólo contra `v0.14.3`. No sabemos 
 
 Reglas:
 
-1. La máxima probada es la versión fijada en `test/contract/multica.env`. El CI la prueba en cada PR.
+1. En la fila **próximo release**, la máxima probada es la versión fijada en `test/contract/multica.env`. El CI la prueba en cada PR. Las filas de releases publicados no cambian.
 2. La mínima es la versión del servidor de Multica de la organización. El CI no la prueba: se prueba a mano antes de cada tag.
-3. Subir la mínima incrementa el minor del MCP mientras sea `0.x`. Las notas del release lo avisan.
-4. La máxima no bloquea: el MCP funciona con un Multica más nuevo, pero nadie lo probó en un PR. El workflow diario `multica-contract-upstream` prueba el último release y abre un issue si algo se rompe.
+3. Mientras el MCP sea `0.x`, subir la mínima incrementa su número minor. Las notas del release lo avisan.
+4. La máxima no bloquea: el MCP no rechaza un Multica más nuevo. Un release publicado no se prueba contra las versiones posteriores a su máxima. El workflow diario `multica-contract-upstream` prueba `main` contra el último release de Multica. Si falla 2 veces, abre un issue.
 
 ### Antes de crear un tag
 
-1. Corré los tests de contrato contra la versión mínima, en el commit que va a llevar el tag:
+1. En un PR, reemplazá "próximo release" en la tabla por la versión del tag.
+2. Después del merge, parate en el commit de `main` que va a llevar el tag.
+3. Corré los tests de contrato contra la versión mínima. Necesitan Docker Compose y Go.
 
    ```bash
    # Multica v0.14.3
@@ -1529,12 +1533,12 @@ Reglas:
      ./test/contract/run.sh
    ```
 
-2. Si un test falla, no crees el tag. Corregí el MCP, o subí la versión mínima (regla 3).
-3. En la tabla, reemplazá "próximo release" por la versión del tag. Hacelo en un PR, antes del tag.
+   En `v0.14.3`, el test `TestContractBacklog/without_parking_the_agent_starts` se saltea. Es correcto: en esa versión, un agente no arranca al crear o asignar en `backlog`.
 
-En `v0.14.3`, el test `TestContractBacklog/without_parking_the_agent_starts` se saltea: esa versión no tiene la opción, y `backlog` siempre frena a los agentes.
+4. Si un test falla, no crees el tag. Corregí el MCP, o subí la versión mínima (regla 3). Después repetí desde el paso 2.
+5. Si los tests pasan, creá el tag en ese commit.
 
-Si cambia la versión mínima, actualizá la tabla y la imagen y el commit de este comando.
+Si subís la versión mínima, actualizá la tabla. En el paso 3, actualizá también el comentario, la imagen, el commit y la nota del test salteado.
 
 ## Imagen
 

@@ -86,7 +86,9 @@ MULTICA_CONTRACT_COMMIT=<primeros 9 caracteres del commit> \
    - `MULTICA_PINNED_COMMIT`: los primeros 9 caracteres del label `org.opencontainers.image.revision`.
 
    El issue ya tiene la imagen por digest y el commit. Usalos si tu `docker` no tiene `buildx imagetools` (por ejemplo, si es podman).
-6. Actualizá el `README.md`: la versión de la sección **Qué hace** y la versión máxima de la fila **próximo release** en [Versiones y compatibilidad con Multica](../README.md#versiones-y-compatibilidad-con-multica).
+6. Actualizá el `README.md`:
+   - En la sección **Qué hace**, la versión de Multica.
+   - En [Versiones y compatibilidad con Multica](../README.md#versiones-y-compatibilidad-con-multica), la máxima de la fila **próximo release**. Si la tabla no tiene esa fila, agregala arriba de las otras, con la mínima de la fila siguiente.
 7. Corré `./test/contract/run.sh` y `go test ./...`.
 8. Cerrá el issue con el link al PR.
 
