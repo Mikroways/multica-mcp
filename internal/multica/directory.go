@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// Members and projects, as in Multica v0.14.3 (also v0.16.1). The structs are
+// Members and projects, as in Multica v0.14.3 (also v0.19.0). The structs are
 // allow-lists: Multica also sends the email and the avatar of a member.
 
 // PersonName is the name of a person. A person can write an email as the

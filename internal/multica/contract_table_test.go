@@ -39,7 +39,8 @@ func TestContractIssueTable(t *testing.T) {
 		}
 		return is
 	}
-	// backlog: a todo with an agent would start a run.
+	// This test needs an issue of an agent without a run: backlog must park.
+	parkBacklog(t, base, u)
 	a := mk(multica.NewIssue{Title: "Tabla A", Status: "backlog", AssigneeType: "agent", AssigneeID: u.agent, ProjectID: u.project})
 	b := mk(multica.NewIssue{Title: "Tabla B", Status: "in_progress", AssigneeType: "member", AssigneeID: u.userID})
 	cc := mk(multica.NewIssue{Title: "Tabla C", Status: "done", ProjectID: u.project})
