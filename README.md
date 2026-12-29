@@ -242,7 +242,7 @@ Sólo puede operar un usuario con el email verificado en el servidor de autoriza
 | `listar_proyectos` | Lista los proyectos que podés ver, hasta 20 por página. Cada proyecto trae su estado y cuántos issues tiene en cada estado de issue (ver [Miembros y proyectos](#miembros-y-proyectos)). Parámetro opcional: `cursor`. | "¿Cómo vienen los proyectos?" | No |
 | `uso_personas` | Dice cuántas personas usaron el workspace en un rango de fechas, quiénes son y qué hicieron: issues creados, comentarios y ejecuciones que originaron. Los agentes y los autopilots van aparte. Por defecto, los últimos 7 días. Sólo nombres, ids y números (ver [Uso por persona](#uso-por-persona)). Parámetros opcionales: `desde` y `hasta`. | "¿Quiénes usaron Multica esta semana?" | No |
 | `uso_runtime` | Dice cuántos tokens consumió el workspace, por día y por modelo: entrada, salida, lectura y escritura de caché. Da el costo en USD cuando Multica lo tiene, y cuántos tokens no tienen costo. Por defecto, los últimos 7 días (ver [Tokens y horas pico](#tokens-y-horas-pico)). Parámetros opcionales: `dias`, `agente`, `zona_horaria` y `cursor`. | "¿Cuántos tokens usamos esta semana?" | No |
-| `actividad_runtime` | Dice cuántas ejecuciones hubo en cada hora del día, de 0 a 23, y cuáles son las horas pico. Por defecto, los últimos 7 días (ver [Tokens y horas pico](#tokens-y-horas-pico)). Parámetros opcionales: `dias` y `zona_horaria`. | "¿En qué horas trabajan más los agentes?" | No |
+| `actividad_runtime` | Dice en qué horas del día trabajan más los agentes: las horas pico y las ejecuciones de cada hora, de 0 a 23. Sirve para comparar horas, no para contar ejecuciones. Por defecto, los últimos 7 días (ver [Tokens y horas pico](#tokens-y-horas-pico)). Parámetros opcionales: `dias` y `zona_horaria`. | "¿En qué horas trabajan más los agentes?" | No |
 | `buscar_issues` | Busca issues por palabras o por identificador. Mira el título, la descripción y los comentarios. Por defecto, sólo los abiertos. Cada issue trae estado, creador y su tipo, y fechas. Hasta 20 por página. Filtros opcionales: `proyecto`, `incluir_cerrados` y un rango de fechas (ver [Búsqueda por fecha](#búsqueda-por-fecha)). Parámetro opcional: `pagina`. | "Buscá los issues de la VPN." | No |
 | `ver_issue` | Título, estado, asignado, creador, fechas, proyecto, descripción y los últimos comentarios, con autor y fecha. Por defecto, 2 comentarios. Parámetros opcionales: `cantidad_comentarios` y `comentarios_desde` (ver [Detalle de un issue](#detalle-de-un-issue)). | "Leeme el 182." | No |
 | `ver_estado` | Con un issue: los agentes que trabajan en él y el progreso de los sub-issues. Sin issue: los agentes que trabajan en el workspace. Hasta 20 tareas o agentes por página; el progreso de los sub-issues va sólo en la página 1. Parámetro opcional: `pagina`. | "¿Cómo va el 182?" | No |
@@ -909,10 +909,10 @@ Por eso `uso_personas` busca el inicio de la cadena. Sigue `attribution.delegate
 Parámetros de las 2 herramientas (todos opcionales):
 
 - `workspace`: nombre o slug.
-- `dias`: cantidad de días, con hoy incluido. De 1 a 365. Por defecto, 7.
+- `dias`: cantidad de días, con hoy incluido. De 1 a 365. Por defecto, 7. En `actividad_runtime`, 1 cubre 2 días.
 - `zona_horaria`: nombre IANA, por ejemplo `America/Argentina/Buenos_Aires`. Por defecto, la de tu usuario en Multica. Si tu usuario no tiene una, UTC.
 
-La respuesta siempre dice la zona horaria y el período que cubre. `desde` y `hasta` están en RFC 3339, en esa zona. `hasta` es el momento de la consulta.
+La respuesta dice la zona horaria y el período que cubre. Sin runtimes visibles, el texto de `actividad_runtime` no los dice: están sólo en el resultado estructurado. `desde` y `hasta` están en RFC 3339, en esa zona. `hasta` es el momento de la consulta.
 
 #### `uso_runtime`
 
@@ -920,8 +920,8 @@ Lee `GET /api/dashboard/usage/daily`. Con `agente`, lee `GET /api/dashboard/usag
 
 Parámetros propios (opcionales):
 
-- `agente`: nombre o id de un agente. La respuesta trae el total del período por modelo, sin detalle por día: Multica no lo da para un agente.
-- `cursor`: para la página siguiente. Cada página trae hasta 20 días.
+- `agente`: nombre o id de un agente, o "agentes privados". La respuesta trae el total del período por modelo, sin detalle por día: Multica no lo da para un agente. El resultado estructurado trae `sin_detalle_por_dia: true` y no trae `por_dia`.
+- `cursor`: para la página siguiente. Cada página trae hasta 20 días. Después de la medianoche, en la zona de la respuesta, el cursor no sirve. Pedí la página 1.
 
 Ejemplo: "¿Cuántos tokens usamos esta semana?". Texto de la respuesta:
 
@@ -961,15 +961,17 @@ Resultado estructurado (un modelo y un día):
 ```
 
 - `resumen` y `por_modelo` son el total del período, en todas las páginas. `por_dia` trae sólo los días con uso. `total` es la cantidad de esos días.
-- El texto redondea los números desde un millón. El resultado estructurado trae los números exactos.
-- **Costo:** es el que informó el proveedor. El MCP no lo estima. La mayoría de los proveedores no lo informa: en ese caso la respuesta no trae `costo_usd` y el texto dice "Multica no tiene el costo de estos tokens.". Puede ser distinto del costo que muestra la web de Multica, que estima lo que falta con una tabla de precios.
-- **Agentes privados:** el total del workspace incluye los tokens de todos los agentes. Si no sos owner ni admin, Multica no dice cuáles son de los agentes privados que no ves: los junta en un solo grupo, con los agentes internos de Multica (por ejemplo, el que ayuda a crear agentes). Para ver ese grupo, pedí `agente` = "agentes privados". Para un owner o admin, ese grupo tiene sólo los agentes internos.
+- Desde un millón, el texto da millones con 1 decimal, sin redondear hacia arriba. El resultado estructurado trae los números exactos.
+- **Costo:** es el que informó el proveedor. El MCP no lo estima. La mayoría de los proveedores no lo informa: en ese caso la respuesta no trae `costo_usd` y el texto dice "Multica no tiene el costo de estos tokens.". Si sólo una parte de los tokens tiene costo, `costo_usd` es el de esa parte. `tokens_sin_costo` dice cuántos quedan afuera. El costo puede ser distinto del costo que muestra la web de Multica, que estima lo que falta con una tabla de precios.
+- **Agentes privados:** el total del workspace incluye los tokens de todos los agentes. Si no sos owner ni admin, Multica no separa los agentes privados que no ves. Los junta en un grupo, con los agentes internos de Multica (por ejemplo, el que ayuda a crear agentes). Para ver ese grupo, pedí `agente` = "agentes privados". Para un owner o admin, ese grupo tiene sólo los agentes internos.
 - **Demora:** Multica suma los tokens cada 5 minutos. Pueden faltar los de los últimos 10 minutos, aproximadamente.
 - **Agentes archivados:** sus tokens cuentan en el total del workspace. No se pueden pedir con `agente`.
 - Si el plan del workspace limita el historial, la respuesta cubre menos días y lo dice.
 - Un invitado no tiene permiso para ver estos datos.
 
 #### `actividad_runtime`
+
+Sirve para comparar horas. Para contar ejecuciones, usá [`historial_ejecuciones`](#historial_ejecuciones).
 
 Lee `GET /api/runtimes` y, de cada runtime, `GET /api/runtimes/{id}/usage/by-hour`.
 
