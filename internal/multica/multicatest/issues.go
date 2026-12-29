@@ -61,10 +61,10 @@ type directory struct {
 	projectJSON map[string]map[string]any // project id -> extra fields of GET /api/projects
 
 	// Agents and runs (agents.go).
-	agentJSON  map[string]map[string]any // agent id -> extra fields of GET /api/agents
-	runtimes   [][2]string               // id, name
-	runs       []map[string]any
-	deniedRuns map[string]bool // agent id -> GET /api/agents/{id}/tasks answers 403
+	agentJSON  map[string]map[string]any   // agent id -> extra fields of GET /api/agents
+	runtimes   [][2]string                 // id, name
+	runs       map[string][]map[string]any // agent id -> runs
+	deniedRuns map[string]bool             // agent id -> GET /api/agents/{id}/tasks answers 403
 }
 
 func (s *Server) dirLocked(ws string) *directory {
@@ -712,6 +712,10 @@ func (s *Server) addComment(w http.ResponseWriter, r *http.Request, d *directory
 		"author_id": "", "content": c.Content, "trigger_outcomes": outcomes})
 }
 
+// CommentCap is the most comments of one GET /api/issues/{id}/comments with
+// since (comment.go, commentHardCap).
+const CommentCap = 2000
+
 func (s *Server) listComments(w http.ResponseWriter, r *http.Request, d *directory) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -762,7 +766,18 @@ func (s *Server) listComments(w http.ResponseWriter, r *http.Request, d *directo
 		list = list[len(list)-n:]
 	}
 	out := []map[string]any{}
-	for _, c := range slices.Concat(list...) {
+	comments := slices.Concat(list...)
+	if q.Get("recent") == "" && !since.IsZero() {
+		// since alone: the comments by time, the oldest first, up to the cap
+		// (comment.go, commentHardCap and HeaderCommentsTruncated).
+		comments = slices.DeleteFunc(comments, func(c *Comment) bool { return !c.CreatedAt.After(since) })
+		slices.SortFunc(comments, byTime)
+		if len(comments) > CommentCap {
+			comments = comments[:CommentCap]
+			w.Header().Set("X-Comments-Truncated", "true")
+		}
+	}
+	for _, c := range comments {
 		if !since.IsZero() && !c.CreatedAt.After(since) {
 			continue
 		}
@@ -878,13 +893,16 @@ func (s *Server) members(w http.ResponseWriter, r *http.Request, u *user, _ stri
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) agents(w http.ResponseWriter, _ *http.Request, d *directory) {
+func (s *Server) agents(w http.ResponseWriter, r *http.Request, d *directory) {
 	s.mu.Lock()
 	out := []map[string]any{}
 	for _, a := range d.agents {
 		m := map[string]any{"id": a[0], "name": a[1], "archived_at": nil}
 		for k, v := range d.agentJSON[a[0]] {
 			m[k] = v
+		}
+		if m["archived_at"] != nil && r.URL.Query().Get("include_archived") != "true" {
+			continue
 		}
 		out = append(out, m)
 	}

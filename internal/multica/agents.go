@@ -28,13 +28,23 @@ type Person struct {
 }
 
 // Attribution is the human behind a run (agent.go:661-692).
-// Source is direct_human, comment_source, delegation, rule_owner,
-// owner_fallback, backfill or unattributed. Initiator is the accountable
-// human; Originator is the human who authorized the run (nil for autopilot).
+// Source is direct_human, comment_source, delegation, trigger_owner,
+// rule_owner, owner_fallback, backfill or unattributed. Initiator is the
+// accountable human; Originator is the human who authorized the run (nil for
+// rule_owner; the creator of the trigger for trigger_owner).
 type Attribution struct {
-	Source     string  `json:"source"`
-	Initiator  *Person `json:"initiator"`
-	Originator *Person `json:"originator"`
+	Source     string    `json:"source"`
+	Initiator  *Person   `json:"initiator"`
+	Originator *Person   `json:"originator"`
+	Evidence   *Evidence `json:"evidence"`
+	// DelegatedFrom is the ID of the run whose originator this one copied, or "".
+	DelegatedFrom string `json:"delegated_from_task_id"`
+}
+
+// Evidence is the direct cause of a run. Kind is, for example, comment,
+// issue_assignment, autopilot_run or issue_wakeup.
+type Evidence struct {
+	Kind string `json:"kind"`
 }
 
 // Usage is the token use of a run for one model.
@@ -96,14 +106,17 @@ func (c *Client) Runtimes(ctx context.Context, bearer, workspace string) ([]Runt
 	return out, nil
 }
 
-// AgentTasks returns one page of the runs of an agent, with their token use.
+// AgentTasks returns one page of the runs of an agent. tokens asks for their
+// token use too.
 // limit is 1 to 200. before is "" for the first page, or a cursor of the
 // form "<created_at RFC 3339>|<run ID>": the page has the runs before it.
 // The order is global, so the cursor of one agent also applies to another.
 // A private agent that the user cannot see answers 403 (agent.go:3221).
-func (c *Client) AgentTasks(ctx context.Context, bearer, workspace, agentID string, limit int, before string) (RunPage, error) {
+func (c *Client) AgentTasks(ctx context.Context, bearer, workspace, agentID string, limit int, before string, tokens bool) (RunPage, error) {
 	q := url.Values{}
-	q.Set("include_usage", "true")
+	if tokens {
+		q.Set("include_usage", "true")
+	}
 	q.Set("limit", strconv.Itoa(limit))
 	if before != "" {
 		q.Set("before", before)

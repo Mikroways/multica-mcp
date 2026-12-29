@@ -12,6 +12,10 @@ import (
 // GET /api/runtimes and GET /api/agents/{id}/tasks with the cursor
 // "<created_at>|<id>" in X-Agent-Tasks-Next-Cursor (agent.go:3203-3340).
 
+// RunsWithTokens is the pattern of Calls for the reads of runs that ask for
+// their token use.
+const RunsWithTokens = "GET /api/agents/{id}/tasks?include_usage=true"
+
 func (s *Server) registerAgents(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/runtimes", s.wsAuth(s.runtimes))
 	mux.HandleFunc("GET /api/agents/{id}/tasks", s.wsAuth(s.agentTasks))
@@ -43,7 +47,11 @@ func (s *Server) AddRun(ws string, run map[string]any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d := s.dirLocked(ws)
-	d.runs = append(d.runs, run)
+	if d.runs == nil {
+		d.runs = map[string][]map[string]any{}
+	}
+	agent := run["agent_id"].(string)
+	d.runs[agent] = append(d.runs[agent], run)
 }
 
 // DenyRuns makes GET /api/agents/{id}/tasks answer 403 for the agent, as for
@@ -98,6 +106,9 @@ func (s *Server) agentTasks(w http.ResponseWriter, r *http.Request, d *directory
 		writeError(w, http.StatusForbidden, "you do not have access to this agent")
 		return
 	}
+	if r.URL.Query().Get("include_usage") == "true" {
+		s.calls[RunsWithTokens]++
+	}
 	limit := 200
 	if v := r.URL.Query().Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -117,20 +128,25 @@ func (s *Server) agentTasks(w http.ResponseWriter, r *http.Request, d *directory
 		}
 		cursor = &runKey{at: at, id: id}
 	}
-	var runs []map[string]any
-	for _, run := range d.runs {
-		if run["agent_id"] == agentID && (cursor == nil || keyOf(run).before(*cursor)) {
-			runs = append(runs, run)
+	type keyed struct {
+		key runKey
+		run map[string]any
+	}
+	var list []keyed
+	for _, run := range d.runs[agentID] {
+		if k := keyOf(run); cursor == nil || k.before(*cursor) {
+			list = append(list, keyed{k, run})
 		}
 	}
-	sort.Slice(runs, func(i, j int) bool { return keyOf(runs[j]).before(keyOf(runs[i])) })
-	if len(runs) > limit {
-		runs = runs[:limit]
-		last := keyOf(runs[limit-1])
+	sort.Slice(list, func(i, j int) bool { return list[j].key.before(list[i].key) })
+	if len(list) > limit {
+		list = list[:limit]
+		last := list[limit-1].key
 		w.Header().Set("X-Agent-Tasks-Next-Cursor", last.at.UTC().Format(time.RFC3339Nano)+"|"+last.id)
 	}
-	if runs == nil {
-		runs = []map[string]any{}
+	runs := []map[string]any{}
+	for _, k := range list {
+		runs = append(runs, k.run)
 	}
 	writeJSON(w, http.StatusOK, runs)
 }

@@ -69,7 +69,7 @@ const taskJSON = `{"id":"t-1","agent_id":"a-1","runtime_id":"rt-1","issue_id":"i
 "attribution":{"source":"delegation","precise":true,
  "initiator":{"id":"u-1","name":"Ana","email":"ana@example.com","avatar_url":"x"},
  "originator":{"id":"u-2","name":"José","email":"jose@example.com"},
- "evidence":{"kind":"comment","ref_id":"c-1"}},
+ "evidence":{"kind":"comment","ref_id":"c-1"},"delegated_from_task_id":"t-0","retry_of_task_id":"t-9"},
 "usage":[{"provider":"anthropic","model":"opus","input_tokens":100,"output_tokens":20,"cache_read_tokens":5,"cache_write_tokens":1,"cost_usd_ticks":9}]}`
 
 // taskServer answers GET /api/agents/{id}/tasks with a body and a next cursor.
@@ -99,7 +99,7 @@ func TestAgentTasksKeepsOnlyTheAllowList(t *testing.T) {
 	ts, c := newTaskServer(t, 200, "["+taskJSON+`,{"id":"t-2","agent_id":"a-1","status":"completed","restricted":true,
 "created_at":"2026-12-08T09:00:00Z","started_at":null,"completed_at":null,"chat_session_id":""}]`,
 		"2026-12-08T09:00:00Z|t-2")
-	got, err := c.AgentTasks(context.Background(), "mul_x", "ws-1", "a-1", 200, "2026-12-09T00:00:00Z|ffffffff-ffff-ffff-ffff-ffffffffffff")
+	got, err := c.AgentTasks(context.Background(), "mul_x", "ws-1", "a-1", 200, "2026-12-09T00:00:00Z|ffffffff-ffff-ffff-ffff-ffffffffffff", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,8 @@ func TestAgentTasksKeepsOnlyTheAllowList(t *testing.T) {
 			StartedAt:   multica.Time{Time: time.Date(2026, 12, 8, 10, 0, 5, 0, time.UTC)},
 			CompletedAt: multica.Time{Time: time.Date(2026, 12, 8, 13, 2, 5, 0, time.UTC)},
 			Attribution: &multica.Attribution{Source: "delegation",
-				Initiator: &multica.Person{ID: "u-1", Name: "Ana"}, Originator: &multica.Person{ID: "u-2", Name: "José"}},
+				Initiator: &multica.Person{ID: "u-1", Name: "Ana"}, Originator: &multica.Person{ID: "u-2", Name: "José"},
+				Evidence: &multica.Evidence{Kind: "comment"}, DelegatedFrom: "t-0"},
 			Usage: []multica.Usage{{Model: "opus", InputTokens: 100, OutputTokens: 20, CacheReadTokens: 5, CacheWriteTokens: 1}},
 		}, {
 			ID: "t-2", AgentID: "a-1", Status: "completed", Restricted: true,
@@ -132,7 +133,7 @@ func TestAgentTasksKeepsOnlyTheAllowList(t *testing.T) {
 
 func TestAgentTasksLastPage(t *testing.T) {
 	ts, c := newTaskServer(t, 200, "[]", "")
-	got, err := c.AgentTasks(context.Background(), "mul_x", "ws-1", "a-1", 50, "")
+	got, err := c.AgentTasks(context.Background(), "mul_x", "ws-1", "a-1", 50, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,9 +145,19 @@ func TestAgentTasksLastPage(t *testing.T) {
 	}
 }
 
+func TestAgentTasksWithoutTokens(t *testing.T) {
+	ts, c := newTaskServer(t, 200, "[]", "")
+	if _, err := c.AgentTasks(context.Background(), "mul_x", "ws-1", "a-1", 50, "", false); err != nil {
+		t.Fatal(err)
+	}
+	if ts.uris[0] != "/api/agents/a-1/tasks?limit=50" {
+		t.Errorf("uri %s", ts.uris[0])
+	}
+}
+
 func TestAgentTasksErrorHasNoID(t *testing.T) {
 	_, c := newTaskServer(t, 403, `{"error":"you do not have access to this agent"}`, "")
-	_, err := c.AgentTasks(context.Background(), "mul_x", "ws-1", "a-secret-id", 50, "")
+	_, err := c.AgentTasks(context.Background(), "mul_x", "ws-1", "a-secret-id", 50, "", true)
 	if multica.StatusOf(err) != 403 {
 		t.Fatalf("err %v", err)
 	}

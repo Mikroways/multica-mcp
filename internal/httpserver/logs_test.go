@@ -464,3 +464,87 @@ func TestDirectoryLogsNeverContainPeople(t *testing.T) {
 		}
 	}
 }
+
+// uso_personas (LABSMW-239): no person, email, title or comment in the logs,
+// also when Multica fails with those values in the body.
+func TestPeopleUseLogsNeverContainPeople(t *testing.T) {
+	e := newEnvLog(t, true)
+	fake := e.linking.Fake
+	user := fake.AddUser(oauthtest.Email, multicatest.Workspace{ID: "ws-1", Name: "Acme", Slug: "acme", IssuePrefix: "MW"})
+	fake.AddMember("ws-1", user, "Ana Pérez")
+	fake.AddAgent("ws-1", "agent-1", "Ingeniero")
+	now := time.Now().UTC()
+	is := fake.AddIssue("ws-1", multicatest.Issue{Title: "SECRET-TITLE", Description: "SECRET-DESCRIPTION",
+		CreatorType: "member", CreatorID: user, CreatedAt: now.Add(-time.Hour)})
+	fake.AddComment("ws-1", multicatest.Comment{IssueID: is.ID, AuthorType: "member", AuthorID: user, Content: "SECRET-COMMENT", CreatedAt: now.Add(-time.Minute)})
+	fake.AddRun("ws-1", map[string]any{"id": "t-1", "agent_id": "agent-1", "status": "completed",
+		"created_at": now.Add(-time.Hour).Format(time.RFC3339), "attribution": map[string]any{"source": "direct_human",
+			"originator": map[string]any{"id": "user-out", "name": "Raúl", "email": "raul@example.com"}}})
+	// A chain, on an archived agent with its configuration.
+	fake.AddAgent("ws-1", "agent-old", "Viejo")
+	fake.SetAgentJSON("ws-1", "agent-old", map[string]any{"archived_at": "2026-12-10T00:00:00Z",
+		"mcp_config": map[string]any{"token": "SECRET-MCP"}, "custom_args": []string{"SECRET-ARGS"}})
+	fake.AddRun("ws-1", map[string]any{"id": "run-child", "agent_id": "agent-old", "status": "completed",
+		"created_at": now.Add(-time.Hour).Format(time.RFC3339), "attribution": map[string]any{"source": "delegation",
+			"delegated_from_task_id": "run-parent", "originator": map[string]any{"id": "user-out", "name": "Raúl"}}})
+	token := e.signer.Token("user-a", nil)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(context.Background(),
+		&mcp.StreamableClientTransport{Endpoint: e.public.URL + "/mcp",
+			HTTPClient: &http.Client{Transport: bearer{token}, Timeout: 10 * time.Second}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	callT := func(name string, args map[string]any) *mcp.CallToolResult {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return res
+	}
+	callT("vincular_cuenta", map[string]any{})
+	callT("confirmar_codigo", map[string]any{"codigo": fake.Code(oauthtest.Email)})
+	pat := fake.PATs()[0]
+	secrets := []string{"Ana Pérez", "Raúl", "raul@example.com", "user-out", multicatest.MemberEmail(user),
+		"SECRET-TITLE", "SECRET-DESCRIPTION", "SECRET-COMMENT", is.ID, "2026-12-01",
+		"run-child", "run-parent", "agent-old", "Viejo", "SECRET-MCP", "SECRET-ARGS"}
+	body := `{"error":"` + strings.Join(secrets, " ") + " " + pat + `"}`
+
+	if res := callT("uso_personas", map[string]any{}); res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "Raúl: 2 ejecuciones") {
+		t.Fatalf("error: %+v", res.Content[0])
+	}
+	callT("uso_personas", map[string]any{"desde": "2026-12-01"}) // not a valid date
+	wants := []string{`"tool":"uso_personas"`, `"multica_status":403`, `"reason":"other"`}
+	for pattern, route := range map[string]string{
+		"POST /api/issues/table/facets":      "/api/issues/table/facets",
+		"POST /api/issues/table/rows":        "/api/issues/table/rows",
+		"GET /api/issues/{id}/comments":      "/api/issues/{id}/comments",
+		"GET /api/agents":                    "/api/agents",
+		"GET /api/agents/{id}/tasks":         "/api/agents/{id}/tasks",
+		"GET /api/workspaces/{wsid}/members": "/api/workspaces/{id}/members",
+	} {
+		// 403, except where it means "nothing to see" for one issue or agent.
+		if !strings.Contains(pattern, "{id}") {
+			fake.FailNext(pattern, 403, body)
+			callT("uso_personas", map[string]any{})
+		}
+		fake.FailNext(pattern, 400, body)
+		callT("uso_personas", map[string]any{})
+		fake.FailNext(pattern, 200, body[:len(body)-1]) // not valid JSON
+		callT("uso_personas", map[string]any{})
+		wants = append(wants, `"multica_route":"`+route+`"`)
+	}
+
+	logs := e.logs.String()
+	for _, want := range wants {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("logs do not contain %s (the test needs real log lines):\n%s", want, logs)
+		}
+	}
+	for _, s := range append(secrets, token, pat, oauthtest.Email) {
+		if strings.Contains(logs, s) {
+			t.Fatalf("logs contain a test value %q", s)
+		}
+	}
+}

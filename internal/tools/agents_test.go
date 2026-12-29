@@ -208,15 +208,26 @@ func TestRunHistory(t *testing.T) {
 }
 
 func TestRunOrigins(t *testing.T) {
-	cases := []struct{ source, want string }{
-		{"direct_human", "persona"}, {"comment_source", "persona"}, {"delegation", "delegacion"},
-		{"rule_owner", "autopilot"}, {"owner_fallback", "sin_atribuir"}, {"backfill", "sin_atribuir"},
-		{"unattributed", "sin_atribuir"}, {"", "sin_atribuir"}, {"something_new", "sin_atribuir"},
+	cases := []struct{ source, evidence, want string }{
+		{"direct_human", "issue_assignment", "persona"}, {"comment_source", "comment", "persona"}, {"delegation", "comment", "delegacion"},
+		{"rule_owner", "autopilot_run", "autopilot"}, {"trigger_owner", "autopilot_run", "autopilot"},
+		// An autopilot that creates an issue.
+		{"trigger_owner", "issue_assignment", "autopilot"}, {"trigger_owner", "", "autopilot"},
+		// A wakeup of an issue is not an autopilot (LABSMW-239).
+		{"trigger_owner", "issue_wakeup", "sin_atribuir"},
+		// A wakeup of the system has the source of its issue.
+		{"direct_human", "issue_wakeup", "sin_atribuir"}, {"rule_owner", "issue_wakeup", "sin_atribuir"},
+		{"delegation", "issue_wakeup", "delegacion"},
+		{"owner_fallback", "", "sin_atribuir"}, {"backfill", "", "sin_atribuir"},
+		{"unattributed", "", "sin_atribuir"}, {"", "", "sin_atribuir"}, {"something_new", "", "sin_atribuir"},
 	}
 	e := newAgentEnv(t)
 	for i, c := range cases {
-		e.fake.AddRun("ws-1", run(fmt.Sprintf("t-%02d", i), "agent-1", fmt.Sprintf("2026-12-08T10:%02d:00Z", i), "completed",
-			map[string]any{"source": c.source, "precise": true, "initiator": person("u-a", "Ana"), "originator": person("u-a", "Ana")}))
+		attr := map[string]any{"source": c.source, "precise": true, "initiator": person("u-a", "Ana"), "originator": person("u-a", "Ana")}
+		if c.evidence != "" {
+			attr["evidence"] = map[string]any{"kind": c.evidence, "ref_id": "ref-1"}
+		}
+		e.fake.AddRun("ws-1", run(fmt.Sprintf("t-%02d", i), "agent-1", fmt.Sprintf("2026-12-08T10:%02d:00Z", i), "completed", attr))
 	}
 	_, _, st := e.tool(t, "historial_ejecuciones", map[string]any{"desde": "2026-12-08T00:00:00Z", "hasta": "2026-12-09T00:00:00Z"})
 	runs := st["ejecuciones"].([]any)
@@ -227,7 +238,7 @@ func TestRunOrigins(t *testing.T) {
 	for i, c := range cases {
 		r := runs[len(runs)-1-i].(map[string]any)
 		if r["id"] != fmt.Sprintf("t-%02d", i) || r["origen"] != c.want {
-			t.Errorf("source %q: got %v, want origen %s", c.source, r, c.want)
+			t.Errorf("source %q, evidence %q: got %v, want origen %s", c.source, c.evidence, r, c.want)
 		}
 	}
 }
@@ -417,7 +428,7 @@ type runsStub struct {
 	read func(agent string, from int) []multica.Run
 }
 
-func (s *runsStub) AgentTasks(_ context.Context, _, _, agent string, limit int, before string) (multica.RunPage, error) {
+func (s *runsStub) AgentTasks(_ context.Context, _, _, agent string, limit int, before string, _ bool) (multica.RunPage, error) {
 	from := 0
 	if n, err := strconv.Atoi(before); err == nil {
 		from = n
