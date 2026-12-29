@@ -23,7 +23,7 @@ import (
 const busy = "Probá de nuevo en un minuto."
 
 // slowAPI is the real client, except that a search of "lento" and a read of
-// the runs of an agent or a runtime wait: the test says when each one ends, and how.
+// the runs of an agent or a runtime, or of the token use, wait: the test says when each one ends, and how.
 type slowAPI struct {
 	tools.API
 	started chan struct{} // one value per read that started
@@ -60,6 +60,14 @@ func (s *slowAPI) AgentTasks(ctx context.Context, _, _, _ string, _ int, _ strin
 
 func (s *slowAPI) RuntimeHours(ctx context.Context, _, _, _ string, _ int, _ string) ([]multica.HourRuns, error) {
 	return nil, s.wait(ctx)
+}
+
+func (s *slowAPI) UsageDaily(ctx context.Context, _, _ string, _ int, _ string) (multica.UsageReport, error) {
+	return multica.UsageReport{}, s.wait(ctx)
+}
+
+func (s *slowAPI) UsageByAgent(ctx context.Context, _, _ string, _ int, _ string) (multica.UsageReport, error) {
+	return multica.UsageReport{}, s.wait(ctx)
 }
 
 func (s *slowAPI) GetIssue(ctx context.Context, bearer, ws, ref string) (multica.Issue, error) {
@@ -126,7 +134,20 @@ var (
 	runHistory = &mcp.CallToolParams{Name: "historial_ejecuciones", Arguments: map[string]any{}}
 	peopleUse  = &mcp.CallToolParams{Name: "uso_personas", Arguments: map[string]any{}}
 	activity   = &mcp.CallToolParams{Name: "actividad_runtime", Arguments: map[string]any{}}
+	tokenUse   = &mcp.CallToolParams{Name: "uso_runtime", Arguments: map[string]any{}}
+	agentUse   = &mcp.CallToolParams{Name: "uso_runtime", Arguments: map[string]any{"agente": "Ingeniero"}}
+
+	longReads = []*mcp.CallToolParams{slowSearch, runHistory, peopleUse, activity, tokenUse, agentUse}
 )
+
+// callName is the name of a subtest. Two calls need two names: Go adds "#01" to
+// a repeated one, and SQLite cuts the path of the test database at the "#".
+func callName(p *mcp.CallToolParams) string {
+	if p == agentUse {
+		return p.Name + " con agente"
+	}
+	return p.Name
+}
 
 // start starts a long read and waits until it reads from Multica.
 func (l *longEnv) start(t *testing.T, e *env, p *mcp.CallToolParams) *longCall {
@@ -148,11 +169,11 @@ func (l *longEnv) start(t *testing.T, e *env, p *mcp.CallToolParams) *longCall {
 	return c
 }
 
-// refused checks that the 4 tools answer at once that the user has to wait,
+// refused checks that the 5 tools answer at once that the user has to wait,
 // and that they do not read from Multica.
 func (l *longEnv) refused(t *testing.T, e *env) {
 	t.Helper()
-	for _, p := range []*mcp.CallToolParams{slowSearch, runHistory, peopleUse, activity} {
+	for _, p := range longReads {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		res, err := e.cs.CallTool(ctx, p)
 		cancel()
@@ -168,7 +189,7 @@ func (l *longEnv) refused(t *testing.T, e *env) {
 	}
 }
 
-// A user has 2 long reads at a time, of the 4 tools together. The short reads
+// A user has 2 long reads at a time, of the 5 tools together. The short reads
 // of that user, and the long reads of the others, go on.
 func TestLongReadsPerUser(t *testing.T) {
 	l := newLongEnv(t, 2)
@@ -187,6 +208,8 @@ func TestLongReadsPerUser(t *testing.T) {
 		}
 	}
 	l.start(t, l.users[1], peopleUse)
+	l.start(t, l.users[1], tokenUse)
+	l.refused(t, l.users[1])
 }
 
 // All the users together have 8 long reads at a time.
@@ -222,7 +245,7 @@ func waitForPlace(t *testing.T, l *longEnv, e *env) {
 
 // A long read gives its place back, and only its own, however it ends.
 func TestLongReadsGiveThePlaceBack(t *testing.T) {
-	for _, p := range []*mcp.CallToolParams{slowSearch, runHistory, peopleUse, activity} {
+	for _, p := range longReads {
 		for name, end := range map[string]func(l *longEnv, c *longCall){
 			"al terminar": func(l *longEnv, _ *longCall) { l.api.finish <- nil },
 			"con error": func(l *longEnv, _ *longCall) {
@@ -230,7 +253,7 @@ func TestLongReadsGiveThePlaceBack(t *testing.T) {
 			},
 			"con cancelación": func(_ *longEnv, c *longCall) { c.cancel() },
 		} {
-			t.Run(p.Name+"/"+name, func(t *testing.T) {
+			t.Run(callName(p)+"/"+name, func(t *testing.T) {
 				l := newLongEnv(t, 1)
 				l.start(t, l.users[0], p)
 				last := l.start(t, l.users[0], p)
@@ -277,6 +300,7 @@ func TestLongReadsTimeLimit(t *testing.T) {
 		"historial_ejecuciones": {call: runHistory, want: slowRuns},
 		"uso_personas":          {call: peopleUse, want: slowUse},
 		"actividad_runtime":     {call: activity, want: slowActivity},
+		"uso_runtime":           {call: tokenUse, want: slowActivity},
 		// The runs are complete, but not the identifiers of their issues.
 		"historial_ejecuciones/issues": {call: runHistory, want: slowRuns, runs: []multica.Run{
 			{ID: "r-1", AgentID: "agent-1", IssueID: "i-1", Status: "completed", CreatedAt: multica.Time{Time: time.Now().Add(-time.Hour)}}}},
@@ -296,7 +320,7 @@ func TestLongReadsTimeLimit(t *testing.T) {
 					t.Fatalf("error %v, %q", res.IsError, text)
 				}
 				st, _ := res.StructuredContent.(map[string]any)
-				if st["total"] == 1.0 || list(st, "issues")+list(st, "ejecuciones")+list(st, "personas")+list(st, "por_hora") > 0 {
+				if st["total"] == 1.0 || list(st, "issues")+list(st, "ejecuciones")+list(st, "personas")+list(st, "por_hora")+list(st, "por_dia") > 0 || st["resumen"] != nil && st["workspace_id"] != "" {
 					t.Errorf("the error has a part of the data: %v", st)
 				}
 			}
@@ -346,8 +370,8 @@ func (c *cutter) cut() {
 // If the client goes away without a cancellation, the read goes on: the time
 // limit gives the place back.
 func TestLongReadsTimeLimitWithoutTheClient(t *testing.T) {
-	for _, p := range []*mcp.CallToolParams{slowSearch, runHistory, peopleUse, activity} {
-		t.Run(p.Name, func(t *testing.T) {
+	for _, p := range longReads {
+		t.Run(callName(p), func(t *testing.T) {
 			l := newLongEnvWith(t, 1, 2*time.Second)
 			c := newCutter()
 			gone := &env{fake: l.users[0].fake, cs: l.site.connectVia(t, c, "user-0",

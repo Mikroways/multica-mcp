@@ -268,7 +268,7 @@ Reglas de las respuestas:
 - Nombres: podés decir una parte del nombre, sin tildes. Si hay más de una coincidencia, Claude te pregunta. Si 2 nombres son iguales, la pregunta trae el tipo y el id de cada uno. Ejemplo: "ana.ruiz (invitado, id …)". El tipo es persona, invitado, agente o squad; un proyecto o un workspace no lleva tipo. Podés responder con el id completo o con sus primeros 8 caracteres.
 - Personas: las herramientas dan el nombre. Algunas dan también el id. Ninguna da el email de la cuenta (ver [Nombres de personas](#nombres-de-personas)).
 - Issues: podés decir el identificador (`ACME-182`) o sólo el número (`182`).
-- `buscar_issues` con fecha, `historial_ejecuciones`, `uso_personas` y `actividad_runtime` tienen un límite de llamadas simultáneas (ver [Lecturas largas simultáneas](#lecturas-largas-simultáneas)).
+- `buscar_issues` con fecha, `historial_ejecuciones`, `uso_personas`, `actividad_runtime` y `uso_runtime` tienen un límite de llamadas simultáneas (ver [Lecturas largas simultáneas](#lecturas-largas-simultáneas)).
 
 ### Filtro por fecha
 
@@ -961,6 +961,7 @@ Resultado estructurado (un modelo y un día):
 ```
 
 - `resumen` y `por_modelo` son el total del período, en todas las páginas. `por_dia` trae sólo los días con uso. `total` es la cantidad de esos días.
+- **Tope de modelos:** `por_modelo` y cada `modelos` de `por_dia` traen hasta 20 modelos, el de más tokens primero. Si hay más, un elemento más, "otros", suma los tokens y el costo del resto. Ese elemento trae `modelos_agrupados`, con la cantidad de modelos que suma, y `proveedor` vacío. Un modelo real no trae `modelos_agrupados`, aunque se llame "otros". El texto lo muestra así: "otros (3 modelos), 1200".
 - Desde un millón, el texto da millones con 1 decimal, sin redondear hacia arriba. El resultado estructurado trae los números exactos.
 - **Costo:** es el que informó el proveedor. El MCP no lo estima. La mayoría de los proveedores no lo informa: en ese caso la respuesta no trae `costo_usd` y el texto dice "Multica no tiene el costo de estos tokens.". Si sólo una parte de los tokens tiene costo, `costo_usd` es el de esa parte. `tokens_sin_costo` dice cuántos quedan afuera. El costo puede ser distinto del costo que muestra la web de Multica, que estima lo que falta con una tabla de precios.
 - **Agentes privados:** el total del workspace incluye los tokens de todos los agentes. Si no sos owner ni admin, Multica no separa los agentes privados que no ves. Los junta en un grupo, con los agentes internos de Multica (por ejemplo, el que ayuda a crear agentes). Para ver ese grupo, pedí `agente` = "agentes privados". Para un owner o admin, ese grupo tiene sólo los agentes internos.
@@ -1020,18 +1021,18 @@ Límites:
 
 ### Lecturas largas simultáneas
 
-`buscar_issues` con fecha, `historial_ejecuciones`, `uso_personas` y `actividad_runtime` hacen muchas lecturas de Multica en una llamada. Muchas a la vez pueden usar toda la memoria del pod y cortar el servicio para todos. Por eso el MCP las limita:
+`buscar_issues` con fecha, `historial_ejecuciones`, `uso_personas` y `actividad_runtime` hacen muchas lecturas de Multica en una llamada. `uso_runtime` hace una sola, pero puede ser grande: hasta 1 MB. Muchas llamadas a la vez pueden usar toda la memoria del pod y cortar el servicio para todos. Por eso el MCP las limita:
 
-- 2 a la vez por usuario, sumando las 4 herramientas.
+- 2 a la vez por usuario, sumando las 5 herramientas.
 - 8 a la vez en total, por pod.
 
-Si no hay lugar, la respuesta es un error que dice "Probá de nuevo en un minuto.". La llamada no espera en cola y no lee los issues, los comentarios ni las ejecuciones. El lugar queda libre cuando la otra llamada termina, falla o se cancela.
+Si no hay lugar, la respuesta es un error que dice "Probá de nuevo en un minuto.". La llamada no espera en cola y no lee los issues, los comentarios, las ejecuciones ni el uso de tokens. El lugar queda libre cuando la otra llamada termina, falla o se cancela.
 
 Cerrar la app puede no cancelar la llamada: el MCP sigue leyendo. Por eso cada llamada tiene un máximo de 60 segundos desde que toma el lugar. Al vencer, el lugar queda libre y la respuesta es un error, sin datos parciales:
 
 - `historial_ejecuciones`: "La lectura tardó más de un minuto y la corté. Pedí un rango más corto o un solo agente."
 - `uso_personas`: "La lectura tardó más de un minuto y la corté. Pedí un rango más corto o más reciente."
-- `actividad_runtime`: "La lectura tardó más de un minuto y la corté. Pedí menos días."
+- `actividad_runtime` y `uso_runtime`: "La lectura tardó más de un minuto y la corté. Pedí menos días."
 - `buscar_issues` con fecha: "La búsqueda tardó más de un minuto y la corté. Probá con un texto más preciso o con un proyecto."
 
 El máximo de 30 segundos de la [búsqueda por fecha](#búsqueda-por-fecha) es sólo para leer los resultados. Los 60 segundos incluyen también la lectura del proyecto y de los nombres.

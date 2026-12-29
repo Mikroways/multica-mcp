@@ -29,6 +29,8 @@ const (
 	// privateAgents is the name of the row multica.RestrictedAgents.
 	privateAgents = "agentes privados"
 	peakHours     = 3
+	// otherModels is the name of the sum of the models over maxItems.
+	otherModels = "otros"
 )
 
 // WindowInput holds the parameters of a window in days.
@@ -86,17 +88,18 @@ func (u *TokenUse) add(r multica.UsageRow) {
 
 func (u *TokenUse) tokens() int64 { return u.Input + u.Output + u.CacheRead + u.CacheWrite }
 
-// ModelUse is the token use of one model.
+// ModelUse is the token use of one model, or of all the models over maxItems.
 type ModelUse struct {
-	Provider string `json:"proveedor"`
+	Provider string `json:"proveedor" jsonschema:"Vacío en el elemento que suma el resto de los modelos."`
 	Model    string `json:"modelo"`
+	Grouped  int    `json:"modelos_agrupados,omitempty" jsonschema:"Sólo en el elemento 'otros' que suma el resto de los modelos: cuántos suma. Un modelo real no lo tiene, aunque se llame 'otros'."`
 	TokenUse
 }
 
 // DayUse is the token use of one day.
 type DayUse struct {
 	Day    string     `json:"dia" jsonschema:"Día en la zona horaria, por ejemplo 2026-12-28."`
-	Models []ModelUse `json:"modelos"`
+	Models []ModelUse `json:"modelos" jsonschema:"Hasta 20 modelos, el de más tokens primero. Si hay más, un elemento 'otros' suma el resto."`
 }
 
 // RuntimeUseOutput is the structured output of uso_runtime: one page of days.
@@ -106,7 +109,7 @@ type RuntimeUseOutput struct {
 	Agent       string `json:"agente,omitempty" jsonschema:"El agente del filtro, o agentes privados."`
 	Window
 	Summary TokenUse   `json:"resumen" jsonschema:"El total del período, en todas las páginas."`
-	ByModel []ModelUse `json:"por_modelo" jsonschema:"El total del período por modelo, en todas las páginas."`
+	ByModel []ModelUse `json:"por_modelo" jsonschema:"El total del período por modelo, en todas las páginas. Hasta 20 modelos, el de más tokens primero. Si hay más, un elemento 'otros' suma el resto."`
 	NoDays  bool       `json:"sin_detalle_por_dia,omitempty" jsonschema:"true con agente: Multica no da el uso de un agente por día."`
 	Page
 	Cursor string   `json:"cursor,omitempty" jsonschema:"Para la página siguiente: mandalo en cursor con los mismos filtros. No está en la última página."`
@@ -225,7 +228,9 @@ func (m modelSums) add(r multica.UsageRow) {
 	m[k].add(r)
 }
 
-// list returns the models, the one with the most tokens first.
+// list returns the models, the one with the most tokens first. The name of a
+// model is free text of the daemon, and a report can have thousands: the ones
+// over maxItems are one item, with their sum.
 func (m modelSums) list() []ModelUse {
 	out := make([]ModelUse, 0, len(m))
 	for _, u := range m {
@@ -234,7 +239,14 @@ func (m modelSums) list() []ModelUse {
 	slices.SortFunc(out, func(a, b ModelUse) int {
 		return cmp.Or(cmp.Compare(b.tokens(), a.tokens()), cmp.Compare(a.Provider, b.Provider), cmp.Compare(a.Model, b.Model))
 	})
-	return out
+	if len(out) <= maxItems {
+		return out
+	}
+	rest := ModelUse{Model: otherModels, Grouped: len(out) - maxItems}
+	for _, u := range out[maxItems:] {
+		rest.sum(u.TokenUse)
+	}
+	return append(slices.Clone(out[:maxItems]), rest)
 }
 
 // useAgent resolves the agent of uso_runtime. The private agents are one row
@@ -272,79 +284,86 @@ func (h *handlers) runtimeUse(ctx context.Context, req *mcp.CallToolRequest, in 
 			return nil, err
 		}
 
-		read := c.api.UsageDaily
-		if agentID != "" {
-			read = c.api.UsageByAgent
-		}
-		rep, err := read(ctx, c.pat, c.ws.ID, w.days, w.loc.String())
-		if errors.Is(err, multica.ErrTooLarge) {
-			return nil, question("Hay demasiados datos para una respuesta. Pedí menos días.", nil)
-		}
-		if err != nil {
-			return nil, err
-		}
-		limited := rep.LimitDays > 0 && rep.LimitDays < w.days
-		if limited {
-			w.days = rep.LimitDays
-		}
-
-		var sum TokenUse
-		models, byDay := modelSums{}, map[string]modelSums{}
-		first := w.firstDay()
-		for _, r := range rep.Rows {
+		var got RuntimeUseOutput
+		res, err := h.longRead(ctx, c, errDaysTime, func(ctx context.Context) (*mcp.CallToolResult, error) {
+			read := c.api.UsageDaily
 			if agentID != "" {
-				if r.AgentID != agentID {
-					continue
-				}
-			} else {
-				if r.Date < first { // the extra day of Multica
-					continue
-				}
-				if byDay[r.Date] == nil {
-					byDay[r.Date] = modelSums{}
-				}
-				byDay[r.Date].add(r)
+				read = c.api.UsageByAgent
 			}
-			sum.add(r)
-			models.add(r)
-		}
-		days := make([]string, 0, len(byDay))
-		for d := range byDay {
-			days = append(days, d)
-		}
-		slices.Sort(days)
-		slices.Reverse(days)
-
-		pg.total = len(days)
-		out = RuntimeUseOutput{WorkspaceID: c.ws.ID, Agent: oneLine(agent), Window: w.out(), Summary: sum,
-			ByModel: models.list(), NoDays: agentID != "", Page: pg.out(0)}
-		if !pg.inRange() {
-			return plain(pg.outOfRange()), nil
-		}
-
-		var b strings.Builder
-		useCount(&b, sum, agent, w)
-		if limited {
-			fmt.Fprintf(&b, " Multica sólo da los últimos %s de este workspace.", count(w.days, "día", "días"))
-		}
-		if agentID != "" {
-			b.WriteString(" Multica no da el uso de un agente por día: es el total del período.")
-		}
-		b.WriteString(pg.title())
-		b.WriteString("\n" + untrustedHeader + "\nWorkspace: " + clean(c.ws.Name) + ".")
-		modelLine(&b, out.ByModel)
-		lo, hi := pg.bounds()
-		for _, d := range days[lo:hi] {
-			var total TokenUse
-			for _, r := range byDay[d] {
-				total.sum(r.TokenUse)
+			rep, err := read(ctx, c.pat, c.ws.ID, w.days, w.loc.String())
+			if errors.Is(err, multica.ErrTooLarge) {
+				return nil, question("Hay demasiados datos para una respuesta. Pedí menos días.", nil)
 			}
-			fmt.Fprintf(&b, "\n- %s: %s%s.", clean(d), tokenCount(total.tokens()), costText(total))
-			out.ByDay = append(out.ByDay, DayUse{Day: oneLine(d), Models: byDay[d].list()})
+			if err != nil {
+				return nil, err
+			}
+			limited := rep.LimitDays > 0 && rep.LimitDays < w.days
+			if limited {
+				w.days = rep.LimitDays
+			}
+
+			var sum TokenUse
+			models, byDay := modelSums{}, map[string]modelSums{}
+			first := w.firstDay()
+			for _, r := range rep.Rows {
+				if agentID != "" {
+					if r.AgentID != agentID {
+						continue
+					}
+				} else {
+					if r.Date < first { // the extra day of Multica
+						continue
+					}
+					if byDay[r.Date] == nil {
+						byDay[r.Date] = modelSums{}
+					}
+					byDay[r.Date].add(r)
+				}
+				sum.add(r)
+				models.add(r)
+			}
+			days := make([]string, 0, len(byDay))
+			for d := range byDay {
+				days = append(days, d)
+			}
+			slices.Sort(days)
+			slices.Reverse(days)
+
+			pg.total = len(days)
+			got = RuntimeUseOutput{WorkspaceID: c.ws.ID, Agent: oneLine(agent), Window: w.out(), Summary: sum,
+				ByModel: models.list(), NoDays: agentID != "", Page: pg.out(0)}
+			if !pg.inRange() {
+				return plain(pg.outOfRange()), nil
+			}
+
+			var b strings.Builder
+			useCount(&b, sum, agent, w)
+			if limited {
+				fmt.Fprintf(&b, " Multica sólo da los últimos %s de este workspace.", count(w.days, "día", "días"))
+			}
+			if agentID != "" {
+				b.WriteString(" Multica no da el uso de un agente por día: es el total del período.")
+			}
+			b.WriteString(pg.title())
+			b.WriteString("\n" + untrustedHeader + "\nWorkspace: " + clean(c.ws.Name) + ".")
+			modelLine(&b, got.ByModel)
+			lo, hi := pg.bounds()
+			for _, d := range days[lo:hi] {
+				var total TokenUse
+				for _, r := range byDay[d] {
+					total.sum(r.TokenUse)
+				}
+				fmt.Fprintf(&b, "\n- %s: %s%s.", clean(d), tokenCount(total.tokens()), costText(total))
+				got.ByDay = append(got.ByDay, DayUse{Day: oneLine(d), Models: byDay[d].list()})
+			}
+			got.Page = pg.out(hi - lo)
+			got.Cursor = pg.next(&b, hi-lo, hash)
+			return plain(b.String()), nil
+		})
+		if err == nil {
+			out = got
 		}
-		out.Page = pg.out(hi - lo)
-		out.Cursor = pg.next(&b, hi-lo, hash)
-		return plain(b.String()), nil
+		return res, err
 	})
 	out.Notice = untrustedHeader
 	if out.ByModel == nil {
@@ -353,7 +372,7 @@ func (h *handlers) runtimeUse(ctx context.Context, req *mcp.CallToolRequest, in 
 	return res, out, err
 }
 
-// sum adds the tokens and the cost of o, for the text.
+// sum adds the tokens and the cost of o.
 func (u *TokenUse) sum(o TokenUse) {
 	u.add(multica.UsageRow{InputTokens: o.Input, OutputTokens: o.Output, CacheReadTokens: o.CacheRead,
 		CacheWriteTokens: o.CacheWrite, CostTicks: o.ticks, UncostedInput: o.Uncosted})
@@ -393,15 +412,14 @@ func modelLine(b *strings.Builder, models []ModelUse) {
 	if len(models) == 0 {
 		return
 	}
-	parts := make([]string, 0, maxItems)
-	for i, m := range models {
-		if i == maxItems {
-			parts = append(parts, fmt.Sprintf("y %d más", len(models)-maxItems))
-			break
-		}
+	parts := make([]string, 0, len(models))
+	for _, m := range models {
 		name := clean(m.Model)
 		if name == "" {
 			name = "sin modelo"
+		}
+		if m.Grouped > 0 {
+			name += " (" + count(m.Grouped, "modelo", "modelos") + ")"
 		}
 		parts = append(parts, name+", "+number(m.tokens())+costText(m.TokenUse))
 	}
@@ -460,7 +478,7 @@ func (h *handlers) runtimeActivity(ctx context.Context, req *mcp.CallToolRequest
 		w.days = max(2, w.days)
 
 		var got ActivityOutput
-		res, err := h.longRead(ctx, c, errActivityTime, func(ctx context.Context) (*mcp.CallToolResult, error) {
+		res, err := h.longRead(ctx, c, errDaysTime, func(ctx context.Context) (*mcp.CallToolResult, error) {
 			runtimes, err := c.api.Runtimes(ctx, c.pat, c.ws.ID)
 			if err != nil {
 				return nil, err

@@ -3,6 +3,7 @@ package tools_test
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -247,6 +248,127 @@ func TestRuntimeUseTooLarge(t *testing.T) {
 	if isErr || text != "Hay demasiados datos para una respuesta. Pedí menos días." {
 		t.Errorf("text %q", text)
 	}
+}
+
+// addModels adds the use of n models at one time. The model i has more tokens
+// than the model i-1, and only the odd ones have a cost.
+func addModels(e *env, at string, n int) {
+	uses := make([]multicatest.Use, n)
+	for i := range uses {
+		uses[i] = multicatest.Use{At: utc(at), Agent: "agent-1", Provider: "claude", Model: fmt.Sprintf("m-%04d", i),
+			Input: int64(1000 + i), Output: 3, CacheRead: 5, CacheWrite: 7}
+		if i%2 == 1 {
+			uses[i].CostTicks = 10_000_000 // USD 0.001
+		}
+	}
+	e.fake.AddUse("ws-1", uses...)
+}
+
+// sameSum checks that the models add up to total.
+func sameSum(t *testing.T, name string, models []any, total map[string]any) {
+	t.Helper()
+	for _, k := range []string{"tokens_entrada", "tokens_salida", "tokens_cache_lectura", "tokens_cache_escritura", "tokens_sin_costo", "costo_usd"} {
+		var sum float64
+		for _, m := range models {
+			n, _ := m.(map[string]any)[k].(float64)
+			sum += n
+		}
+		if want, _ := total[k].(float64); want == 0 || math.Abs(sum-want) > 1e-6 {
+			t.Errorf("%s: %s adds up to %v, want %v", name, k, sum, want)
+		}
+	}
+}
+
+// LABSMW-216: the name of a model is free text of the daemon. Thousands of
+// models give a short answer, and no token is lost.
+func TestRuntimeUseOfManyModels(t *testing.T) {
+	e := newRuntimeEnv(t)
+	addModels(e, "2026-12-28T15:00:00Z", 3000)
+	text, isErr, st := e.tool(t, "uso_runtime", map[string]any{"dias": 1})
+	if isErr {
+		t.Fatalf("text %q", text)
+	}
+	days := st["por_dia"].([]any)
+	if len(days) != 1 {
+		t.Fatalf("%d days", len(days))
+	}
+	for name, models := range map[string][]any{
+		"por_modelo": st["por_modelo"].([]any), "por_dia": days[0].(map[string]any)["modelos"].([]any),
+	} {
+		if len(models) != 21 {
+			t.Errorf("%s: %d items, want 21", name, len(models))
+			continue
+		}
+		for i, m := range models[:20] {
+			m := m.(map[string]any)
+			if _, ok := m["modelos_agrupados"]; ok || m["modelo"] != fmt.Sprintf("m-%04d", 2999-i) {
+				t.Errorf("%s %d: %v", name, i, m)
+			}
+		}
+		if m := models[20].(map[string]any); m["modelo"] != "otros" || m["proveedor"] != "" || m["modelos_agrupados"] != 2980.0 {
+			t.Errorf("%s: the last item is %v", name, m)
+		}
+		sameSum(t, name, models, st["resumen"].(map[string]any))
+	}
+	// 3000 models: 7,498,500 of input and 15 more of each one.
+	contains(t, text, "7,5 millones de tokens hoy", "\n- 2026-12-28: 7,5 millones de tokens, USD 1,50.",
+		"Por modelo: m-2999, 4014, menos de USD 0,01; m-2998, 4013; ", "; m-2980, 3995; otros (2980 modelos), 7,4 millones, USD 1,49.\n")
+	if len(text) > 2000 {
+		t.Errorf("%d bytes of text", len(text))
+	}
+}
+
+// Each list has its own limit: "otros" is only in the ones with more than 20.
+func TestRuntimeUseModelLimit(t *testing.T) {
+	e := newRuntimeEnv(t)
+	addModels(e, "2026-12-27T15:00:00Z", 20)
+	text, _, st := e.tool(t, "uso_runtime", map[string]any{})
+	if n := len(st["por_modelo"].([]any)); n != 20 || strings.Contains(fmt.Sprint(st)+text, "otros") {
+		t.Errorf("20 models: %d items, %s", n, text)
+	}
+
+	addModels(e, "2026-12-28T15:00:00Z", 21)
+	text, _, st = e.tool(t, "uso_runtime", map[string]any{})
+	days := st["por_dia"].([]any)
+	for name, tc := range map[string]struct {
+		in   any
+		want int
+	}{"por_modelo": {st, 21}, "2026-12-28": {days[0], 21}, "2026-12-27": {days[1], 20}} {
+		in := tc.in.(map[string]any)
+		models, ok := in["modelos"].([]any)
+		if !ok {
+			models = in["por_modelo"].([]any)
+		}
+		if len(models) != tc.want {
+			t.Errorf("%s: %d items, want %d", name, len(models), tc.want)
+		}
+		if tc.want == 21 && models[20].(map[string]any)["modelos_agrupados"] != 1.0 {
+			t.Errorf("%s: the last item is %v", name, models[20])
+		}
+	}
+	contains(t, text, "; otros (1 modelo), ")
+
+	// The use of one agent has the same limit.
+	if _, _, st = e.tool(t, "uso_runtime", map[string]any{"agente": "Ingeniero"}); len(st["por_modelo"].([]any)) != 21 {
+		t.Errorf("agent: %v", st["por_modelo"])
+	}
+}
+
+// A model with the name "otros" is not the sum of the others.
+func TestRuntimeUseOfAModelNamedOtros(t *testing.T) {
+	e := newRuntimeEnv(t)
+	addModels(e, "2026-12-28T15:00:00Z", 25)
+	e.fake.AddUse("ws-1", multicatest.Use{At: utc("2026-12-28T15:00:00Z"), Agent: "agent-1", Provider: "claude", Model: "otros", Input: 9000})
+	text, _, st := e.tool(t, "uso_runtime", map[string]any{})
+	models := st["por_modelo"].([]any)
+	first, last := models[0].(map[string]any), models[len(models)-1].(map[string]any)
+	if _, ok := first["modelos_agrupados"]; ok || first["modelo"] != "otros" || first["proveedor"] != "claude" {
+		t.Errorf("the model: %v", first)
+	}
+	if last["modelo"] != "otros" || last["modelos_agrupados"] != 6.0 {
+		t.Errorf("the sum: %v", last)
+	}
+	contains(t, text, "Por modelo: otros, 9000; ", "; otros (6 modelos), ")
 }
 
 // LABSMW-216: the runs by hour of the day, of all the runtimes that the user
