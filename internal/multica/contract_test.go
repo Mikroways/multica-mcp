@@ -210,6 +210,13 @@ func TestContractBacklog(t *testing.T) {
 		if err != nil || len(agents) != 1 || agents[0].ID != u.agent || agents[0].Source != "issue_assignee" {
 			t.Fatalf("preview of a comment: %+v %v", agents, err)
 		}
+		if _, _, err := c.AddComment(ctx, u.pat, u.ws, is.ID, "Sin menciones", "contract-key-backlog"); err != nil {
+			t.Fatalf("comment: %v", err)
+		}
+		active, err := c.ActiveTasks(ctx, u.pat, u.ws, is.ID)
+		if err != nil || len(active) != 1 || active[0].AgentID != u.agent {
+			t.Fatalf("started by the comment: %+v %v", active, err)
+		}
 	})
 }
 
