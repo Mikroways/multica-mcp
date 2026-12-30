@@ -41,7 +41,7 @@ func TestIssueTableCreatorFacet(t *testing.T) {
 	}
 }
 
-// CommentAuthors keeps who and when, and nothing of the text.
+// CommentAuthors keeps who, the type and when, and nothing of the text.
 func TestCommentAuthors(t *testing.T) {
 	for _, truncated := range []bool{false, true} {
 		var query url.Values
@@ -50,9 +50,9 @@ func TestCommentAuthors(t *testing.T) {
 			if truncated {
 				w.Header().Set("X-Comments-Truncated", "true")
 			}
-			fmt.Fprint(w, `[{"id":"c-1","author_type":"member","author_id":"u-1","content":"SECRET","created_at":"2026-12-08T10:00:00Z"},
+			fmt.Fprint(w, `[{"id":"c-1","type":"comment","author_type":"member","author_id":"u-1","content":"SECRET","created_at":"2026-12-08T10:00:00Z"},
 {"id":"c-2","author_type":"member","author_id":"u-1","content":"","created_at":"2026-12-08T11:00:00Z","deleted_at":"2026-12-08T12:00:00Z"},
-{"id":"c-3","author_type":"agent","author_id":"a-1","content":"SECRET","created_at":"2026-12-08T13:00:00Z"}]`)
+{"id":"c-3","type":"system","author_type":"agent","author_id":"a-1","content":"SECRET","created_at":"2026-12-08T13:00:00Z"}]`)
 		}))
 		c := multica.New(srv.URL, nil, "test")
 		from := time.Date(2026, 12, 7, 0, 0, 0, 0, time.FixedZone("ART", -3*3600))
@@ -62,6 +62,7 @@ func TestCommentAuthors(t *testing.T) {
 			t.Fatalf("comments %+v, more %v, %v", got, more, err)
 		}
 		if got[0].AuthorType != "member" || got[0].AuthorID != "u-1" || got[1].AuthorType != "agent" || got[1].AuthorID != "a-1" ||
+			got[0].Type != "comment" || got[1].Type != "system" ||
 			!got[0].CreatedAt.Equal(time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)) {
 			t.Errorf("comments %+v", got)
 		}

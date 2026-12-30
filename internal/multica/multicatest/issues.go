@@ -1,6 +1,7 @@
 package multicatest
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -26,11 +27,13 @@ var issueEpoch = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 
 // Comment is a comment of the fake server. A zero CreatedAt is one minute
 // after the comment before. Deleted is a tombstone: a deleted comment that
-// keeps its replies (its content is empty).
+// keeps its replies (its content is empty). An empty Type is "comment", as in
+// Multica.
 type Comment struct {
 	ID, IssueID, AuthorType, AuthorID, Content, ParentID string
 	CreatedAt                                            time.Time
 	Deleted                                              bool
+	Type                                                 string // comment, progress_update, status_change or system
 }
 
 // Task is an agent task of the fake server.
@@ -807,7 +810,7 @@ func (s *Server) listComments(w http.ResponseWriter, r *http.Request, d *directo
 			continue
 		}
 		m := map[string]any{"id": c.ID, "issue_id": c.IssueID, "author_type": c.AuthorType, "author_id": c.AuthorID,
-			"content": c.Content, "parent_id": nil, "created_at": c.CreatedAt.UTC().Format(time.RFC3339)}
+			"type": cmp.Or(c.Type, "comment"), "content": c.Content, "parent_id": nil, "created_at": c.CreatedAt.UTC().Format(time.RFC3339)}
 		if c.ParentID != "" {
 			m["parent_id"] = c.ParentID
 		}

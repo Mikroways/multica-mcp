@@ -833,7 +833,7 @@ Dónde va cada cosa:
 - `autopilots`: el total de ejecuciones que arrancó un autopilot, y las que siguieron de ellas. No cuentan para la persona que lo creó. `directas` dice cuántas arrancó el autopilot.
 - `wakeups`: lo mismo, para los wakeups de issues. No cuentan para una persona.
 - `sin_atribuir`: el total de ejecuciones que Multica no explica. Incluye las ejecuciones sobre proyectos privados que no ves y las delegaciones en las que Multica no dice quién las originó.
-- Los comentarios del sistema y de los plugins no cuentan.
+- Los comentarios del sistema y de los plugins no cuentan. Los mensajes de error que Multica escribe cuando una ejecución falla son comentarios del sistema, aunque su autor sea el agente.
 
 Datos que la respuesta nunca trae: emails, títulos, descripciones, textos de comentarios, e identificadores de issues o de ejecuciones.
 

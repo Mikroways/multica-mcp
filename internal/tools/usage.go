@@ -194,8 +194,13 @@ func (u *usage) addCreators(values []multica.FacetCount) {
 }
 
 // addComment counts a comment. The ones of the system and of a plugin have no
-// person and no agent.
+// person and no agent. Multica writes the error of a failed run with the type
+// system and the agent as the author (task.go, createAgentComment): nobody
+// wrote it.
 func (u *usage) addComment(c multica.CommentAuthor) {
+	if c.Type == "system" {
+		return
+	}
 	switch c.AuthorType {
 	case "member":
 		u.person(c.AuthorID, "").Comments++

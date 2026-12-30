@@ -186,6 +186,58 @@ func TestContractUsage(t *testing.T) {
 	})
 }
 
+// LABSMW-258: Multica writes the error of a failed run as a comment of the
+// agent, and only its type tells it apart from a comment that the agent wrote.
+func TestContractFailedRunComment(t *testing.T) {
+	base := os.Getenv("MULTICA_CONTRACT_URL")
+	code := os.Getenv("MULTICA_CONTRACT_DEV_CODE")
+	if base == "" || code == "" {
+		t.Skip("MULTICA_CONTRACT_URL and MULTICA_CONTRACT_DEV_CODE are not set (use test/contract/run.sh)")
+	}
+	ctx := context.Background()
+	c := multica.New(base, &http.Client{Timeout: 15 * time.Second}, "contract")
+	u := newContractUser(t, c, base, code)
+
+	is, err := c.CreateIssue(ctx, u.pat, u.ws, multica.NewIssue{Title: "Uso falla", Status: "todo", AssigneeType: "agent", AssigneeID: u.agent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lastRun(t, c, u, 1)
+	runtimes, err := c.Runtimes(ctx, u.pat, u.ws)
+	if err != nil || len(runtimes) != 1 {
+		t.Fatalf("runtimes: %+v %v", runtimes, err)
+	}
+	// The daemon takes the run and says that it failed.
+	var claim struct {
+		Task *struct {
+			ID string `json:"id"`
+		} `json:"task"`
+	}
+	raw(t, base, http.MethodPost, "/api/daemon/runtimes/"+runtimes[0].ID+"/tasks/claim", u.jwt, "", map[string]any{}, &claim)
+	if claim.Task == nil {
+		t.Fatal("no run to take")
+	}
+	raw(t, base, http.MethodPost, "/api/daemon/tasks/"+claim.Task.ID+"/fail", u.jwt, "",
+		map[string]any{"error": "Error inventado", "failure_reason": "agent_error"}, nil)
+	if _, _, err := c.AddComment(ctx, u.pat, u.ws, is.ID, "Comentario", "contract-usage-failed"); err != nil {
+		t.Fatal(err)
+	}
+
+	list, _, err := c.CommentAuthors(ctx, u.pat, u.ws, is.ID, time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, cm := range list {
+		got = append(got, cm.AuthorType+" "+cm.Type)
+	}
+	// Both can have the same second.
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"agent system", "member comment"}) {
+		t.Fatalf("comments: %q", got)
+	}
+}
+
 // lastRun waits for the agent of u to have n runs, and returns the attribution
 // of the last one.
 func lastRun(t *testing.T, c *multica.Client, u contractUser, n int) multica.Attribution {
