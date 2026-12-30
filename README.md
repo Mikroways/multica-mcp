@@ -1302,7 +1302,7 @@ Estas llamadas guardan en memoria lo que leen de Multica, por ejemplo listas de 
 
 Las [lecturas largas](#lecturas-largas-simultáneas) tienen su propio límite y no ocupan estos lugares. `estado_cuenta`, `probar_confirmacion`, `vincular_cuenta`, `confirmar_codigo` y `desvincular_cuenta` no tienen ninguno de los 2 límites.
 
-Si no hay lugar, la llamada espera hasta 10 segundos. Si en ese tiempo se libera un lugar, la llamada sigue y responde como siempre. Si no, no lee nada de Multica y la respuesta es un error que dice la causa:
+Si no hay lugar, la llamada espera hasta 10 segundos. Un usuario puede tener hasta 16 llamadas en espera. La siguiente recibe el error en el momento. Si en esos 10 segundos se libera un lugar, la llamada sigue y responde como siempre. Si no, no lee nada de Multica y la respuesta es un error que dice la causa:
 
 - Límite por usuario: "Ya tenés 4 consultas en curso. Esperá a que termine una y probá de nuevo."
 - Límite por pod: "El servicio está ocupado con otras consultas. Probá de nuevo en un minuto."
@@ -1311,7 +1311,7 @@ Si se cumplen los 2 límites, la respuesta es la del límite por usuario.
 
 Una lectura corta tiene un máximo de 60 segundos desde que toma el lugar. Al vencer, el lugar queda libre y la respuesta es "Multica no responde. Probá en un rato.". Si sólo faltaban nombres, la respuesta sale igual, con un texto como "un agente" en lugar del nombre. Una escritura no tiene ese máximo: cortarla puede dejarla a medias.
 
-Mientras una escritura espera la confirmación del usuario, no ocupa un lugar. Después de la confirmación, toma un lugar otra vez, con la misma espera de hasta 10 segundos. Si no lo consigue, no hace el cambio. La respuesta es el error del límite, seguido de "No hice ningún cambio.".
+Mientras una escritura espera la confirmación del usuario, no ocupa un lugar. Después de la confirmación, toma un lugar otra vez, con la misma espera de hasta 10 segundos y el mismo máximo de 16 llamadas en espera. Si no lo consigue, no hace el cambio. La respuesta es el error del límite, seguido de "No hice ningún cambio.".
 
 ### Reintentos
 

@@ -16,6 +16,9 @@ import (
 const (
 	maxCallsPerUser = 4
 	maxCalls        = 8
+	// maxWaitingPerUser is the most calls of a user in the queue: a call that
+	// waits uses memory too.
+	maxWaitingPerUser = 16
 	// defaultCallWait is the most time that a call waits for a place. Claude
 	// can make many calls at a time for one question: almost all of them end
 	// in less than a second, so the user does not see the limit.
@@ -67,14 +70,26 @@ func (p *callPlaces) take(user string) {
 }
 
 // enter takes a place for user. With no place, it waits for one at most the
-// time wait, and then returns errUserCalls or errAllCalls. The caller calls
-// leave once for each enter without an error.
+// time wait, and then returns errUserCalls or errAllCalls. A user with
+// maxWaitingPerUser calls in the queue gets that error at once. The caller
+// calls leave once for each enter without an error.
 func (p *callPlaces) enter(ctx context.Context, user string, wait time.Duration) error {
 	p.mu.Lock()
-	if p.full(user) == nil {
+	full := p.full(user)
+	if full == nil {
 		p.take(user)
 		p.mu.Unlock()
 		return nil
+	}
+	waiting := 0
+	for _, w := range p.queue {
+		if w.user == user {
+			waiting++
+		}
+	}
+	if waiting >= maxWaitingPerUser {
+		p.mu.Unlock()
+		return full
 	}
 	w := &waiter{user: user, got: make(chan struct{})}
 	p.queue = append(p.queue, w)

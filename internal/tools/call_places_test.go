@@ -105,3 +105,89 @@ func TestCallPlacesCanceled(t *testing.T) {
 		}
 	})
 }
+
+// queueUp puts n calls of user in the queue. Each one sends its result to end.
+func queueUp(ctx context.Context, p *callPlaces, user string, n int, wait time.Duration, end chan error) {
+	for range n {
+		go func() { end <- p.enter(ctx, user, wait) }()
+	}
+	synctest.Wait()
+}
+
+// refusedAtOnce checks that one more call of user gets the error want, with no
+// wait.
+func refusedAtOnce(t *testing.T, p *callPlaces, user string, want error) {
+	t.Helper()
+	start := time.Now()
+	if err := p.enter(t.Context(), user, time.Minute); !errors.Is(err, want) {
+		t.Errorf("a call of %s over the queue limit: %v, want %v", user, err, want)
+	}
+	if d := time.Since(start); d != 0 {
+		t.Errorf("a call of %s over the queue limit waited %v", user, d)
+	}
+}
+
+// A user has at most 16 calls in the queue. The next one fails at once, and
+// the other users can still wait.
+func TestCallPlacesQueueLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var p callPlaces
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		enterAll(t, &p, "ana", 4)
+		queueUp(ctx, &p, "ana", 16, time.Hour, make(chan error, 16))
+		refusedAtOnce(t, &p, "ana", errUserCalls)
+
+		enterAll(t, &p, "beto", 4)
+		carla := make(chan error, 16)
+		queueUp(ctx, &p, "carla", 16, time.Hour, carla)
+		// carla has no call in progress: the cause is the limit of the replica.
+		refusedAtOnce(t, &p, "carla", errAllCalls)
+		p.leave("beto")
+		synctest.Wait()
+		if len(carla) != 1 {
+			t.Fatalf("%d calls of the other user got the place, want 1", len(carla))
+		}
+		if err := <-carla; err != nil {
+			t.Errorf("other user: %v", err)
+		}
+	})
+}
+
+// When a call goes out of the queue, the user can add one more, and only one.
+func TestCallPlacesQueueLimitAfterACallGoesOut(t *testing.T) {
+	for name, tc := range map[string]struct {
+		out  func(p *callPlaces, cancel context.CancelFunc)
+		want error
+	}{
+		"with a place": {func(p *callPlaces, _ context.CancelFunc) { p.leave("ana") }, nil},
+		"canceled":     {func(_ *callPlaces, cancel context.CancelFunc) { cancel() }, context.Canceled},
+		"after the wait": {func(*callPlaces, context.CancelFunc) { time.Sleep(10 * time.Second) },
+			errUserCalls},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var p callPlaces
+				all, cancelAll := context.WithCancel(t.Context())
+				defer cancelAll()
+				one, cancel := context.WithCancel(all)
+				enterAll(t, &p, "ana", 4)
+				first, rest := make(chan error, 1), make(chan error, 16)
+				queueUp(one, &p, "ana", 1, 10*time.Second, first)
+				queueUp(all, &p, "ana", 15, time.Hour, rest)
+				refusedAtOnce(t, &p, "ana", errUserCalls)
+
+				tc.out(&p, cancel)
+				synctest.Wait()
+				if err := <-first; !errors.Is(err, tc.want) {
+					t.Fatalf("the call that went out: %v, want %v", err, tc.want)
+				}
+				queueUp(all, &p, "ana", 1, time.Hour, rest)
+				if len(rest) != 0 {
+					t.Errorf("no room in the queue after a call went out: %v", <-rest)
+				}
+				refusedAtOnce(t, &p, "ana", errUserCalls)
+			})
+		})
+	}
+}

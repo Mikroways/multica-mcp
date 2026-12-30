@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -322,6 +323,52 @@ func TestConfirmationHasNoPlace(t *testing.T) {
 		if a := next(); a.isErr || !strings.HasPrefix(a.text, "Asigné el issue.") {
 			t.Errorf("confirmed with a place: error %v, %q", a.isErr, a.text)
 		}
+	}
+}
+
+// A confirmed write that finds the queue of the user full does nothing and says
+// so at once.
+func TestConfirmationWithAFullQueue(t *testing.T) {
+	asked, answer := make(chan struct{}, 1), make(chan struct{})
+	l := newLimitEnv(t, 1, tools.Options{CallWait: time.Minute},
+		func(ctx context.Context, _ *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			asked <- struct{}{}
+			select {
+			case <-answer:
+			case <-ctx.Done():
+			}
+			return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirmar": true}}, nil
+		})
+	confirm := sync.OnceFunc(func() { close(answer) })
+	t.Cleanup(confirm) // a question without an answer stops the end of the test
+	e := l.users[0]
+	_, write := l.start(t, e, assignEngineer)
+	select {
+	case <-asked:
+	case a := <-write:
+		t.Fatalf("no question: %q", a.text)
+	}
+	for range 4 {
+		l.hold(t, e, limited[1])
+	}
+	// 17 calls: when one of them is refused, the other 16 are in the queue.
+	reads := make(chan callAnswer, 17)
+	for range 17 {
+		_, done := l.start(t, e, limited[6])
+		go func() { reads <- <-done }()
+	}
+	if a := wait(t, reads); !a.isErr || a.text != fullUser {
+		t.Fatalf("read with a full queue: error %v, %q", a.isErr, a.text)
+	}
+	confirm()
+	if a, want := wait(t, write), fullUser+" No hice ningún cambio."; !a.isErr || a.text != want {
+		t.Errorf("confirmed with a full queue: error %v, %q", a.isErr, a.text)
+	}
+	if is := e.fake.Issues("ws-1")[0]; is.AssigneeID != "" {
+		t.Errorf("the write ran: assignee %q", is.AssigneeID)
+	}
+	if len(reads) != 0 {
+		t.Errorf("a call of the queue ended: %+v", <-reads)
 	}
 }
 
