@@ -130,10 +130,14 @@ func registerOverview(s *mcp.Server, h *handlers) {
 		Title: "Listar runtimes",
 		Description: "Lista los runtimes (las máquinas donde corren los agentes) de un workspace de Multica que podés ver, hasta 20 por página. " +
 			"Cada runtime trae dueño, modo (local o cloud), si está online y la última señal. " +
-			"Nunca trae datos de la máquina. No cambia nada.",
+			"Nunca trae los datos técnicos de la máquina. El nombre del runtime puede incluir el nombre de la máquina. No cambia nada.",
 		Annotations: readOnly,
 	}, h.listRuntimes)
 }
+
+// msgListTooLarge is the answer of the 3 lists when the list of Multica is
+// larger than the limit of the client.
+const msgListTooLarge = "La lista es demasiado grande para una respuesta. Mirala en la web de Multica."
 
 // autopilotStatusText is the status of an autopilot in words.
 var autopilotStatusText = map[string]string{"active": "activo", "paused": "pausado"}
@@ -179,7 +183,7 @@ func (h *handlers) listSquads(ctx context.Context, req *mcp.CallToolRequest, in 
 		// Multica gives all the squads in one response (squad.go:206-246): the
 		// server makes the pages.
 		if err := c.loadSquads(ctx); err != nil {
-			return nil, err
+			return nil, tooLarge(err, msgListTooLarge)
 		}
 		pg.total = len(c.squads)
 		out = SquadListOutput{WorkspaceID: c.ws.ID, Squads: []SquadItem{}, Page: pg.out(0)}
@@ -219,7 +223,7 @@ func (h *handlers) listAutopilots(ctx context.Context, req *mcp.CallToolRequest,
 		// the server makes the pages.
 		all, err := c.api.Autopilots(ctx, c.pat, c.ws.ID)
 		if err != nil {
-			return nil, err
+			return nil, tooLarge(err, msgListTooLarge)
 		}
 		pg.total = len(all)
 		out = AutopilotListOutput{WorkspaceID: c.ws.ID, Autopilots: []AutopilotItem{}, Page: pg.out(0)}
@@ -351,7 +355,7 @@ func (h *handlers) listRuntimes(ctx context.Context, req *mcp.CallToolRequest, i
 		// the server makes the pages.
 		all, err := c.api.Runtimes(ctx, c.pat, c.ws.ID)
 		if err != nil {
-			return nil, err
+			return nil, tooLarge(err, msgListTooLarge)
 		}
 		pg.total = len(all)
 		out = RuntimeListOutput{WorkspaceID: c.ws.ID, Runtimes: []RuntimeItem{}, Page: pg.out(0)}

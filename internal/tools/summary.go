@@ -69,7 +69,7 @@ func (h *handlers) workspaceSummary(ctx context.Context, req *mcp.CallToolReques
 				return nil, fewerDays(err)
 			}
 			if err := c.loadAgents(ctx); err != nil {
-				return nil, err
+				return nil, tooLarge(err, "La lista de agentes es demasiado grande. No puedo armar el resumen.")
 			}
 			facets, err := c.api.IssueTableFacets(ctx, c.pat, c.ws.ID, multica.TableQuery{}, "status")
 			if err != nil {
@@ -120,8 +120,14 @@ func (h *handlers) workspaceSummary(ctx context.Context, req *mcp.CallToolReques
 
 // fewerDays changes the error of a report that is too large into a question.
 func fewerDays(err error) error {
+	return tooLarge(err, "Hay demasiados datos para una respuesta. Pedí menos días.")
+}
+
+// tooLarge changes the error of a response that is too large into a sentence
+// for the user. The general message says to try again, and that does not help.
+func tooLarge(err error, sentence string) error {
 	if errors.Is(err, multica.ErrTooLarge) {
-		return question("Hay demasiados datos para una respuesta. Pedí menos días.", nil)
+		return question(sentence, nil)
 	}
 	return err
 }

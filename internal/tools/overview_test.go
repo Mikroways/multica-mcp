@@ -409,3 +409,32 @@ func TestListAutopilotsRareValues(t *testing.T) {
 		t.Errorf("%d schedules", n)
 	}
 }
+
+// Multica gives a whole list in one response, and a new try gives the same
+// size: the answer does not say to try again.
+func TestOverviewListsTooLarge(t *testing.T) {
+	for tool, route := range map[string]string{
+		"listar_squads":     "GET /api/squads",
+		"listar_autopilots": "GET /api/autopilots",
+		"listar_runtimes":   "GET /api/runtimes",
+	} {
+		t.Run(tool, func(t *testing.T) {
+			e := newIssueEnv(t, mode{})
+			e.fake.FailNext(route, 200, `"`+strings.Repeat("x", 1<<20)+`"`)
+			text, isErr, _ := e.tool(t, tool, map[string]any{})
+			if isErr || text != "La lista es demasiado grande para una respuesta. Mirala en la web de Multica." {
+				t.Errorf("%v %q", isErr, text)
+			}
+		})
+	}
+}
+
+// The list of agents does not depend on the days: fewer days do not help.
+func TestWorkspaceSummaryAgentsTooLarge(t *testing.T) {
+	e := newSummaryEnv(t)
+	e.fake.FailNext("GET /api/agents", 200, `"`+strings.Repeat("x", 1<<20)+`"`)
+	text, isErr, st := e.tool(t, "resumen_workspace", map[string]any{})
+	if isErr || text != "La lista de agentes es demasiado grande. No puedo armar el resumen." || st["ejecuciones"] != 0.0 {
+		t.Errorf("%v %q %v", isErr, text, st)
+	}
+}
