@@ -97,6 +97,12 @@ const maxLine = 80
 // cut value does not match.
 func oneLine(s string) string { return cleanN(s, 0) }
 
+// invisible reports whether a person does not see r. The format characters
+// (Cf) are not here.
+func invisible(r rune) bool {
+	return unicode.In(r, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point)
+}
+
 // cleanN is clean with a limit of n characters. With n <= 0 there is no limit.
 // A variation selector and the other invisible characters go away without a
 // space: a run of them can carry text that a person does not see.
@@ -105,7 +111,7 @@ func cleanN(s string, n int) string {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == ' ' || r == ' ' {
 			return ' '
 		}
-		if unicode.In(r, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) {
+		if invisible(r) {
 			return -1
 		}
 		return r

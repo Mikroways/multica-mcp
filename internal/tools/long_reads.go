@@ -10,9 +10,9 @@ import (
 )
 
 // Long reads: buscar_issues with a date, historial_ejecuciones, uso_personas,
-// actividad_runtime, uso_runtime and resumen_workspace. One call makes many
-// reads of Multica, or a large one (the usage by day), and keeps the results in memory until it
-// answers. Many at a time can use all the memory of the container, and then
+// actividad_runtime, uso_runtime, resumen_workspace and ver_doc. One call makes
+// many reads of Multica, or a large one (the usage by day, a doc), and keeps
+// the results in memory until it answers. Many at a time can use all the memory of the container, and then
 // the service stops for all the users. The limits are per replica.
 const (
 	maxLongReadsPerUser = 2
@@ -71,6 +71,7 @@ var (
 	// errDaysTime is the one of uso_runtime, actividad_runtime and
 	// resumen_workspace.
 	errDaysTime  = &longReadTimeout{"La lectura tardó más de un minuto y la corté. Pedí menos días."}
+	errDocTime   = &longReadTimeout{"La lectura tardó más de un minuto y la corté. Probá en un rato."}
 	errUsageTime = &longReadTimeout{"La lectura tardó más de un minuto y la corté. Pedí un rango más corto o más reciente."}
 )
 

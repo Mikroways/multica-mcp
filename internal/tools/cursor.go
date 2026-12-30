@@ -9,17 +9,21 @@ import (
 	"strings"
 )
 
-// listCursor is the opaque "cursor" of listar_issues. Without a date filter
-// it holds the next page number (GET /api/issues has offsets). With a date
-// filter it holds the cursor of Multica. The total does not go in the
-// cursor: the tool asks Multica for it on every page.
+// listCursor is the opaque "cursor" of the tools with pages, and of the parts
+// of ver_doc. In listar_issues without a date filter it holds the next page
+// number (GET /api/issues has offsets). With a date filter it holds the cursor
+// of Multica. The total does not go in the cursor: the tool asks Multica for it
+// on every page.
 //
-// The cursor has no secrets: a page number, a hash of the filters and the
-// cursor of Multica (an issue ID and a time). Multica checks its own cursor
-// against the query (409 for another query).
+// The cursor has no secrets: a page number, a hash of the filters, the
+// revision of a doc and the cursor of Multica (an issue ID and a time). Multica
+// checks its own cursor against the query (409 for another query).
+//
+// The cursor has no signature and gives no permission: every page reads with
+// the token of the user.
 type listCursor struct {
 	Version int    `json:"v"`
-	Mode    string `json:"m"` // cursorOffset, cursorTable or cursorRuns
+	Mode    string `json:"m"` // cursorOffset, cursorTable, cursorRuns or cursorDoc
 	Page    int    `json:"p"` // the page that the cursor gives
 	Filter  string `json:"f"` // hash of the workspace and the filters
 	Multica string `json:"c,omitempty"`
@@ -27,6 +31,8 @@ type listCursor struct {
 	// range without hasta ends at the time of page 1.
 	From string `json:"a,omitempty"`
 	To   string `json:"b,omitempty"`
+	// Revision is the revision of the doc of ver_doc in the part before.
+	Revision int64 `json:"r,omitempty"`
 }
 
 const (
@@ -35,6 +41,8 @@ const (
 	// cursorRuns is historial_ejecuciones: Multica holds the position of the
 	// last run of the page before ("<created_at>|<id>").
 	cursorRuns = "r"
+	// cursorDoc is ver_doc: Page is the next part.
+	cursorDoc = "d"
 	// maxCursor is the maximum length of a cursor of the user.
 	maxCursor = 2048
 )
@@ -42,6 +50,19 @@ const (
 func (c listCursor) encode() string {
 	b, _ := json.Marshal(c)
 	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// complete reports whether the mode is known and has its values.
+func (c listCursor) complete() bool {
+	switch c.Mode {
+	case cursorOffset:
+		return true
+	case cursorTable, cursorRuns:
+		return c.Multica != ""
+	case cursorDoc:
+		return c.Revision > 0
+	}
+	return false
 }
 
 // decodeCursor reads a cursor. ok is false for a bad cursor.
@@ -53,8 +74,7 @@ func decodeCursor(s string) (listCursor, bool) {
 	}
 	b, err := base64.RawURLEncoding.DecodeString(s)
 	if err != nil || json.Unmarshal(b, &c) != nil || c.Version != 1 || c.Page < 2 || c.Page > maxPage ||
-		(c.Mode != cursorOffset && c.Mode != cursorTable && c.Mode != cursorRuns) ||
-		(c.Mode != cursorOffset && c.Multica == "") {
+		!c.complete() {
 		return listCursor{}, false
 	}
 	return c, true

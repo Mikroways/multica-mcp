@@ -73,6 +73,8 @@ type directory struct {
 	squadJSON   map[string]map[string]any // squad id -> extra fields of GET /api/squads
 	runtimeJSON map[string]map[string]any // runtime id -> extra fields of GET /api/runtimes
 	autopilots  []autopilot
+
+	docs []Doc // docs.go
 }
 
 func (s *Server) dirLocked(ws string) *directory {

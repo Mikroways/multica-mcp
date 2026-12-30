@@ -52,6 +52,8 @@ type API interface {
 	UsageDaily(ctx context.Context, bearer, workspace string, days int, tz string) (multica.UsageReport, error)
 	UsageByAgent(ctx context.Context, bearer, workspace string, days int, tz string) (multica.UsageReport, error)
 	RuntimeHours(ctx context.Context, bearer, workspace, runtimeID string, days int, tz string) ([]multica.HourRuns, error)
+	SearchDocs(ctx context.Context, bearer, workspace string, f multica.DocSearch) ([]multica.FoundDoc, error)
+	GetDoc(ctx context.Context, bearer, workspace, id string) (multica.Doc, error)
 	AgentTasks(ctx context.Context, bearer, workspace, agentID string, limit int, before string, tokens bool) (multica.RunPage, error)
 }
 

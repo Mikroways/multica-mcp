@@ -23,7 +23,7 @@ import (
 const busy = "Probá de nuevo en un minuto."
 
 // slowAPI is the real client, except that a search of "lento" and a read of
-// the runs of an agent or a runtime, or of the token use, wait: the test says when each one ends, and how.
+// a doc, of the runs of an agent or a runtime, or of the token use, wait: the test says when each one ends, and how.
 type slowAPI struct {
 	tools.API
 	started chan struct{} // one value per read that started
@@ -68,6 +68,10 @@ func (s *slowAPI) UsageDaily(ctx context.Context, _, _ string, _ int, _ string) 
 
 func (s *slowAPI) UsageByAgent(ctx context.Context, _, _ string, _ int, _ string) (multica.UsageReport, error) {
 	return multica.UsageReport{}, s.wait(ctx)
+}
+
+func (s *slowAPI) GetDoc(ctx context.Context, _, _, _ string) (multica.Doc, error) {
+	return multica.Doc{}, s.wait(ctx)
 }
 
 func (s *slowAPI) GetIssue(ctx context.Context, bearer, ws, ref string) (multica.Issue, error) {
@@ -137,8 +141,9 @@ var (
 	tokenUse   = &mcp.CallToolParams{Name: "uso_runtime", Arguments: map[string]any{}}
 	agentUse   = &mcp.CallToolParams{Name: "uso_runtime", Arguments: map[string]any{"agente": "Ingeniero"}}
 	summary    = &mcp.CallToolParams{Name: "resumen_workspace", Arguments: map[string]any{}}
+	viewDoc    = &mcp.CallToolParams{Name: "ver_doc", Arguments: map[string]any{"id": docID(1)}}
 
-	longReads = []*mcp.CallToolParams{slowSearch, runHistory, peopleUse, activity, tokenUse, agentUse, summary}
+	longReads = []*mcp.CallToolParams{slowSearch, runHistory, peopleUse, activity, tokenUse, agentUse, summary, viewDoc}
 )
 
 // callName is the name of a subtest. Two calls need two names: Go adds "#01" to
@@ -170,7 +175,7 @@ func (l *longEnv) start(t *testing.T, e *env, p *mcp.CallToolParams) *longCall {
 	return c
 }
 
-// refused checks that the 6 tools answer at once that the user has to wait,
+// refused checks that the 7 tools answer at once that the user has to wait,
 // and that they do not read from Multica.
 func (l *longEnv) refused(t *testing.T, e *env) {
 	t.Helper()
@@ -190,7 +195,7 @@ func (l *longEnv) refused(t *testing.T, e *env) {
 	}
 }
 
-// A user has 2 long reads at a time, of the 6 tools together. The short reads
+// A user has 2 long reads at a time, of the 7 tools together. The short reads
 // of that user, and the long reads of the others, go on.
 func TestLongReadsPerUser(t *testing.T) {
 	l := newLongEnv(t, 2)
@@ -286,6 +291,7 @@ const (
 	slowRuns     = "La lectura tardó más de un minuto y la corté. Pedí un rango más corto o un solo agente."
 	slowUse      = "La lectura tardó más de un minuto y la corté. Pedí un rango más corto o más reciente."
 	slowActivity = "La lectura tardó más de un minuto y la corté. Pedí menos días."
+	slowDoc      = "La lectura tardó más de un minuto y la corté. Probá en un rato."
 	slowSearches = "La búsqueda tardó más de un minuto y la corté. Probá con un texto más preciso o con un proyecto."
 )
 
@@ -303,6 +309,7 @@ func TestLongReadsTimeLimit(t *testing.T) {
 		"actividad_runtime":     {call: activity, want: slowActivity},
 		"uso_runtime":           {call: tokenUse, want: slowActivity},
 		"resumen_workspace":     {call: summary, want: slowActivity},
+		"ver_doc":               {call: viewDoc, want: slowDoc},
 		// The runs are complete, but not the identifiers of their issues.
 		"historial_ejecuciones/issues": {call: runHistory, want: slowRuns, runs: []multica.Run{
 			{ID: "r-1", AgentID: "agent-1", IssueID: "i-1", Status: "completed", CreatedAt: multica.Time{Time: time.Now().Add(-time.Hour)}}}},
