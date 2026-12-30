@@ -76,6 +76,22 @@ type RunsUse struct {
 	Runs int `json:"ejecuciones"`
 }
 
+// ChainsUse is the number of runs of the chains that autopilots, or wakeups,
+// started. The direct ones are the starts: historial_ejecuciones counts only
+// these with the same origin.
+type ChainsUse struct {
+	Runs   int `json:"ejecuciones" jsonschema:"El total: las directas y las que siguieron de ellas."`
+	Direct int `json:"directas" jsonschema:"Las que arrancó directamente. historial_ejecuciones cuenta sólo estas con este origen."`
+}
+
+// add counts a run of a chain.
+func (c *ChainsUse) add(direct bool) {
+	c.Runs++
+	if direct {
+		c.Direct++
+	}
+}
+
 // Values of faltan: what a partial answer does not count in full.
 const (
 	missingComments = "comentarios"
@@ -94,8 +110,9 @@ type UsageOutput struct {
 	Total       int         `json:"total_personas" jsonschema:"Personas distintas que crearon issues, comentaron u originaron ejecuciones."`
 	People      []PersonUse `json:"personas" jsonschema:"Todas las personas, de mayor a menor actividad."`
 	Agents      AgentsUse   `json:"agentes" jsonschema:"Lo que hicieron los agentes, en total."`
-	Autopilots  RunsUse     `json:"autopilots" jsonschema:"Ejecuciones que arrancó un autopilot, y las que salieron de ellas."`
-	None        RunsUse     `json:"sin_atribuir" jsonschema:"Ejecuciones sin una persona ni un autopilot que las originó, por ejemplo las de un wakeup."`
+	Autopilots  ChainsUse   `json:"autopilots" jsonschema:"Ejecuciones que arrancó un autopilot, y las que siguieron de ellas."`
+	Wakeups     ChainsUse   `json:"wakeups" jsonschema:"Ejecuciones que arrancó un wakeup de un issue, por ejemplo al terminar un bloqueo o los sub-issues, y las que siguieron de ellas. No cuentan para una persona."`
+	None        RunsUse     `json:"sin_atribuir" jsonschema:"Ejecuciones que Multica no explica: no dice quién las originó. No cuenta los wakeups."`
 }
 
 func registerUsage(s *mcp.Server, h *handlers) {
@@ -104,7 +121,9 @@ func registerUsage(s *mcp.Server, h *handlers) {
 		Title: "Uso por persona",
 		Description: "Dice cuántas personas usaron un workspace de Multica en un rango de fechas, quiénes son y qué hicieron: " +
 			"issues creados, comentarios y ejecuciones de agentes que originaron. Por defecto, los últimos 7 días. " +
-			"Los agentes, los autopilots y las ejecuciones sin atribuir van aparte. " +
+			"Los agentes, los autopilots, los wakeups y las ejecuciones sin atribuir van aparte. " +
+			"Cada ejecución cuenta para quien empezó su cadena: por eso los números no son los de historial_ejecuciones. " +
+			"Lee las ejecuciones que podés ver, también las de agentes archivados. " +
 			"Devuelve sólo nombres, ids y números, sin emails ni contenido. No cambia nada.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(true)},
 	}, h.peopleUse)
@@ -114,7 +133,8 @@ func registerUsage(s *mcp.Server, h *handlers) {
 type usage struct {
 	people     map[string]*PersonUse // by user ID; one without activity is not in the answer
 	agents     AgentsUse
-	autopilots int
+	autopilots ChainsUse
+	wakeups    ChainsUse
 	none       int
 	chains     map[runKey]chainRun
 	full       bool // there were more than maxChainRuns: some runs are not counted
@@ -197,7 +217,7 @@ func (u *usage) addRun(r multica.Run) {
 	}
 	var c chainRun
 	switch {
-	case byWakeup(a): // also a delegation: the wakeup started this run
+	case origin == OriginWakeup: // also a delegation: the wakeup started this run
 		c.start = startWakeup
 	case origin == OriginAutopilot:
 		c.start = startAutopilot
@@ -236,9 +256,9 @@ func (u *usage) endRuns() {
 		}
 		switch first.start {
 		case startAutopilot:
-			u.autopilots++
+			u.autopilots.add(r.start == startAutopilot)
 		case startWakeup:
-			u.none++
+			u.wakeups.add(r.start == startWakeup)
 		default:
 			u.countRun(r.person)
 		}
@@ -417,7 +437,7 @@ func (h *handlers) peopleUse(ctx context.Context, req *mcp.CallToolRequest, in U
 			}
 			people := u.list(c.members)
 			got = UsageOutput{WorkspaceID: c.ws.ID, From: rfc3339(from), To: rfc3339(to), IssuesRead: comments.read,
-				Total: len(people), People: people, Agents: u.agents, Autopilots: RunsUse{u.autopilots}, None: RunsUse{u.none}}
+				Total: len(people), People: people, Agents: u.agents, Autopilots: u.autopilots, Wakeups: u.wakeups, None: RunsUse{u.none}}
 			var why []string
 			if moreIssues {
 				why = append(why, fmt.Sprintf("leí los comentarios de %d issues y hay más", comments.read))
@@ -467,6 +487,16 @@ func issuesCreated(n int) string { return count(n, "issue creado", "issues cread
 func commentsMade(n int) string  { return count(n, "comentario", "comentarios") }
 func runsMade(n int) string      { return count(n, "ejecución", "ejecuciones") }
 
+// chainRuns is the number of runs of ChainsUse. It tells the direct ones
+// apart only if other runs followed them.
+func chainRuns(c ChainsUse) string {
+	s := runsMade(c.Runs)
+	if next := c.Runs - c.Direct; next > 0 {
+		s += ", " + count(c.Direct, "directa", "directas") + " y " + count(next, "que siguió", "que siguieron")
+	}
+	return s
+}
+
 // noArchivedRuns is a reason of a partial result.
 const noArchivedRuns = "no pude leer las ejecuciones de los agentes archivados"
 
@@ -496,8 +526,9 @@ func usageText(c *call, out UsageOutput, from, to time.Time, why []string) strin
 		fmt.Fprintf(&b, ": %s, %s y %s", issuesCreated(sum.Issues), commentsMade(sum.Comments),
 			count(sum.Runs, "ejecución originada", "ejecuciones originadas"))
 	}
-	fmt.Fprintf(&b, ".\nAgentes: %s y %s. Autopilots: %s. Sin atribuir: %s.", issuesCreated(out.Agents.Issues),
-		commentsMade(out.Agents.Comments), runsMade(out.Autopilots.Runs), runsMade(out.None.Runs))
+	fmt.Fprintf(&b, ".\nAgentes: %s y %s. Autopilots: %s. Wakeups: %s. Sin atribuir: %s. Cada ejecución cuenta para quien empezó su cadena.",
+		issuesCreated(out.Agents.Issues),
+		commentsMade(out.Agents.Comments), chainRuns(out.Autopilots), chainRuns(out.Wakeups), runsMade(out.None.Runs))
 	if len(why) > 0 {
 		b.WriteString("\nResultado parcial: " + strings.Join(why, "; ") + ".")
 		if len(why) > 1 || why[0] != noArchivedRuns { // the range does not change that one
