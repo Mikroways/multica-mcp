@@ -2,9 +2,11 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -260,11 +262,22 @@ func (h *handlers) listAutopilots(ctx context.Context, req *mcp.CallToolRequest,
 	return res, out, err
 }
 
+// defaultCronBudget is the default of Options.CronBudget.
+const defaultCronBudget = 20 * time.Second
+
+// errCronTime means that the reads of the schedules of a page took too long.
+// It is only for the log.
+var errCronTime = errors.New("tools: the schedules took too long")
+
 // readSchedules reads the schedules that the list does not have: the ones of
 // Multica v0.14.3, with one read for each autopilot. An error leaves an
 // autopilot without its cron. After an error of all of Multica it reads no
-// other one: each read can take 35 s with its retries.
+// other one: each read can take 35 s with its retries. All the reads have one
+// time limit, for a Multica that answers slowly. The caller goes on with its
+// own context: it still reads the names.
 func (h *handlers) readSchedules(ctx context.Context, c *call, page []multica.Autopilot) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, h.cronBudget, errCronTime)
+	defer cancel()
 	logged := false
 	for i, a := range page {
 		if len(a.Schedules) > 0 || !slices.Contains(a.TriggerKinds, multica.ScheduleTrigger) {
@@ -278,6 +291,10 @@ func (h *handlers) readSchedules(ctx context.Context, c *call, page []multica.Au
 		status := multica.StatusOf(err)
 		if status == 401 {
 			return err // the link is not valid any more
+		}
+		if errors.Is(context.Cause(ctx), errCronTime) {
+			h.logError("listar_autopilots", c.id, errCronTime)
+			return nil
 		}
 		if !logged {
 			logged = true
