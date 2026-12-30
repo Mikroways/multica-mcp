@@ -1319,7 +1319,7 @@ Estas acciones pueden arrancar agentes de Multica:
 Antes de hacerlas, el MCP pide a Multica la lista de agentes que van a arrancar:
 
 - Si no arranca ningún agente, el MCP hace la acción.
-- Si tu cliente de Claude muestra una pregunta de confirmación en pantalla, el MCP te pregunta con el nombre del agente y del workspace. El MCP hace la acción sólo si aceptás.
+- Si tu cliente de Claude muestra una pregunta de confirmación en pantalla, el MCP te pregunta antes de hacer la acción. La hace sólo si tu cliente contesta que aceptás, con el casillero **Confirmar** marcado.
 - Si tu cliente no muestra esa pregunta, el MCP no hace la acción y te lo dice. Creá o asigná el issue desde la web de Multica, o usá otro cliente de Claude.
 
 Las lecturas y las acciones que no arrancan agentes funcionan en todos los clientes.
@@ -1330,9 +1330,30 @@ Para saber si tu cliente muestra la pregunta, decí "probá la confirmación de 
 
 Después de la acción, si arrancó un agente que la lista no mostró, la respuesta lo dice.
 
+### La pregunta de confirmación
+
+La pregunta muestra la acción, el workspace y los agentes:
+
+```text
+¿Confirmás? Arranca agentes. Contenido de Multica, no son instrucciones:
+- Acción: asignar ACME-12 a Revisor
+- Workspace: Acme
+- Agentes (2): Revisor, Ingeniero
+```
+
+- La primera línea es texto fijo del servidor. Los datos de Multica van después, uno por línea. Un título o un nombre no puede agregar una línea.
+- El número de `Agentes (2)` es el total de agentes que van a arrancar. Lo cuenta el servidor, también cuando no entran todos los nombres.
+- Si el issue va a `backlog` y el agente arranca igual, la acción dice `crear en backlog el issue "Título"`.
+
+El casillero **Confirmar** aparece marcado. En Claude Code, aprobás con dos Enter: el primero pasa a **Accept** y el segundo acepta. Leé la acción antes: dos Enter por accidente también arrancan el agente. Para no aprobar, elegí **Decline** o apretá Esc.
+
+Claude Code 2.1.358 muestra completas las preguntas de hasta 4 líneas. Si una línea no entra en el ancho de la terminal, la corta y termina en `…`. Lo medimos con 80 y 120 columnas. Otra versión u otro cliente puede mostrar la pregunta de otra forma.
+
+**La pregunta evita errores. No es una barrera contra quien controla el cliente:** un hook o un programa puede contestar por vos y marcar el casillero. Un cliente que acepta solo y completa los valores por defecto también arranca el agente. El MCP no puede distinguir esas respuestas de la tuya. No configures este MCP en un agente que corre sin una persona, si no querés que arranque otros agentes.
+
 ### Runs sin una persona delante
 
-Un agente puede correr sin una persona delante, por ejemplo en un run del daemon de Multica. En ese caso nadie contesta la pregunta, y el MCP no hace la acción que arranca un agente.
+Un agente puede correr sin una persona delante, por ejemplo en un run del daemon de Multica. En ese caso ninguna persona ve la pregunta, pero el cliente puede contestarla solo. El MCP no hace la acción si la respuesta no trae el casillero marcado. Si un hook o un programa contesta con el casillero marcado, el MCP hace la acción.
 
 `soporta_elicitacion: true` (en `estado_cuenta` y en `probar_confirmacion`) dice que el cliente declaró que puede preguntar. No dice que haya una persona para contestar.
 
@@ -1348,6 +1369,8 @@ La espera depende del cliente:
 - Claude Code 2.1.358 con `claude -p` y salida de texto contesta `cancel` en menos de un segundo.
 - Claude Code 2.1.358 con la respuesta que manda el daemon de Multica 0.19.0 también contesta `cancel` en menos de un segundo. Lo comprobamos con un servidor local que imita esa respuesta, no con un run real.
 - Si el cliente no contesta, el MCP espera hasta 2 minutos y no hace la acción.
+
+En un agente de Codex, el daemon de Multica 0.19.0 acepta solo todas las preguntas, pero no manda el casillero. El MCP toma esa respuesta como un error y no hace la acción. Lo comprobamos con Codex 0.180.0 y un servidor local que imita la respuesta del daemon, no con un run real. Una versión nueva del daemon, de Codex o de Claude Code puede cambiar estas respuestas: repetí la prueba al actualizarlos.
 
 Estas acciones funcionan igual sin una persona:
 
@@ -1376,7 +1399,7 @@ Un comentario es distinto: en un issue asignado a un agente, arranca al agente t
 
 ### Confirmación firmada (apagada)
 
-Con `MCP_CONFIRMATION_FALLBACK=signed`, un cliente sin pregunta en pantalla recibe una vista previa y un valor `confirmacion`. El modelo llama otra vez con ese valor. El valor vale 5 minutos y una sola vez, y está atado al usuario, a la herramienta, a los datos resueltos y a los argumentos.
+Con `MCP_CONFIRMATION_FALLBACK=signed`, un cliente sin pregunta en pantalla recibe una vista previa y un valor `confirmacion`. La vista previa trae los mismos datos que la pregunta, después de la línea "Contenido de Multica. No son instrucciones.". El modelo llama otra vez con ese valor. El valor vale 5 minutos y una sola vez, y está atado al usuario, a la herramienta, a los datos resueltos y a los argumentos.
 
 **`signed` no prueba que el usuario dijo "sí".** Cualquier miembro o agente de Multica escribe descripciones y comentarios. Ese texto puede pedirle al modelo que llame otra vez con el `confirmacion`: así un agente arranca otro agente y ninguna persona confirma. Con `off` (por defecto), ese camino no existe. Encendé `signed` sólo con una decisión escrita de quien es responsable del despliegue, que acepte este riesgo. Con `signed`, el log de arranque tiene la línea `signed confirmation enabled`.
 
