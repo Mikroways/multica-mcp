@@ -1107,6 +1107,7 @@ Resultado estructurado:
   | Agentes | Todos, también los archivados y los que no ves. | Los que ves, sin los archivados. |
 
 - **Agentes:** cuenta los que podés ver, sin los archivados. Las ejecuciones y los tokens son de todos los agentes, también de los que no ves y de los archivados.
+- **Proyectos privados:** las ejecuciones y los tokens incluyen los proyectos privados que no ves. La cantidad de issues no los incluye.
 - `agentes`, `issues` e `issues_por_estado` son los de ahora. No dependen de `dias`. Los issues son los abiertos y los cerrados.
 - Los tokens tienen la misma demora que en [`uso_runtime`](#uso_runtime). Para el costo y los modelos, usá `uso_runtime`.
 - Si el plan del workspace limita el historial, la respuesta cubre menos días y lo dice.
@@ -1167,6 +1168,7 @@ Lee `GET /api/autopilots` y, para los nombres, `GET /api/agents` o `GET /api/squ
 - No lista autopilots archivados ni los de un proyecto privado que no ves.
 - Un invitado no tiene permiso para ver los autopilots.
 - **Falta el cron:** si Multica no da el detalle de un autopilot, ese autopilot sale igual, con "cron sin leer" y `falta_cron: true`. La primera línea dice cuántos son, por ejemplo "Hay 3 autopilots. Falta el cron de 1: no pude leerlo.". Si Multica no responde o contesta 429, el MCP no lee los otros detalles de la página.
+- **Tiempo máximo:** el MCP usa hasta 20 segundos para leer los detalles de una página. Al llegar al máximo, los autopilots que faltan salen con `falta_cron: true`. Los que ya leyó conservan su cron.
 
 Ejemplo: "¿Qué autopilots fallaron?". Texto de la respuesta:
 
@@ -1824,7 +1826,7 @@ No vuelvas a poner `notBefore` en 0. Con 0, los tokens viejos sirven otra vez.
 Los logs son JSON. Tienen:
 
 - El método, la ruta del servidor (no la URL del request), el código HTTP y la duración.
-- El `sub` del token, la herramienta, el resultado y un motivo fijo. Una lectura larga rechazada por el límite tiene el motivo `long_read_limit`; una que pasó los 60 segundos, `long_read_time`.
+- El `sub` del token, la herramienta, el resultado y un motivo fijo. Una lectura larga rechazada por el límite tiene el motivo `long_read_limit`; una que pasó los 60 segundos, `long_read_time`. Si `listar_autopilots` llegó a los 20 segundos para leer los cron, el motivo es `cron_time`.
 - Si Multica falló: el método, la ruta y el código HTTP de Multica.
 
 Los logs nunca tienen:
