@@ -33,6 +33,9 @@
 // listar_runtimes and resumen_workspace. Never the instructions of a squad, the
 // prompt or the webhook of an autopilot, or the machine of a runtime. The
 // summary has only numbers and the names of the statuses.
+//
+// Docs (docs.go): buscar_docs and ver_doc. Never the owner, the authors or the
+// folder of a doc. The private docs of the user only on request, and marked.
 package tools
 
 import (
@@ -196,6 +199,7 @@ func Register(s *mcp.Server, links *linking.Service, opts Options) error {
 	registerRuntimeUsage(s, h)
 	registerOverview(s, h)
 	registerSummary(s, h)
+	registerDocs(s, h)
 	registerWrite(s, h)
 	return nil
 }
