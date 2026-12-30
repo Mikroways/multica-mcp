@@ -1286,27 +1286,32 @@ Cerrar la app puede no cancelar la llamada: el MCP sigue leyendo. Por eso cada l
 
 El máximo de 30 segundos de la [búsqueda por fecha](#búsqueda-por-fecha) es sólo para leer los resultados. Los 60 segundos incluyen también la lectura del proyecto y de los nombres.
 
-Las otras herramientas, y `buscar_issues` sin fecha, tienen otro límite: [Consultas simultáneas](#consultas-simultáneas).
+Las lecturas cortas (también `buscar_issues` sin fecha) y las escrituras tienen otro límite: [Consultas simultáneas](#consultas-simultáneas).
 
 ### Consultas simultáneas
 
-Las lecturas cortas y las escrituras (`crear_issue`, `comentar_issue` y `asignar_agente`) también leen listas de Multica, de hasta 1 MB cada una. El MCP las limita, para no usar toda la memoria del pod:
+Este límite es para las lecturas cortas y para las escrituras:
 
-- 4 a la vez por usuario, sumando todas las herramientas.
+- Lecturas cortas: `listar_workspaces`, `listar_issues`, `ver_issue`, `ver_estado`, `contar_issues`, `buscar_issues` sin fecha, `listar_agentes`, `listar_miembros`, `listar_proyectos`, `listar_squads`, `listar_autopilots` y `listar_runtimes`.
+- Escrituras: `crear_issue`, `comentar_issue` y `asignar_agente`.
+
+Estas llamadas guardan en memoria lo que leen de Multica, por ejemplo listas de hasta 1 MB cada una. Para no usar toda la memoria del pod, el MCP las limita:
+
+- 4 a la vez por usuario, sumando estas herramientas.
 - 8 a la vez en total, por pod.
 
-Las [lecturas largas](#lecturas-largas-simultáneas) no cuentan acá: tienen sus límites. Tampoco cuentan las herramientas de la cuenta, como `estado_cuenta` y `vincular_cuenta`.
+Las [lecturas largas](#lecturas-largas-simultáneas) tienen su propio límite y no ocupan estos lugares. `estado_cuenta`, `probar_confirmacion`, `vincular_cuenta`, `confirmar_codigo` y `desvincular_cuenta` no tienen ninguno de los 2 límites.
 
-Si no hay lugar, la llamada espera hasta 10 segundos. Casi siempre otra llamada termina antes, y el usuario no nota el límite. Si después de la espera no hay lugar, la llamada no lee nada de Multica y la respuesta es un error que dice la causa:
+Si no hay lugar, la llamada espera hasta 10 segundos. Si en ese tiempo se libera un lugar, la llamada sigue y responde como siempre. Si no, no lee nada de Multica y la respuesta es un error que dice la causa:
 
 - Límite por usuario: "Ya tenés 4 consultas en curso. Esperá a que termine una y probá de nuevo."
 - Límite por pod: "El servicio está ocupado con otras consultas. Probá de nuevo en un minuto."
 
 Si se cumplen los 2 límites, la respuesta es la del límite por usuario.
 
-Una lectura corta tiene un máximo de 60 segundos desde que toma el lugar. Al vencer, el lugar queda libre. Si faltaba leer un nombre, la respuesta sale sin ese nombre. En los otros casos, la respuesta es "Multica no responde. Probá en un rato.". Una escritura no tiene ese máximo: cortarla puede dejarla a medias.
+Una lectura corta tiene un máximo de 60 segundos desde que toma el lugar. Al vencer, el lugar queda libre y la respuesta es "Multica no responde. Probá en un rato.". Si sólo faltaban nombres, la respuesta sale igual, con un texto como "un agente" en lugar del nombre. Una escritura no tiene ese máximo: cortarla puede dejarla a medias.
 
-Mientras una escritura espera la confirmación del usuario, no ocupa un lugar. Después de la confirmación, toma un lugar otra vez. Si no lo consigue en 10 segundos, la respuesta es el error del límite, con el texto "No hice ningún cambio.".
+Mientras una escritura espera la confirmación del usuario, no ocupa un lugar. Después de la confirmación, toma un lugar otra vez, con la misma espera de hasta 10 segundos. Si no lo consigue, no hace el cambio. La respuesta es el error del límite, seguido de "No hice ningún cambio.".
 
 ### Reintentos
 
@@ -1889,7 +1894,7 @@ No vuelvas a poner `notBefore` en 0. Con 0, los tokens viejos sirven otra vez.
 Los logs son JSON. Tienen:
 
 - El método, la ruta del servidor (no la URL del request), el código HTTP y la duración.
-- El `sub` del token, la herramienta, el resultado y un motivo fijo. Una lectura larga rechazada por el límite tiene el motivo `long_read_limit`; una que pasó los 60 segundos, `long_read_time`. Otra consulta rechazada por el límite tiene el motivo `call_limit`. Si `listar_autopilots` llegó a los 20 segundos para leer los cron, el motivo es `cron_time`.
+- El `sub` del token, la herramienta, el resultado y un motivo fijo. Una lectura larga rechazada por el límite tiene el motivo `long_read_limit`; una que pasó los 60 segundos, `long_read_time`. Una lectura corta o una escritura rechazada por su límite tiene el motivo `call_limit`. Una lectura corta que pasó los 60 segundos no tiene un motivo propio: el log dice `multica_unavailable`. Si `listar_autopilots` llegó a los 20 segundos para leer los cron, el motivo es `cron_time`.
 - Si Multica falló: el método, la ruta y el código HTTP de Multica.
 
 Los logs nunca tienen:
