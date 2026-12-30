@@ -163,7 +163,7 @@ func TestRunHistory(t *testing.T) {
 	noSecrets(t, text, st)
 	contains(t, text,
 		"4 ejecuciones entre 2026-12-07 00:00 UTC y 2026-12-14 00:00 UTC. 1 falló de 3 terminadas (33%).",
-		"Por origen: 1 de persona, 1 de delegación, 1 de autopilot, 1 sin atribuir.",
+		"Por origen directo: 1 de persona, 1 de delegación, 1 de autopilot, 0 de wakeup, 1 sin atribuir. No sigue las cadenas.",
 		"- Ingeniero, 2026-12-10 11:00 UTC: en curso, sin atribuir.",
 		"- Ingeniero, 2026-12-10 10:00 UTC: cancelada, autopilot.",
 		"- Revisor, 2026-12-09 10:00 UTC, chat: falló, delegación (José).",
@@ -173,7 +173,7 @@ func TestRunHistory(t *testing.T) {
 	}
 	sum := st["resumen"].(map[string]any)
 	wantSum := map[string]any{"ejecuciones": 4.0, "terminadas": 3.0, "fallos": 1.0, "tasa_fallos": 0.3333,
-		"por_origen": map[string]any{"persona": 1.0, "delegacion": 1.0, "autopilot": 1.0, "sin_atribuir": 1.0}}
+		"por_origen": map[string]any{"persona": 1.0, "delegacion": 1.0, "autopilot": 1.0, "wakeup": 0.0, "sin_atribuir": 1.0}}
 	if fmt.Sprint(sum) != fmt.Sprint(wantSum) {
 		t.Errorf("summary\n got %v\nwant %v", sum, wantSum)
 	}
@@ -214,10 +214,10 @@ func TestRunOrigins(t *testing.T) {
 		// An autopilot that creates an issue.
 		{"trigger_owner", "issue_assignment", "autopilot"}, {"trigger_owner", "", "autopilot"},
 		// A wakeup of an issue is not an autopilot (LABSMW-239).
-		{"trigger_owner", "issue_wakeup", "sin_atribuir"},
+		{"trigger_owner", "issue_wakeup", "wakeup"},
 		// A wakeup of the system has the source of its issue.
-		{"direct_human", "issue_wakeup", "sin_atribuir"}, {"rule_owner", "issue_wakeup", "sin_atribuir"},
-		{"delegation", "issue_wakeup", "delegacion"},
+		{"direct_human", "issue_wakeup", "wakeup"}, {"rule_owner", "issue_wakeup", "wakeup"},
+		{"delegation", "issue_wakeup", "wakeup"},
 		{"owner_fallback", "", "sin_atribuir"}, {"backfill", "", "sin_atribuir"},
 		{"unattributed", "", "sin_atribuir"}, {"", "", "sin_atribuir"}, {"something_new", "", "sin_atribuir"},
 	}

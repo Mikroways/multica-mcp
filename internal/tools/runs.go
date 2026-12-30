@@ -24,27 +24,30 @@ const (
 	OriginPerson     = "persona"
 	OriginDelegation = "delegacion"
 	OriginAutopilot  = "autopilot"
+	OriginWakeup     = "wakeup"
 	OriginNone       = "sin_atribuir"
 )
 
 // runOrigin translates attribution.source (agent.go:661-692). A schedule or a
 // webhook of an autopilot is trigger_owner, or rule_owner without a known
 // creator (attribution.go:54-69). A run that a wakeup of an issue started has
-// one of these sources too, or direct_human: Multica names who created the
-// wakeup or the issue (issue_wakeup.go:1399, issue_wakeup_join.go:138-144).
-// Nobody acted then: it is sin_atribuir, as an unknown or empty source and no
-// attribution. A delegation is always delegacion.
+// one of these sources too, or direct_human or delegation: Multica names who
+// created the wakeup or the issue (issue_wakeup.go:1399,
+// issue_wakeup_join.go:138-144). Nobody acted then: only the evidence tells
+// that it is a wakeup, so it comes first. An unknown or empty source and no
+// attribution are sin_atribuir.
+// historial_ejecuciones and uso_personas both use this function: a run that
+// started directly has the same origin in the two answers (LABSMW-251).
 func runOrigin(a *multica.Attribution) string {
 	if a == nil {
 		return OriginNone
 	}
-	if a.Source == "delegation" {
-		return OriginDelegation
-	}
-	if byWakeup(a) {
-		return OriginNone
+	if a.Evidence != nil && a.Evidence.Kind == "issue_wakeup" {
+		return OriginWakeup
 	}
 	switch a.Source {
+	case "delegation":
+		return OriginDelegation
 	case "direct_human", "comment_source":
 		return OriginPerson
 	case "trigger_owner", "rule_owner":
@@ -53,16 +56,11 @@ func runOrigin(a *multica.Attribution) string {
 	return OriginNone
 }
 
-// byWakeup reports whether a wakeup of an issue started the run.
-func byWakeup(a *multica.Attribution) bool {
-	return a != nil && a.Evidence != nil && a.Evidence.Kind == "issue_wakeup"
-}
-
 // runOriginator returns the person who originated a run: the originator
 // (the human who authorized the run; for a delegation, the human who started
 // the chain). For persona and delegacion without an originator, the
-// accountable human. An autopilot or an unattributed run has no person
-// unless Multica sends an originator: the person who created the trigger, the
+// accountable human. A run of an autopilot, of a wakeup or of nobody has no
+// person unless Multica sends an originator: the person who created the trigger, the
 // wakeup or the issue of the wakeup.
 func runOriginator(a *multica.Attribution) *multica.Person {
 	if a == nil {
@@ -182,7 +180,8 @@ type OriginCount struct {
 	Person     int `json:"persona"`
 	Delegation int `json:"delegacion"`
 	Autopilot  int `json:"autopilot"`
-	None       int `json:"sin_atribuir"`
+	Wakeup     int `json:"wakeup" jsonschema:"Las que arrancó un wakeup de un issue, por ejemplo al terminar un bloqueo o los sub-issues. Son las directas de wakeups en uso_personas."`
+	None       int `json:"sin_atribuir" jsonschema:"Las que Multica no explica. No cuenta los wakeups."`
 }
 
 func (o *OriginCount) add(origin string) {
@@ -193,6 +192,8 @@ func (o *OriginCount) add(origin string) {
 		o.Delegation++
 	case OriginAutopilot:
 		o.Autopilot++
+	case OriginWakeup:
+		o.Wakeup++
 	default:
 		o.None++
 	}
@@ -204,7 +205,7 @@ type RunSummary struct {
 	Finished    int         `json:"terminadas" jsonschema:"Ejecuciones ok, fallidas o canceladas."`
 	Failed      int         `json:"fallos"`
 	FailureRate float64     `json:"tasa_fallos" jsonschema:"fallos / terminadas, de 0 a 1, con 4 decimales. 0 sin terminadas."`
-	ByOrigin    OriginCount `json:"por_origen"`
+	ByOrigin    OriginCount `json:"por_origen" jsonschema:"Cantidad por origen directo. No sigue las cadenas: una ejecución que siguió de un autopilot o de un wakeup es delegacion o persona. uso_personas sí las sigue."`
 }
 
 // RunItem is one run of historial_ejecuciones. It has no content: no
@@ -225,8 +226,8 @@ type RunItem struct {
 	OutputTok  int64      `json:"tokens_salida,omitempty"`
 	CacheRead  int64      `json:"tokens_cache_lectura,omitempty"`
 	CacheWrite int64      `json:"tokens_cache_escritura,omitempty"`
-	Origin     string     `json:"origen" jsonschema:"persona, delegacion, autopilot o sin_atribuir."`
-	By         *PersonRef `json:"originada_por,omitempty" jsonschema:"La persona que originó la ejecución. En una delegación, la persona que empezó la cadena."`
+	Origin     string     `json:"origen" jsonschema:"El origen directo: persona, delegacion, autopilot, wakeup o sin_atribuir."`
+	By         *PersonRef `json:"originada_por,omitempty" jsonschema:"La persona que originó la ejecución. En una delegación, la persona que empezó la cadena. En un autopilot o un wakeup, la persona que lo creó o la que creó el issue: no arrancó esta ejecución."`
 }
 
 // RunsOutput is the structured output of historial_ejecuciones: one page.
@@ -286,7 +287,7 @@ func statusOfRun(s string) (key, words string) {
 
 // originText is the origin of a run in the text.
 var originText = map[string]string{
-	OriginPerson: "persona", OriginDelegation: "delegación", OriginAutopilot: "autopilot", OriginNone: "sin atribuir",
+	OriginPerson: "persona", OriginDelegation: "delegación", OriginAutopilot: "autopilot", OriginWakeup: "wakeup", OriginNone: "sin atribuir",
 }
 
 func (h *handlers) runHistory(ctx context.Context, req *mcp.CallToolRequest, in RunsInput) (*mcp.CallToolResult, RunsOutput, error) {
@@ -451,8 +452,8 @@ func runCount(b *strings.Builder, s RunSummary, agent string, from, to time.Time
 			int(math.Round(float64(s.Failed)*100/float64(s.Finished))))
 	}
 	o := s.ByOrigin
-	fmt.Fprintf(b, " Por origen: %d de persona, %d de delegación, %d de autopilot, %d sin atribuir.",
-		o.Person, o.Delegation, o.Autopilot, o.None)
+	fmt.Fprintf(b, " Por origen directo: %d de persona, %d de delegación, %d de autopilot, %d de wakeup, %d sin atribuir. No sigue las cadenas.",
+		o.Person, o.Delegation, o.Autopilot, o.Wakeup, o.None)
 }
 
 // runItem writes the line of a run and returns its structured output.

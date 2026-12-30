@@ -59,7 +59,9 @@ func registerAgents(s *mcp.Server, h *handlers) {
 		Title: "Historial de ejecuciones",
 		Description: "Lista las ejecuciones de agentes de un workspace en un rango de fechas, hasta 20 por página, " +
 			"las más recientes primero. Por defecto, los últimos 7 días y todos los agentes que podés ver. " +
-			"Empieza con un resumen: cantidad, tasa de fallos y cantidad por origen (persona, delegación, autopilot o sin atribuir). " +
+			"Empieza con un resumen: cantidad, tasa de fallos y cantidad por origen directo (persona, delegación, autopilot, wakeup o sin atribuir). " +
+			"El origen no sigue las cadenas de ejecuciones; uso_personas sí. " +
+			"Lee las ejecuciones de los agentes activos, no las de agentes archivados. " +
 			"Cada ejecución trae agente, issue o chat, fechas, duración, estado, tokens, origen y quién la originó. " +
 			"No trae el contenido. No cambia nada.",
 		Annotations: readOnly,
