@@ -58,7 +58,8 @@ func registerSearch(s *mcp.Server, h *handlers) {
 		Description: "Busca issues de Multica por texto, título o identificador. " +
 			"Busca en el título, la descripción y los comentarios. Por defecto, sólo los abiertos. " +
 			"Cada issue trae estado, creador y fechas. " +
-			"Filtros opcionales: proyecto y un rango de fechas (de actualización o de creación). Hasta 20 por página; para ver más, pedí la página siguiente. No cambia nada.",
+			"Filtros opcionales: proyecto y un rango de fechas (de actualización o de creación). Hasta 20 por página; para ver más, pedí la página siguiente. " +
+			"Con fechas es una lectura larga: no llames más de 2 lecturas largas a la vez. No cambia nada.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(true)},
 	}, h.searchIssues)
 }

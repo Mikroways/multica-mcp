@@ -139,14 +139,16 @@ func registerRuntimeUsage(s *mcp.Server, h *handlers) {
 		Title: "Uso de tokens",
 		Description: "Dice cuántos tokens consumió un workspace de Multica por día y por modelo: entrada, salida, lectura y escritura de caché. " +
 			"Da el costo en USD cuando Multica lo tiene, y cuántos tokens no tienen costo. Por defecto, los últimos 7 días. " +
-			"Con agente, da el total de ese agente por modelo, sin detalle por día. No cambia nada.",
+			"Con agente, da el total de ese agente por modelo, sin detalle por día. " +
+			longReadNotice + "No cambia nada.",
 		Annotations: readOnly,
 	}, h.runtimeUse)
 	mcp.AddTool(s, &mcp.Tool{
 		Name:  "actividad_runtime",
 		Title: "Horas pico",
 		Description: "Dice en qué horas del día corren más los agentes de un workspace de Multica: ejecuciones por hora, de 0 a 23, " +
-			"sumando los runtimes que podés leer. Dice la zona horaria y el período. Por defecto, los últimos 7 días. No cambia nada.",
+			"sumando los runtimes que podés leer. Dice la zona horaria y el período. Por defecto, los últimos 7 días. " +
+			longReadNotice + "No cambia nada.",
 		Annotations: readOnly,
 	}, h.runtimeActivity)
 }

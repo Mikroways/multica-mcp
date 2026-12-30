@@ -193,7 +193,7 @@ func (h *handlers) logError(tool string, id oauth.Identity, err error) {
 		if ae.Code != "" {
 			attrs = append(attrs, slog.String("multica_code", ae.Code))
 		}
-	case errors.Is(err, errLongReads):
+	case errors.Is(err, errUserLongReads), errors.Is(err, errAllLongReads):
 		attrs = append(attrs, slog.String("reason", "long_read_limit"))
 	case errors.Is(err, errCronTime):
 		attrs = append(attrs, slog.String("reason", "cron_time"))
