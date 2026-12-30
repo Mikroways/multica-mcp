@@ -11,7 +11,7 @@ Licencia: Apache 2.0 ([LICENSE](LICENSE)).
 - Validación local del access token: firma, `iss`, `exp`, `typ`, `aud`, `azp` y `email_verified`.
 - Vinculación única con Multica: login por código al email del access token. El MCP guarda el PAT de Multica cifrado (AES-256-GCM) y asociado al `sub` del token. Nunca guarda el email ni el JWT de Multica.
 - Herramientas de issues, con confirmación antes de arrancar agentes.
-- Validado contra Multica `v0.19.0` (tests de contrato en el CI). Versiones compatibles: [Versiones y compatibilidad con Multica](#versiones-y-compatibilidad-con-multica).
+- Validado contra Multica `v0.19.1` (tests de contrato en el CI). Versiones compatibles: [Versiones y compatibilidad con Multica](#versiones-y-compatibilidad-con-multica).
 
 ## Requisitos del servidor de autorización
 
@@ -1917,7 +1917,7 @@ El MCP tiene su propio SemVer. No copia el número de versión de Multica. Cada 
 
 | MCP | Multica mínima | Multica máxima probada |
 |---|---|---|
-| próximo release | `v0.14.3` | `v0.19.0` |
+| `v0.7.0` | `v0.19.1` | `v0.19.1` |
 | `v0.6.0` | `v0.14.3` | `v0.19.0` |
 | `v0.3.0` a `v0.5.0` | `v0.14.3` | `v0.14.3` |
 
@@ -1926,7 +1926,7 @@ Los releases `v0.3.0` a `v0.5.0` se probaron sólo contra `v0.14.3`. No sabemos 
 Reglas:
 
 1. En la fila **próximo release**, la máxima probada es la versión fijada en `test/contract/multica.env`. El CI la prueba en cada PR. Las filas de releases publicados no cambian.
-2. La mínima es la versión del servidor de Multica de la organización. El CI no la prueba: se prueba a mano antes de cada tag.
+2. La mínima es la versión del servidor de Multica de la organización. El CI la prueba sólo si es también la versión fijada. Siempre se prueba a mano antes de cada tag.
 3. Mientras el MCP sea `0.x`, subir la mínima incrementa su número minor. Las notas del release lo avisan.
 4. La máxima no bloquea: el MCP no rechaza un Multica más nuevo. Un release publicado no se prueba contra las versiones posteriores a su máxima. El workflow diario `multica-contract-upstream` prueba `main` contra el último release de Multica. Si falla 2 veces, abre un issue.
 
@@ -1937,18 +1937,16 @@ Reglas:
 3. Corré los tests de contrato contra la versión mínima. Necesitan Docker Compose y Go.
 
    ```bash
-   # Multica v0.14.3
-   MULTICA_CONTRACT_IMAGE=ghcr.io/multica-ai/multica-backend@sha256:686227573a03c26172b35d9caedf4323fecc39e6ce43d8dfbfe2a007dd601f17 \
-   MULTICA_CONTRACT_COMMIT=5258ad93a \
+   # Multica v0.19.1
+   MULTICA_CONTRACT_IMAGE=ghcr.io/multica-ai/multica-backend@sha256:1b21761f10a23da166fa7919f25fbab3dd8f39a31b10624d03f1281a7afc3862 \
+   MULTICA_CONTRACT_COMMIT=54933bffa \
      ./test/contract/run.sh
    ```
-
-   En `v0.14.3`, el test `TestContractBacklog/without_parking_the_agent_starts` se saltea. Es correcto: en esa versión, un agente no arranca al crear o asignar en `backlog`.
 
 4. Si un test falla, no crees el tag. Corregí el MCP, o subí la versión mínima (regla 3). Después repetí desde el paso 2.
 5. Si los tests pasan, creá el tag en ese commit.
 
-Si subís la versión mínima, actualizá la tabla. En el paso 3, actualizá también el comentario, la imagen, el commit y la nota del test salteado.
+Si subís la versión mínima, actualizá la tabla. En el paso 3, actualizá también el comentario, la imagen y el commit. Si un test se saltea en esa versión, agregá una nota que diga por qué.
 
 ## Imagen
 
