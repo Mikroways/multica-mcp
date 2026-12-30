@@ -3,7 +3,6 @@ package tools
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -291,11 +290,8 @@ func (h *handlers) runtimeUse(ctx context.Context, req *mcp.CallToolRequest, in 
 				read = c.api.UsageByAgent
 			}
 			rep, err := read(ctx, c.pat, c.ws.ID, w.days, w.loc.String())
-			if errors.Is(err, multica.ErrTooLarge) {
-				return nil, question("Hay demasiados datos para una respuesta. Pedí menos días.", nil)
-			}
 			if err != nil {
-				return nil, err
+				return nil, fewerDays(err)
 			}
 			limited := rep.LimitDays > 0 && rep.LimitDays < w.days
 			if limited {

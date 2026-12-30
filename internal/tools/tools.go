@@ -28,6 +28,11 @@
 // Tokens and hours (runtime_usage.go): uso_runtime and actividad_runtime, the
 // token use of a workspace and the hours with the most runs. Only the names of
 // the models and numbers.
+//
+// Overview (overview.go, summary.go): listar_squads, listar_autopilots,
+// listar_runtimes and resumen_workspace. Never the instructions of a squad, the
+// prompt or the webhook of an autopilot, or the machine of a runtime. The
+// summary has only numbers and the names of the statuses.
 package tools
 
 import (
@@ -99,8 +104,8 @@ type Options struct {
 	// LongReadBudget is the time that one long read can keep its place.
 	// Default: 60 s.
 	LongReadBudget time.Duration
-	// Now is the clock of the windows in days (uso_runtime and
-	// actividad_runtime). Default: time.Now.
+	// Now is the clock of the windows in days (uso_runtime, actividad_runtime
+	// and resumen_workspace). Default: time.Now.
 	Now func() time.Time
 }
 
@@ -176,6 +181,8 @@ func Register(s *mcp.Server, links *linking.Service, opts Options) error {
 	registerDirectory(s, h)
 	registerUsage(s, h)
 	registerRuntimeUsage(s, h)
+	registerOverview(s, h)
+	registerSummary(s, h)
 	registerWrite(s, h)
 	return nil
 }
