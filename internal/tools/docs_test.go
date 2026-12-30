@@ -252,6 +252,45 @@ func TestViewDocPrivate(t *testing.T) {
 	}
 }
 
+// Without a read of the doc, "privado" is unknown: false would be a claim. After
+// a read, it always goes, also without the content.
+func TestViewDocPrivateOnlyAfterTheRead(t *testing.T) {
+	e := docsEnv(t, multicatest.Doc{ID: docID(1), Title: "Largo", Content: strings.Repeat("a", 25000), UpdatedAt: at(8, 12)},
+		multicatest.Doc{ID: docID(2), Title: "Enorme", Content: strings.Repeat("a", 1<<20), UpdatedAt: at(8, 12)},
+		multicatest.Doc{ID: docID(3), Title: "Ajeno", OwnerID: "user-jose", UpdatedAt: at(8, 12)})
+	_, _, st := e.tool(t, "ver_doc", map[string]any{"id": docID(1)})
+	good := st["cursor"].(string)
+	for name, tc := range map[string]struct {
+		args map[string]any
+		fail int // status of Multica
+		want any // nil: no field
+	}{
+		"bad id":           {args: map[string]any{"id": "x"}},
+		"does not exist":   {args: map[string]any{"id": docID(9)}},
+		"other person":     {args: map[string]any{"id": docID(3)}},
+		"too large":        {args: map[string]any{"id": docID(2)}},
+		"bad cursor":       {args: map[string]any{"id": docID(1), "cursor": "x"}},
+		"cursor of other":  {args: map[string]any{"id": docID(2), "cursor": good}},
+		"other workspace":  {args: map[string]any{"id": docID(1), "workspace": "no existe"}},
+		"error of Multica": {args: map[string]any{"id": docID(1)}, fail: 403},
+		"part 1":           {args: map[string]any{"id": docID(1)}, want: false},
+		"after the end":    {args: map[string]any{"id": docID(1), "cursor": changeCursor(t, good, map[string]any{"p": 4})}, want: false},
+		"changed":          {args: map[string]any{"id": docID(1), "cursor": changeCursor(t, good, map[string]any{"r": 9})}, want: false},
+	} {
+		if tc.fail != 0 {
+			e.fake.FailNext("GET /api/docs/{id}", tc.fail, `{}`)
+		}
+		text, isErr, st := e.tool(t, "ver_doc", tc.args)
+		got, sent := st["privado"]
+		if got != tc.want || sent != (tc.want != nil) {
+			t.Errorf("%s: privado %v (sent %v), want %v: %q", name, got, sent, tc.want, text)
+		}
+		if !isErr && st["aviso"] != fixedLine {
+			t.Errorf("%s: no aviso: %v", name, st)
+		}
+	}
+}
+
 // readParts reads all the parts of a doc and returns their contents.
 func readParts(t *testing.T, e *env, id string) []string {
 	t.Helper()
