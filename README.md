@@ -1392,7 +1392,7 @@ Desde Multica `v0.17.0`, un admin del workspace puede cambiar este comportamient
 `crear_issue` no supone ninguno de los dos casos. Le pide a Multica la lista de agentes que van a arrancar:
 
 - Si el agente no arranca, el MCP crea el issue sin preguntar.
-- Si el agente arranca, el MCP te pregunta antes. La pregunta agrega: "El issue va a backlog, pero el agente arranca igual."
+- Si el agente arranca, el MCP te pregunta antes. La acción de la pregunta dice `crear en backlog el issue "Título"`.
 - Si el agente arranca y tu cliente no muestra la pregunta, el MCP no crea el issue y te lo dice.
 
 Un comentario es distinto: en un issue asignado a un agente, arranca al agente también en `backlog`. El MCP te pregunta antes, como en cualquier otro estado.
