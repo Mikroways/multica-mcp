@@ -28,6 +28,7 @@ type usageData struct {
 	restricted map[string]bool // agent IDs
 	denied     map[string]bool // runtime IDs
 	limit      int
+	ended      []endedRun // overview.go
 }
 
 // SetUsageClock sets the time of the windows of the usage endpoints.
@@ -100,6 +101,19 @@ func (u *usageData) since(r *http.Request, trim, maxDays int) (time.Time, *time.
 	return time.Date(n.Year(), n.Month(), n.Day()-days+trim, 0, 0, 0, 0, loc), loc
 }
 
+// window is since for the dashboard, with the limit of the plan.
+func (u *usageData) window(w http.ResponseWriter, r *http.Request, trim int) (time.Time, *time.Location) {
+	from, loc := u.since(r, trim, 371)
+	if u.limit > 0 {
+		w.Header().Set("X-Dashboard-History-Limit-Days", strconv.Itoa(u.limit))
+		n := u.now.In(loc)
+		if floor := time.Date(n.Year(), n.Month(), n.Day()-u.limit+1, 0, 0, 0, 0, loc); from.Before(floor) {
+			from = floor
+		}
+	}
+	return from, loc
+}
+
 // usageReport sends one row for each Use, with the fields of key: the real
 // Multica adds the rows of the same key.
 func (s *Server) usageReport(trim int, key func(Use, *time.Location, map[string]bool) map[string]any) func(http.ResponseWriter, *http.Request, *directory) {
@@ -108,14 +122,7 @@ func (s *Server) usageReport(trim int, key func(Use, *time.Location, map[string]
 		defer s.mu.Unlock()
 		out := []map[string]any{}
 		if u := d.usage; u != nil {
-			from, loc := u.since(r, trim, 371)
-			if u.limit > 0 {
-				w.Header().Set("X-Dashboard-History-Limit-Days", strconv.Itoa(u.limit))
-				n := u.now.In(loc)
-				if floor := time.Date(n.Year(), n.Month(), n.Day()-u.limit+1, 0, 0, 0, 0, loc); from.Before(floor) {
-					from = floor
-				}
-			}
+			from, loc := u.window(w, r, trim)
 			for _, x := range u.uses {
 				if x.At.Before(from) {
 					continue

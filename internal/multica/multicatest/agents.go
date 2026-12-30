@@ -1,6 +1,7 @@
 package multicatest
 
 import (
+	"maps"
 	"net/http"
 	"sort"
 	"strconv"
@@ -70,7 +71,9 @@ func (s *Server) runtimes(w http.ResponseWriter, _ *http.Request, d *directory) 
 	s.mu.Lock()
 	out := []map[string]any{}
 	for _, r := range d.runtimes {
-		out = append(out, map[string]any{"id": r[0], "name": r[1], "custom_name": nil, "device_info": "host.local"})
+		row := map[string]any{"id": r[0], "name": r[1], "custom_name": nil, "device_info": "host.local"}
+		maps.Copy(row, d.runtimeJSON[r[0]])
+		out = append(out, row)
 	}
 	s.mu.Unlock()
 	writeJSON(w, http.StatusOK, out)

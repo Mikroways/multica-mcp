@@ -14,10 +14,16 @@ import (
 // result and emails (agent.go:402-692): the client never reads them.
 
 // Runtime is one element of GET /api/runtimes. Name is the custom name, or
-// the name of the daemon (runtime.go:28-58).
+// the name of the daemon (runtime.go:28-58). Multica also sends the machine
+// (device_info, metadata), the daemon_id and the launch_header: the client
+// does not read them.
 type Runtime struct {
-	ID   string
-	Name string
+	ID         string
+	Name       string
+	OwnerID    string // a user ID; null is ""
+	Mode       string // local or cloud
+	Status     string // online or offline
+	LastSeenAt Time
 }
 
 // Person is a user in the attribution of a run. Multica also sends the email
@@ -84,12 +90,17 @@ type RunPage struct {
 // nextTasksHeader carries the cursor of the next page (agent.go:3203-3205).
 const nextTasksHeader = "X-Agent-Tasks-Next-Cursor"
 
-// Runtimes returns the runtimes of a workspace that the user can see.
+// Runtimes returns the runtimes of a workspace that the user can see, the
+// oldest first. An owner or admin also sees the private ones of other people.
 func (c *Client) Runtimes(ctx context.Context, bearer, workspace string) ([]Runtime, error) {
 	var raw []struct {
 		ID         string  `json:"id"`
 		Name       string  `json:"name"`
 		CustomName *string `json:"custom_name"`
+		OwnerID    string  `json:"owner_id"`
+		Mode       string  `json:"runtime_mode"`
+		Status     string  `json:"status"`
+		LastSeenAt Time    `json:"last_seen_at"`
 	}
 	const route = "/api/runtimes"
 	if err := c.send(ctx, c.ws(http.MethodGet, route, route, bearer, workspace), nil, &raw); err != nil {
@@ -101,7 +112,7 @@ func (c *Client) Runtimes(ctx context.Context, bearer, workspace string) ([]Runt
 		if r.CustomName != nil && *r.CustomName != "" {
 			name = *r.CustomName
 		}
-		out = append(out, Runtime{ID: r.ID, Name: name})
+		out = append(out, Runtime{ID: r.ID, Name: name, OwnerID: r.OwnerID, Mode: r.Mode, Status: r.Status, LastSeenAt: r.LastSeenAt})
 	}
 	return out, nil
 }

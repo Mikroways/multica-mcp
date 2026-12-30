@@ -96,6 +96,7 @@ func New(t *testing.T) *Server {
 	s.registerIssues(mux)
 	s.registerAgents(mux)
 	s.registerUsage(mux)
+	s.registerOverview(mux)
 	s.srv = httptest.NewServer(s.middleware(mux))
 	t.Cleanup(s.srv.Close)
 	return s
