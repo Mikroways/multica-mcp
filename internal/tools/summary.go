@@ -45,14 +45,15 @@ func registerSummary(s *mcp.Server, h *handlers) {
 		Title: "Resumen del workspace",
 		Description: "Resume un workspace de Multica en números: cantidad de agentes, issues por estado, y ejecuciones, fallos, " +
 			"cancelaciones y tokens de los últimos días. Por defecto, los últimos 7 días. " +
-			"No trae títulos ni nombres de personas o de agentes. No cambia nada.",
+			"No trae títulos ni nombres de personas o de agentes. " +
+			longReadNotice + "No cambia nada.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(true)},
 	}, h.workspaceSummary)
 }
 
 func (h *handlers) workspaceSummary(ctx context.Context, req *mcp.CallToolRequest, in SummaryInput) (*mcp.CallToolResult, SummaryOutput, error) {
 	var out SummaryOutput
-	res, err := h.run(ctx, req, "resumen_workspace", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
+	res, err := h.runKind(ctx, req, kindLongRead, "resumen_workspace", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
 		w, err := h.window(ctx, c, in.WindowInput)
 		if err != nil {
 			return nil, err

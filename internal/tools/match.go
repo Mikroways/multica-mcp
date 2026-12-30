@@ -4,6 +4,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 
 	"golang.org/x/text/runes"
@@ -24,10 +25,17 @@ var (
 	errAmbiguous = errors.New("tools: more than one match")
 )
 
+// noAccents keeps the transformers of fold. A new one takes 9 KB, and
+// matchName folds each name of a workspace.
+var noAccents = sync.Pool{New: func() any {
+	return transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
+}}
+
 // fold returns s in lower case, without accents and with single spaces.
 // The voice transcription often loses accents.
 func fold(s string) string {
-	t := transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
+	t := noAccents.Get().(transform.Transformer)
+	defer noAccents.Put(t)
 	out, _, err := transform.String(t, s)
 	if err != nil {
 		out = s

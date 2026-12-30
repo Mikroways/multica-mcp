@@ -124,7 +124,8 @@ func registerUsage(s *mcp.Server, h *handlers) {
 			"Los agentes, los autopilots, los wakeups y las ejecuciones sin atribuir van aparte. " +
 			"Cada ejecución cuenta para quien empezó su cadena: por eso los números no son los de historial_ejecuciones. " +
 			"Lee las ejecuciones que podés ver, también las de agentes archivados. " +
-			"Devuelve sólo nombres, ids y números, sin emails ni contenido. No cambia nada.",
+			"Devuelve sólo nombres, ids y números, sin emails ni contenido. " +
+			longReadNotice + "No cambia nada.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(true)},
 	}, h.peopleUse)
 }
@@ -388,7 +389,7 @@ func scanComments(ctx context.Context, c *call, ids []string, from, to time.Time
 
 func (h *handlers) peopleUse(ctx context.Context, req *mcp.CallToolRequest, in UsageInput) (*mcp.CallToolResult, UsageOutput, error) {
 	var out UsageOutput
-	res, err := h.run(ctx, req, "uso_personas", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
+	res, err := h.runKind(ctx, req, kindLongRead, "uso_personas", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
 		// Multica gives the times of the comments and the runs in seconds.
 		from, to, err := runRange(in.Desde, in.Hasta, time.Now().Truncate(time.Second))
 		if err != nil {

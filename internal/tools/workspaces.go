@@ -50,12 +50,13 @@ func (h *handlers) workspaces(ctx context.Context, req *mcp.CallToolRequest, in 
 		return nil, WorkspaceList{}, err
 	}
 	var ws []multica.Workspace
-	err = h.links.WithPAT(ctx, id, func(ctx context.Context, pat string) error {
+	err = h.withPAT(ctx, id, kindShortRead, func(ctx context.Context, pat string, _ *place) error {
 		var err error
-		ws, err = h.links.Multica().ListWorkspaces(ctx, pat)
+		ws, err = h.api.ListWorkspaces(ctx, pat)
 		return err
 	})
 	if err != nil {
+		h.logError("listar_workspaces", id, err)
 		return failure(err), WorkspaceList{}, nil
 	}
 

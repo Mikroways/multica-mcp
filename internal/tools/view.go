@@ -156,12 +156,6 @@ func commaTime(t time.Time) string {
 	return ", " + voiceTime(t)
 }
 
-// cut is cleanN, and tells if it cut the text.
-func cut(s string, n int) (string, bool) {
-	s = oneLine(s)
-	return cleanN(s, n), len([]rune(s)) > n
-}
-
 func (h *handlers) viewIssue(ctx context.Context, req *mcp.CallToolRequest, in IssueInput) (*mcp.CallToolResult, IssueOutput, error) {
 	out := IssueOutput{Comments: []CommentItem{}}
 	res, err := h.run(ctx, req, "ver_issue", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {

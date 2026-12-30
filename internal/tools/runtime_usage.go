@@ -139,14 +139,16 @@ func registerRuntimeUsage(s *mcp.Server, h *handlers) {
 		Title: "Uso de tokens",
 		Description: "Dice cuántos tokens consumió un workspace de Multica por día y por modelo: entrada, salida, lectura y escritura de caché. " +
 			"Da el costo en USD cuando Multica lo tiene, y cuántos tokens no tienen costo. Por defecto, los últimos 7 días. " +
-			"Con agente, da el total de ese agente por modelo, sin detalle por día. No cambia nada.",
+			"Con agente, da el total de ese agente por modelo, sin detalle por día. " +
+			longReadNotice + "No cambia nada.",
 		Annotations: readOnly,
 	}, h.runtimeUse)
 	mcp.AddTool(s, &mcp.Tool{
 		Name:  "actividad_runtime",
 		Title: "Horas pico",
 		Description: "Dice en qué horas del día corren más los agentes de un workspace de Multica: ejecuciones por hora, de 0 a 23, " +
-			"sumando los runtimes que podés leer. Dice la zona horaria y el período. Por defecto, los últimos 7 días. No cambia nada.",
+			"sumando los runtimes que podés leer. Dice la zona horaria y el período. Por defecto, los últimos 7 días. " +
+			longReadNotice + "No cambia nada.",
 		Annotations: readOnly,
 	}, h.runtimeActivity)
 }
@@ -265,26 +267,28 @@ func (c *call) useAgent(ctx context.Context, in string) (id, name string, err er
 
 func (h *handlers) runtimeUse(ctx context.Context, req *mcp.CallToolRequest, in RuntimeUseInput) (*mcp.CallToolResult, RuntimeUseOutput, error) {
 	var out RuntimeUseOutput
-	res, err := h.run(ctx, req, "uso_runtime", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
+	res, err := h.runKind(ctx, req, kindLongRead, "uso_runtime", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
 		w, err := h.window(ctx, c, in.WindowInput)
 		if err != nil {
 			return nil, err
 		}
-		var agentID, agent string
-		if strings.TrimSpace(in.Agente) != "" {
-			if agentID, agent, err = c.useAgent(ctx, in.Agente); err != nil {
-				return nil, err
-			}
-		}
-		// The first day is in the hash: after midnight the pages are other ones.
-		hash := filterHash("uso_runtime", c.ws.ID, agentID, w.firstDay(), w.loc.String())
-		pg, err := cursorPager(in.Cursor, hash)
-		if err != nil {
-			return nil, err
-		}
-
 		var got RuntimeUseOutput
 		res, err := h.longRead(ctx, c, errDaysTime, func(ctx context.Context) (*mcp.CallToolResult, error) {
+			// The list of agents can be 1 MB: it is read with a place.
+			var agentID, agent string
+			if strings.TrimSpace(in.Agente) != "" {
+				var err error
+				if agentID, agent, err = c.useAgent(ctx, in.Agente); err != nil {
+					return nil, err
+				}
+			}
+			// The first day is in the hash: after midnight the pages are other ones.
+			hash := filterHash("uso_runtime", c.ws.ID, agentID, w.firstDay(), w.loc.String())
+			pg, err := cursorPager(in.Cursor, hash)
+			if err != nil {
+				return nil, err
+			}
+
 			read := c.api.UsageDaily
 			if agentID != "" {
 				read = c.api.UsageByAgent
@@ -462,7 +466,7 @@ func costText(u TokenUse) string {
 
 func (h *handlers) runtimeActivity(ctx context.Context, req *mcp.CallToolRequest, in ActivityInput) (*mcp.CallToolResult, ActivityOutput, error) {
 	var out ActivityOutput
-	res, err := h.run(ctx, req, "actividad_runtime", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
+	res, err := h.runKind(ctx, req, kindLongRead, "actividad_runtime", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
 		w, err := h.window(ctx, c, in.WindowInput)
 		if err != nil {
 			return nil, err

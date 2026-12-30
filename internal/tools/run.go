@@ -88,6 +88,8 @@ type call struct {
 	pat string
 	ws  multica.Workspace
 	api API
+	// place is the place of the call in handlers.places.
+	place *place
 
 	agents   []multica.Agent
 	members  []multica.Member
@@ -99,6 +101,11 @@ type call struct {
 	// same call does not read again: one failed read per call, not one per
 	// issue. A lookup that resolves a name of the user still reads again.
 	agentsErr, membersErr, squadsErr, projectsErr, statusesErr error
+}
+
+// forget drops the lists of the workspace: a later lookup reads them again.
+func (c *call) forget() {
+	c.agents, c.members, c.squads, c.projects, c.statuses = nil, nil, nil, nil, nil
 }
 
 func (c *call) user() string { return oauth.UserID(c.id.Issuer, c.id.Subject) }
@@ -143,21 +150,57 @@ func questionMore(sentence string, names []string, more string) *ask {
 	return &ask{res: plain(b.String())}
 }
 
-// run runs fn with the PAT of the user and the chosen workspace.
-// fn returns the text result; errors of Multica become short messages.
-func (h *handlers) run(ctx context.Context, req *mcp.CallToolRequest, tool, wsIn string,
-	fn func(ctx context.Context, c *call) (*mcp.CallToolResult, error)) (*mcp.CallToolResult, error) {
+// toolFunc is a tool with a linked account. It returns the text result; errors
+// of Multica become short messages.
+type toolFunc func(ctx context.Context, c *call) (*mcp.CallToolResult, error)
+
+// callKind says which limits a tool call has.
+type callKind int
+
+const (
+	kindShortRead callKind = iota // a place of callPlaces, with a time limit
+	kindWrite                     // a place of callPlaces
+	kindLongRead                  // no place here: the tool calls handlers.longRead
+)
+
+// run runs fn, a short read, with the PAT of the user and the chosen workspace.
+func (h *handlers) run(ctx context.Context, req *mcp.CallToolRequest, tool, wsIn string, fn toolFunc) (*mcp.CallToolResult, error) {
+	return h.runKind(ctx, req, kindShortRead, tool, wsIn, fn)
+}
+
+// withPAT is linking.Service.WithPAT with the limits of kind. With no place,
+// the error is errUserCalls or errAllCalls.
+func (h *handlers) withPAT(ctx context.Context, id oauth.Identity, kind callKind,
+	fn func(ctx context.Context, pat string, pl *place) error) error {
+	pl := &place{user: oauth.UserID(id.Issuer, id.Subject), wait: h.callWait}
+	if kind != kindLongRead {
+		pl.all = &h.places
+	}
+	if err := pl.take(ctx); err != nil {
+		return err
+	}
+	defer pl.free()
+	if kind == kindShortRead {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, h.callBudget)
+		defer cancel()
+	}
+	return h.links.WithPAT(ctx, id, func(ctx context.Context, pat string) error { return fn(ctx, pat, pl) })
+}
+
+// runKind is run for a call of any kind.
+func (h *handlers) runKind(ctx context.Context, req *mcp.CallToolRequest, kind callKind, tool, wsIn string, fn toolFunc) (*mcp.CallToolResult, error) {
 	id, err := identity(req)
 	if err != nil {
 		return nil, err
 	}
 	var res *mcp.CallToolResult
-	err = h.links.WithPAT(ctx, id, func(ctx context.Context, pat string) error {
+	err = h.withPAT(ctx, id, kind, func(ctx context.Context, pat string, pl *place) error {
 		wss, err := h.api.ListWorkspaces(ctx, pat)
 		if err != nil {
 			return err
 		}
-		c := &call{id: id, req: req, pat: pat, api: h.api}
+		c := &call{id: id, req: req, pat: pat, api: h.api, place: pl}
 		if c.ws, err = h.pickWorkspace(c.user(), wss, wsIn); err != nil {
 			return err
 		}
@@ -193,8 +236,10 @@ func (h *handlers) logError(tool string, id oauth.Identity, err error) {
 		if ae.Code != "" {
 			attrs = append(attrs, slog.String("multica_code", ae.Code))
 		}
-	case errors.Is(err, errLongReads):
+	case errors.Is(err, errUserLongReads), errors.Is(err, errAllLongReads):
 		attrs = append(attrs, slog.String("reason", "long_read_limit"))
+	case errors.Is(err, errUserCalls), errors.Is(err, errAllCalls):
+		attrs = append(attrs, slog.String("reason", "call_limit"))
 	case errors.Is(err, errCronTime):
 		attrs = append(attrs, slog.String("reason", "cron_time"))
 	case multica.IsUnavailable(err):

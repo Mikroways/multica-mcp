@@ -67,6 +67,16 @@ func (p preview) agentIDs() []string {
 	return out
 }
 
+// agentName returns the name of an agent of the preview, or "".
+func (p preview) agentName(id string) string {
+	for _, a := range p.Agents {
+		if a.ID == id {
+			return a.Name
+		}
+	}
+	return ""
+}
+
 // agentNames returns the names of the agents, separated by ", ", in at most
 // maxAgentsLine characters. When a name does not fit, the line ends with the
 // number of agents not shown, for example "A, B y 3 más".
@@ -166,6 +176,11 @@ func randomKey() string {
 	return hex.EncodeToString(b)
 }
 
+// asks tells whether check asks the user, and waits for the answer.
+func asks(req *mcp.CallToolRequest, pv preview) bool {
+	return len(pv.Agents) > 0 && supportsElicitation(req)
+}
+
 // check runs the confirmation for an action with preview pv.
 //
 //   - No agent in the preview: the action runs.
@@ -179,7 +194,7 @@ func (g *gate) check(ctx context.Context, req *mcp.CallToolRequest, b confirm.Bi
 		return verdict{Run: true, Key: randomKey(), State: StateNotNeeded}
 	}
 	b.Agents = pv.agentIDs()
-	if supportsElicitation(req) {
+	if asks(req, pv) {
 		return g.elicit(ctx, req, pv)
 	}
 	if g.fallback != FallbackSigned || g.tokens == nil {

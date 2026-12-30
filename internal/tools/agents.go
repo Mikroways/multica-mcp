@@ -63,7 +63,8 @@ func registerAgents(s *mcp.Server, h *handlers) {
 			"El origen no sigue las cadenas de ejecuciones; uso_personas sí. " +
 			"Lee las ejecuciones de los agentes activos, no las de agentes archivados. " +
 			"Cada ejecución trae agente, issue o chat, fechas, duración, estado, tokens, origen y quién la originó. " +
-			"No trae el contenido. No cambia nada.",
+			"No trae el contenido. " +
+			longReadNotice + "No cambia nada.",
 		Annotations: readOnly,
 	}, h.runHistory)
 }

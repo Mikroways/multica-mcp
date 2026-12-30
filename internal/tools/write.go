@@ -124,6 +124,25 @@ func (c *call) previewOf(ctx context.Context, action string, ids []string) previ
 	return pv
 }
 
+// confirm is gate.check. A question can wait minutes for the user: during that
+// time the call has no place and keeps no lists. After a confirmation it takes
+// a place again; with no place, the action does not run.
+func (h *handlers) confirm(ctx context.Context, req *mcp.CallToolRequest, c *call, b confirm.Binding, pv preview, token string) verdict {
+	if asks(req, pv) {
+		c.forget()
+		c.place.free()
+	}
+	v := h.gate.check(ctx, req, b, pv, token)
+	if !v.Run {
+		return v
+	}
+	if err := c.place.take(ctx); err != nil {
+		h.logError(b.Tool, c.id, err)
+		return verdict{Result: &mcp.CallToolResult{IsError: true, Content: text(message(err) + " No hice ningún cambio.")}, State: v.State}
+	}
+	return v
+}
+
 // stopped is the answer when the gate does not run the action.
 func stopped(v verdict, ws string) (*mcp.CallToolResult, WriteOutput) {
 	return v.Result, WriteOutput{WorkspaceID: ws, Confirmation: v.State, Token: v.Token, Agents: []string{}, Unexpected: []string{}}
@@ -170,7 +189,7 @@ func startedText(ctx context.Context, c *call, pv preview, startedIDs []string, 
 		}
 		if slices.Contains(expected, id) {
 			out.Agents = append(out.Agents, id)
-			names = append(names, clean(c.agentName(ctx, id)))
+			names = append(names, clean(pv.agentName(id)))
 		} else {
 			out.Unexpected = append(out.Unexpected, id)
 			surprise = append(surprise, clean(c.agentName(ctx, id)))
@@ -188,7 +207,7 @@ func startedText(ctx context.Context, c *call, pv preview, startedIDs []string, 
 
 func (h *handlers) createIssue(ctx context.Context, req *mcp.CallToolRequest, in CreateIssueInput) (*mcp.CallToolResult, WriteOutput, error) {
 	var out WriteOutput
-	res, err := h.run(ctx, req, "crear_issue", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
+	res, err := h.runKind(ctx, req, kindWrite, "crear_issue", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
 		title := strings.TrimSpace(in.Titulo)
 		if title == "" {
 			return nil, question("Falta el título del issue.", nil)
@@ -248,7 +267,7 @@ func (h *handlers) createIssue(ctx context.Context, req *mcp.CallToolRequest, in
 		}
 		b := confirm.Binding{UserID: c.user(), Tool: "crear_issue", WorkspaceID: c.ws.ID, TargetID: ni.AssigneeID,
 			Args: argsText(ni.Title, ni.Description, ni.Status, ni.Priority, ni.AssigneeType, ni.ProjectID, strconv.FormatBool(ni.AllowDuplicate))}
-		v := h.gate.check(ctx, req, b, pv, in.Confirmacion)
+		v := h.confirm(ctx, req, c, b, pv, in.Confirmacion)
 		if !v.Run {
 			var r *mcp.CallToolResult
 			r, out = stopped(v, c.ws.ID)
@@ -282,7 +301,7 @@ func (h *handlers) createIssue(ctx context.Context, req *mcp.CallToolRequest, in
 
 func (h *handlers) comment(ctx context.Context, req *mcp.CallToolRequest, in CommentInput) (*mcp.CallToolResult, WriteOutput, error) {
 	var out WriteOutput
-	res, err := h.run(ctx, req, "comentar_issue", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
+	res, err := h.runKind(ctx, req, kindWrite, "comentar_issue", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
 		if strings.TrimSpace(in.Texto) == "" {
 			return nil, question("Falta el texto del comentario.", nil)
 		}
@@ -290,6 +309,7 @@ func (h *handlers) comment(ctx context.Context, req *mcp.CallToolRequest, in Com
 		if err != nil {
 			return nil, err
 		}
+		is.Description = "" // up to 1 MB: it does not stay during the question
 		agents, err := c.api.PreviewComment(ctx, c.pat, c.ws.ID, is.ID, in.Texto)
 		if err != nil {
 			return nil, err
@@ -300,7 +320,7 @@ func (h *handlers) comment(ctx context.Context, req *mcp.CallToolRequest, in Com
 		}
 		pv := c.previewOf(ctx, "comentar en "+clean(is.Identifier), ids)
 		b := confirm.Binding{UserID: c.user(), Tool: "comentar_issue", WorkspaceID: c.ws.ID, IssueID: is.ID, Args: in.Texto}
-		v := h.gate.check(ctx, req, b, pv, in.Confirmacion)
+		v := h.confirm(ctx, req, c, b, pv, in.Confirmacion)
 		if !v.Run {
 			var r *mcp.CallToolResult
 			r, out = stopped(v, c.ws.ID)
@@ -382,11 +402,12 @@ func (c *call) outcomeAgent(ctx context.Context, o multica.Outcome) string {
 
 func (h *handlers) assign(ctx context.Context, req *mcp.CallToolRequest, in AssignInput) (*mcp.CallToolResult, WriteOutput, error) {
 	var out WriteOutput
-	res, err := h.run(ctx, req, "asignar_agente", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
+	res, err := h.runKind(ctx, req, kindWrite, "asignar_agente", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
 		is, err := c.getIssue(ctx, in.Issue)
 		if err != nil {
 			return nil, err
 		}
+		is.Description = "" // up to 1 MB: it does not stay during the question
 		target, err := c.resolveAssignee(ctx, in.Agente, "agent", "squad")
 		if err != nil {
 			return nil, err
@@ -401,7 +422,7 @@ func (h *handlers) assign(ctx context.Context, req *mcp.CallToolRequest, in Assi
 		pv := c.previewOf(ctx, "asignar "+clean(is.Identifier)+" a "+clean(target.Name), ids)
 		b := confirm.Binding{UserID: c.user(), Tool: "asignar_agente", WorkspaceID: c.ws.ID, IssueID: is.ID,
 			TargetID: target.Kind + ":" + target.ID}
-		v := h.gate.check(ctx, req, b, pv, in.Confirmacion)
+		v := h.confirm(ctx, req, c, b, pv, in.Confirmacion)
 		if !v.Run {
 			var r *mcp.CallToolResult
 			r, out = stopped(v, c.ws.ID)

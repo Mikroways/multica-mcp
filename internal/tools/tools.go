@@ -104,6 +104,12 @@ type Options struct {
 	// LongReadBudget is the time that one long read can keep its place.
 	// Default: 60 s.
 	LongReadBudget time.Duration
+	// CallWait is the time that a call waits for a place (call_places.go).
+	// Default: 10 s.
+	CallWait time.Duration
+	// CallBudget is the time that a short read can keep its place.
+	// Default: 60 s.
+	CallBudget time.Duration
 	// CronBudget is the time to read the schedules of one page of
 	// listar_autopilots. Default: 20 s.
 	CronBudget time.Duration
@@ -130,7 +136,7 @@ func NewServer(version string, links *linking.Service, opts Options) (*mcp.Serve
 // Register adds all the tools to s.
 func Register(s *mcp.Server, links *linking.Service, opts Options) error {
 	h := &handlers{links: links, api: opts.API, log: opts.Log, searchBudget: opts.SearchBudget, longReadBudget: opts.LongReadBudget,
-		cronBudget: opts.CronBudget, now: opts.Now}
+		cronBudget: opts.CronBudget, callWait: opts.CallWait, callBudget: opts.CallBudget, now: opts.Now}
 	if h.now == nil {
 		h.now = time.Now
 	}
@@ -139,6 +145,12 @@ func Register(s *mcp.Server, links *linking.Service, opts Options) error {
 	}
 	if h.longReadBudget <= 0 {
 		h.longReadBudget = defaultLongReadBudget
+	}
+	if h.callWait <= 0 {
+		h.callWait = defaultCallWait
+	}
+	if h.callBudget <= 0 {
+		h.callBudget = defaultCallBudget
 	}
 	if h.cronBudget <= 0 {
 		h.cronBudget = defaultCronBudget
@@ -209,6 +221,12 @@ type handlers struct {
 	last  lastWorkspace
 	// long limits the long reads at a time.
 	long longReads
+	// places limits the short reads and the writes at a time.
+	places callPlaces
+	// callWait is Options.CallWait.
+	callWait time.Duration
+	// callBudget is Options.CallBudget.
+	callBudget time.Duration
 	// searchBudget is Options.SearchBudget.
 	searchBudget time.Duration
 	// longReadBudget is Options.LongReadBudget.
