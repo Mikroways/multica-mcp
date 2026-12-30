@@ -53,7 +53,7 @@ func registerSummary(s *mcp.Server, h *handlers) {
 
 func (h *handlers) workspaceSummary(ctx context.Context, req *mcp.CallToolRequest, in SummaryInput) (*mcp.CallToolResult, SummaryOutput, error) {
 	var out SummaryOutput
-	res, err := h.run(ctx, req, "resumen_workspace", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
+	res, err := h.runKind(ctx, req, kindLongRead, "resumen_workspace", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
 		w, err := h.window(ctx, c, in.WindowInput)
 		if err != nil {
 			return nil, err

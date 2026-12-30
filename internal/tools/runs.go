@@ -292,7 +292,7 @@ var originText = map[string]string{
 
 func (h *handlers) runHistory(ctx context.Context, req *mcp.CallToolRequest, in RunsInput) (*mcp.CallToolResult, RunsOutput, error) {
 	var out RunsOutput
-	res, err := h.run(ctx, req, "historial_ejecuciones", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
+	res, err := h.runKind(ctx, req, kindLongRead, "historial_ejecuciones", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
 		var cur *listCursor
 		if strings.TrimSpace(in.Cursor) != "" {
 			v, ok := decodeCursor(in.Cursor)

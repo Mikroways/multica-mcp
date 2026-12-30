@@ -67,7 +67,8 @@ func TestCutOfALongTextUsesLittleMemory(t *testing.T) {
 
 // matchName folds each name of a workspace: 5000 names took 47 MB.
 func TestFoldUsesLittleMemory(t *testing.T) {
-	if n := bytesPerRun(func() { fold("Pérsona 123") }); n > 2<<10 {
+	// About 1 KB; 3 KB with -race, where a sync.Pool drops some of its items.
+	if n := bytesPerRun(func() { fold("Pérsona 123") }); n > 5<<10 {
 		t.Errorf("%d bytes for one name", n)
 	}
 }

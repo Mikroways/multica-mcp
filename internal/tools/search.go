@@ -73,7 +73,11 @@ func searchText(in string) (string, bool) {
 
 func (h *handlers) searchIssues(ctx context.Context, req *mcp.CallToolRequest, in SearchInput) (*mcp.CallToolResult, SearchOutput, error) {
 	var out SearchOutput
-	res, err := h.run(ctx, req, "buscar_issues", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
+	kind := kindShortRead
+	if in.DateInput.given() {
+		kind = kindLongRead
+	}
+	res, err := h.runKind(ctx, req, kind, "buscar_issues", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
 		text, ok := searchText(in.Texto)
 		switch {
 		case text == "":

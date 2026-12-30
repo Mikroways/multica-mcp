@@ -267,7 +267,7 @@ func (c *call) useAgent(ctx context.Context, in string) (id, name string, err er
 
 func (h *handlers) runtimeUse(ctx context.Context, req *mcp.CallToolRequest, in RuntimeUseInput) (*mcp.CallToolResult, RuntimeUseOutput, error) {
 	var out RuntimeUseOutput
-	res, err := h.run(ctx, req, "uso_runtime", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
+	res, err := h.runKind(ctx, req, kindLongRead, "uso_runtime", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
 		w, err := h.window(ctx, c, in.WindowInput)
 		if err != nil {
 			return nil, err
@@ -464,7 +464,7 @@ func costText(u TokenUse) string {
 
 func (h *handlers) runtimeActivity(ctx context.Context, req *mcp.CallToolRequest, in ActivityInput) (*mcp.CallToolResult, ActivityOutput, error) {
 	var out ActivityOutput
-	res, err := h.run(ctx, req, "actividad_runtime", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
+	res, err := h.runKind(ctx, req, kindLongRead, "actividad_runtime", in.Workspace, func(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
 		w, err := h.window(ctx, c, in.WindowInput)
 		if err != nil {
 			return nil, err

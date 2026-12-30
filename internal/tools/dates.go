@@ -40,6 +40,11 @@ var dateFields = map[string]string{
 	"created": "created_at", "created_at": "created_at",
 }
 
+// given tells whether the user gave a date, valid or not.
+func (in DateInput) given() bool {
+	return strings.TrimSpace(in.Desde) != "" || strings.TrimSpace(in.Hasta) != ""
+}
+
 // parse returns the date filter, or an ask with the problem.
 func (in DateInput) parse() (dateRange, error) {
 	var r dateRange

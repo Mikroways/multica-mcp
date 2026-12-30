@@ -40,6 +40,9 @@ const (
 	// The number is maxLongReadsPerUser.
 	msgUserLongReads = "Ya tenés 2 lecturas largas en curso. Esperá a que termine una y probá de nuevo."
 	msgAllLongReads  = "El servicio está ocupado con otras lecturas largas. Probá de nuevo en un minuto."
+	// The number is maxCallsPerUser.
+	msgUserCalls = "Ya tenés 4 consultas en curso. Esperá a que termine una y probá de nuevo."
+	msgAllCalls  = "El servicio está ocupado con otras consultas. Probá de nuevo en un minuto."
 )
 
 // message returns the text for an error of the linking service or of Multica.
@@ -58,6 +61,10 @@ func message(err error) string {
 		return msgUserLongReads
 	case errors.Is(err, errAllLongReads):
 		return msgAllLongReads
+	case errors.Is(err, errUserCalls):
+		return msgUserCalls
+	case errors.Is(err, errAllCalls):
+		return msgAllCalls
 	case errors.Is(err, linking.ErrNoAccount), errors.Is(err, linking.ErrNoAccess):
 		return msgNoAccess
 	case errors.Is(err, linking.ErrBadCodeFormat):

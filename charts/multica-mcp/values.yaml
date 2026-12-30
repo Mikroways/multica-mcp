@@ -68,7 +68,7 @@ containers:
       # -- Soft memory limit of the Go runtime, about 80% of
       # `resources.limits.memory`: near it, the server frees memory more often.
       # Change the two values together. It helps, but it does not replace the
-      # limit of long reads of the server.
+      # limits of simultaneous calls of the server.
       GOMEMLIMIT: 100MiB
 
     # -- Container configuration using Configmap and / or Secret
