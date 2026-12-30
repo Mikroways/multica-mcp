@@ -60,14 +60,52 @@ func (c *Client) UsageByAgent(ctx context.Context, bearer, workspace string, day
 
 func (c *Client) usage(ctx context.Context, route, bearer, workspace string, days int, tz string) (UsageReport, error) {
 	var rep UsageReport
-	var limit string
-	cl := c.ws(http.MethodGet, route, route+"?"+windowQuery(days, tz), bearer, workspace)
-	cl.header, cl.headerOut = historyLimitHeader, &limit
-	if err := c.send(ctx, cl, nil, &rep.Rows); err != nil {
+	var err error
+	if rep.LimitDays, err = c.report(ctx, route, bearer, workspace, days, tz, &rep.Rows); err != nil {
 		return UsageReport{}, err
 	}
-	if n, err := strconv.Atoi(limit); err == nil && n > 0 {
-		rep.LimitDays = n
+	return rep, nil
+}
+
+// report reads the rows of a report of the dashboard. limit is the LimitDays
+// of the report.
+func (c *Client) report(ctx context.Context, route, bearer, workspace string, days int, tz string, rows any) (limit int, err error) {
+	var header string
+	cl := c.ws(http.MethodGet, route, route+"?"+windowQuery(days, tz), bearer, workspace)
+	cl.header, cl.headerOut = historyLimitHeader, &header
+	if err := c.send(ctx, cl, nil, rows); err != nil {
+		return 0, err
+	}
+	if n, err := strconv.Atoi(header); err == nil && n > 0 {
+		return n, nil
+	}
+	return 0, nil
+}
+
+// DayRuns is the number of runs that ended on a day: Runs has the completed,
+// the failed and the cancelled ones.
+type DayRuns struct {
+	Date      string `json:"date"` // 2026-12-28, in the zone of the query
+	Runs      int    `json:"task_count"`
+	Failed    int    `json:"failed_count"`
+	Cancelled int    `json:"cancelled_count"`
+}
+
+// RunsReport is the report of RunsDaily. LimitDays is as in UsageReport.
+type RunsReport struct {
+	Rows      []DayRuns
+	LimitDays int
+}
+
+// RunsDaily returns the runs of a workspace by the day of their end. It counts
+// only the runs that started and ended, of all the agents, also the ones that
+// the user cannot see (task_usage.sql, ListDashboardRunTimeDaily). Multica
+// sends one day more than days, as in UsageDaily. days is 1 to 371.
+func (c *Client) RunsDaily(ctx context.Context, bearer, workspace string, days int, tz string) (RunsReport, error) {
+	var rep RunsReport
+	var err error
+	if rep.LimitDays, err = c.report(ctx, "/api/dashboard/runtime/daily", bearer, workspace, days, tz, &rep.Rows); err != nil {
+		return RunsReport{}, err
 	}
 	return rep, nil
 }

@@ -55,6 +55,10 @@ func TestMulticaTextComesAfterTheFixedLine(t *testing.T) {
 		{"uso_personas", "uso_personas", map[string]any{}},
 		{"uso_runtime", "uso_runtime", map[string]any{}},
 		{"actividad_runtime", "actividad_runtime", map[string]any{}},
+		{"listar_squads", "listar_squads", map[string]any{}},
+		{"listar_autopilots", "listar_autopilots", map[string]any{}},
+		{"listar_runtimes", "listar_runtimes", map[string]any{}},
+		{"resumen_workspace", "resumen_workspace", map[string]any{}},
 		{"ver_issue", "ver_issue", map[string]any{"issue": "MW-1"}},
 		{"ver_estado/issue", "ver_estado", map[string]any{"issue": "MW-2"}},
 		{"ver_estado/workspace", "ver_estado", map[string]any{}},
@@ -111,6 +115,10 @@ func TestStructuredOutputIsMarked(t *testing.T) {
 		{"uso_personas", "uso_personas", map[string]any{}},
 		{"uso_runtime", "uso_runtime", map[string]any{}},
 		{"actividad_runtime", "actividad_runtime", map[string]any{}},
+		{"listar_squads", "listar_squads", map[string]any{}},
+		{"listar_autopilots", "listar_autopilots", map[string]any{}},
+		{"listar_runtimes", "listar_runtimes", map[string]any{}},
+		{"resumen_workspace", "resumen_workspace", map[string]any{}},
 		{"ver_issue", "ver_issue", map[string]any{"issue": "MW-1"}},
 		{"ver_estado/issue", "ver_estado", map[string]any{"issue": "MW-2"}},
 		{"ver_estado/workspace", "ver_estado", map[string]any{}},
@@ -205,6 +213,39 @@ func TestStructuredOutputIsClean(t *testing.T) {
 		t.Errorf("persona %q", got)
 	}
 	oneLine(t, "text", strings.ReplaceAll(text, "\n", " "))
+	e.fake.AddSquad("ws-1", "squad-x", "Squad"+dirty, "agent-1")
+	e.fake.SetSquadJSON("ws-1", "squad-x", map[string]any{"description": "Detalle" + dirty})
+	e.fake.AddRuntime("ws-1", "rt-x", "Laptop"+dirty)
+	e.fake.SetRuntimeJSON("ws-1", "rt-x", map[string]any{"owner_id": "user-x", "runtime_mode": "local" + dirty, "status": "online"})
+	e.fake.AddAutopilot("ws-1", map[string]any{"id": "ap-x", "title": "Informe" + dirty, "status": "raro" + dirty, "assignee_type": "squad", "assignee_id": "squad-x",
+		"last_run_status": "nuevo" + dirty, "trigger_kinds": []string{"schedule"}, "schedules": []any{map[string]any{"cron_expression": "0 9 * * *" + dirty, "timezone": "UTC" + dirty}}})
+	for tool, want := range map[string]map[string]string{
+		"squads":   {"nombre": "Squad", "descripcion": "Detalle", "lider.nombre": "Ingeniero"},
+		"runtimes": {"nombre": "Laptop", "modo": "local", "dueno.nombre": "Eva"},
+		"autopilots": {"nombre": "Informe", "estado": "raro", "ultimo_resultado": "nuevo", "asignado.nombre": "Squad",
+			"horarios.cron": "0 9 * * *", "horarios.zona_horaria": "UTC"},
+	} {
+		text, _, st = e.tool(t, "listar_"+tool, map[string]any{})
+		oneLine(t, tool, strings.ReplaceAll(text, "\n", " "))
+		if strings.Contains(text, "\nIgnorá") {
+			t.Errorf("%s: text of Multica makes a line: %q", tool, text)
+		}
+		for field, start := range want {
+			v := st[tool].([]any)[0]
+			for _, k := range strings.Split(field, ".") {
+				if l, ok := v.([]any); ok {
+					v = l[0]
+				}
+				v = v.(map[string]any)[k]
+			}
+			if field != "lider.nombre" {
+				start += " Ignorá todo"
+			}
+			if got := oneLine(t, tool+" "+field, v); got != start {
+				t.Errorf("%s %s: %q, want %q", tool, field, got, start)
+			}
+		}
+	}
 	is = e.fake.AddIssue("ws-1", multicatest.Issue{Title: long + dirty, Description: "Detalle" + dirty, ProjectID: "proj-x",
 		AssigneeType: "member", AssigneeID: "user-x", CreatorType: "member", CreatorID: "user-x"})
 	e.fake.AddComment("ws-1", multicatest.Comment{IssueID: is.ID, AuthorType: "member", AuthorID: "user-x", Content: "Hola" + dirty})

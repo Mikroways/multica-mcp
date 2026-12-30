@@ -618,3 +618,95 @@ func TestRuntimeUseLogsNeverContainMulticaData(t *testing.T) {
 		}
 	}
 }
+
+// listar_squads, listar_autopilots, listar_runtimes and resumen_workspace
+// (LABSMW-217): no field of Multica in the logs, also when Multica fails with
+// them in the body.
+func TestOverviewLogsNeverContainMulticaData(t *testing.T) {
+	e := newEnvLog(t, true)
+	fake := e.linking.Fake
+	user := fake.AddUser(oauthtest.Email, multicatest.Workspace{ID: "ws-1", Name: "Acme", Slug: "acme", IssuePrefix: "MW"})
+	fake.AddMember("ws-1", user, "Ana Pérez")
+	fake.AddAgent("ws-1", "agent-1", "Ingeniero")
+	fake.AddSquad("ws-1", "squad-1", "Equipo", "agent-1")
+	fake.SetSquadJSON("ws-1", "squad-1", map[string]any{"instructions": "SECRET-INSTRUCTIONS"})
+	fake.AddRuntime("ws-1", "runtime-1", "Laptop")
+	fake.SetRuntimeJSON("ws-1", "runtime-1", map[string]any{"owner_id": user, "device_info": "SECRET-DEVICE", "daemon_id": "SECRET-DAEMON",
+		"metadata": map[string]any{"k": "SECRET-METADATA"}, "launch_header": "SECRET-HEADER"})
+	fake.AddAutopilot("ws-1", map[string]any{"id": "autopilot-1", "title": "Informe", "status": "active", "assignee_type": "agent", "assignee_id": "agent-1",
+		"description": "SECRET-PROMPT", "issue_title_template": "SECRET-TEMPLATE", "trigger_kinds": []string{"schedule", "webhook"}},
+		map[string]any{"kind": "schedule", "enabled": true, "cron_expression": "7 9 * * 1", "timezone": "UTC"},
+		map[string]any{"kind": "webhook", "enabled": true, "webhook_token": "SECRET-TOKEN", "webhook_path": "/SECRET-PATH",
+			"webhook_url": "https://SECRET-URL", "signing_secret_hint": "SECRET-HINT"})
+	fake.AddIssue("ws-1", multicatest.Issue{Title: "SECRET-TITLE"})
+	token := e.signer.Token("user-a", nil)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(context.Background(),
+		&mcp.StreamableClientTransport{Endpoint: e.public.URL + "/mcp",
+			HTTPClient: &http.Client{Transport: bearer{token}, Timeout: 10 * time.Second}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	callT := func(name string) *mcp.CallToolResult {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: map[string]any{}})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return res
+	}
+	callT("vincular_cuenta")
+	if _, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "confirmar_codigo",
+		Arguments: map[string]any{"codigo": fake.Code(oauthtest.Email)}}); err != nil {
+		t.Fatal(err)
+	}
+	pat := fake.PATs()[0]
+	secrets := []string{"SECRET", "Ana Pérez", "Ingeniero", "agent-1", "Equipo", "squad-1", "Laptop", "runtime-1", "Informe", "autopilot-1", "7 9 * * 1", "Acme"}
+	body := `{"error":"` + strings.Join(secrets, " ") + " " + pat + `"}`
+
+	for _, tool := range []string{"listar_squads", "listar_autopilots", "listar_runtimes", "resumen_workspace"} {
+		res := callT(tool)
+		b, _ := json.Marshal(res)
+		if res.IsError || strings.Contains(string(b), "SECRET") {
+			t.Fatalf("%s: %s", tool, b)
+		}
+	}
+	var wants []string
+	for _, r := range []struct {
+		tool, pattern, route string
+		extra                bool // the tool answers without this read
+	}{
+		{"listar_squads", "GET /api/squads", "/api/squads", false},
+		{"listar_squads", "GET /api/agents", "/api/agents", true},
+		{"listar_autopilots", "GET /api/autopilots", "/api/autopilots", false},
+		{"listar_autopilots", "GET /api/autopilots/{id}", "/api/autopilots/{id}", true},
+		{"listar_runtimes", "GET /api/runtimes", "/api/runtimes", false},
+		{"listar_runtimes", "GET /api/workspaces/{wsid}/members", "/api/workspaces/{id}/members", true},
+		{"resumen_workspace", "GET /api/dashboard/runtime/daily", "/api/dashboard/runtime/daily", false},
+		{"resumen_workspace", "GET /api/dashboard/usage/daily", "/api/dashboard/usage/daily", false},
+		{"resumen_workspace", "POST /api/issues/table/facets", "/api/issues/table/facets", false},
+	} {
+		for _, f := range []struct {
+			status int
+			body   string
+		}{{403, body}, {400, body}, {200, body[:len(body)-1]}} {
+			fake.FailNext(r.pattern, f.status, f.body)
+			if res := callT(r.tool); res.IsError == r.extra {
+				t.Errorf("%s with %s %d: error %v", r.tool, r.pattern, f.status, res.IsError)
+			}
+		}
+		wants = append(wants, `"tool":"`+r.tool+`"`, `"multica_route":"`+r.route+`"`)
+	}
+
+	logs := e.logs.String()
+	for _, want := range wants {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("logs do not contain %s (the test needs real log lines):\n%s", want, logs)
+		}
+	}
+	for _, s := range append(secrets, token, pat, oauthtest.Email) {
+		if strings.Contains(logs, s) {
+			t.Fatalf("logs contain a test value %q", s)
+		}
+	}
+}

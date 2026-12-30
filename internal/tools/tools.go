@@ -28,6 +28,11 @@
 // Tokens and hours (runtime_usage.go): uso_runtime and actividad_runtime, the
 // token use of a workspace and the hours with the most runs. Only the names of
 // the models and numbers.
+//
+// Overview (overview.go, summary.go): listar_squads, listar_autopilots,
+// listar_runtimes and resumen_workspace. Never the instructions of a squad, the
+// prompt or the webhook of an autopilot, or the machine of a runtime. The
+// summary has only numbers and the names of the statuses.
 package tools
 
 import (
@@ -99,8 +104,11 @@ type Options struct {
 	// LongReadBudget is the time that one long read can keep its place.
 	// Default: 60 s.
 	LongReadBudget time.Duration
-	// Now is the clock of the windows in days (uso_runtime and
-	// actividad_runtime). Default: time.Now.
+	// CronBudget is the time to read the schedules of one page of
+	// listar_autopilots. Default: 20 s.
+	CronBudget time.Duration
+	// Now is the clock of the windows in days (uso_runtime, actividad_runtime
+	// and resumen_workspace). Default: time.Now.
 	Now func() time.Time
 }
 
@@ -118,7 +126,8 @@ func NewServer(version string, links *linking.Service, opts Options) (*mcp.Serve
 
 // Register adds all the tools to s.
 func Register(s *mcp.Server, links *linking.Service, opts Options) error {
-	h := &handlers{links: links, api: opts.API, log: opts.Log, searchBudget: opts.SearchBudget, longReadBudget: opts.LongReadBudget, now: opts.Now}
+	h := &handlers{links: links, api: opts.API, log: opts.Log, searchBudget: opts.SearchBudget, longReadBudget: opts.LongReadBudget,
+		cronBudget: opts.CronBudget, now: opts.Now}
 	if h.now == nil {
 		h.now = time.Now
 	}
@@ -127,6 +136,9 @@ func Register(s *mcp.Server, links *linking.Service, opts Options) error {
 	}
 	if h.longReadBudget <= 0 {
 		h.longReadBudget = defaultLongReadBudget
+	}
+	if h.cronBudget <= 0 {
+		h.cronBudget = defaultCronBudget
 	}
 	if h.api == nil {
 		api, ok := links.Multica().(API)
@@ -176,6 +188,8 @@ func Register(s *mcp.Server, links *linking.Service, opts Options) error {
 	registerDirectory(s, h)
 	registerUsage(s, h)
 	registerRuntimeUsage(s, h)
+	registerOverview(s, h)
+	registerSummary(s, h)
 	registerWrite(s, h)
 	return nil
 }
@@ -193,7 +207,9 @@ type handlers struct {
 	searchBudget time.Duration
 	// longReadBudget is Options.LongReadBudget.
 	longReadBudget time.Duration
-	now            func() time.Time
+	// cronBudget is Options.CronBudget.
+	cronBudget time.Duration
+	now        func() time.Time
 }
 
 func text(s string) []mcp.Content { return []mcp.Content{&mcp.TextContent{Text: s}} }

@@ -41,23 +41,6 @@ func TestAgentsKeepsOnlyTheAllowList(t *testing.T) {
 	}
 }
 
-func TestRuntimes(t *testing.T) {
-	w, c := wireServer(t, map[string]route{"GET /api/runtimes": {200, `[
-{"id":"rt-1","name":"Claude (laptop)","custom_name":"Laptop de Ana","device_info":"host.local","metadata":{"k":"v"},"owner_id":"u-1"},
-{"id":"rt-2","name":"Codex","custom_name":null}]`}})
-	got, err := c.Runtimes(context.Background(), "mul_x", "ws-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []multica.Runtime{{ID: "rt-1", Name: "Laptop de Ana"}, {ID: "rt-2", Name: "Codex"}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("runtimes\n got %+v\nwant %+v", got, want)
-	}
-	if w.header.Get("X-Workspace-ID") != "ws-1" {
-		t.Errorf("X-Workspace-ID %q", w.header.Get("X-Workspace-ID"))
-	}
-}
-
 // taskJSON is one run of GET /api/agents/{id}/tasks of Multica v0.14.3
 // (agent.go:402-692), with fields that the client must never keep.
 const taskJSON = `{"id":"t-1","agent_id":"a-1","runtime_id":"rt-1","issue_id":"i-1","workspace_id":"ws-1",

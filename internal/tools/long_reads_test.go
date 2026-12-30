@@ -136,8 +136,9 @@ var (
 	activity   = &mcp.CallToolParams{Name: "actividad_runtime", Arguments: map[string]any{}}
 	tokenUse   = &mcp.CallToolParams{Name: "uso_runtime", Arguments: map[string]any{}}
 	agentUse   = &mcp.CallToolParams{Name: "uso_runtime", Arguments: map[string]any{"agente": "Ingeniero"}}
+	summary    = &mcp.CallToolParams{Name: "resumen_workspace", Arguments: map[string]any{}}
 
-	longReads = []*mcp.CallToolParams{slowSearch, runHistory, peopleUse, activity, tokenUse, agentUse}
+	longReads = []*mcp.CallToolParams{slowSearch, runHistory, peopleUse, activity, tokenUse, agentUse, summary}
 )
 
 // callName is the name of a subtest. Two calls need two names: Go adds "#01" to
@@ -169,7 +170,7 @@ func (l *longEnv) start(t *testing.T, e *env, p *mcp.CallToolParams) *longCall {
 	return c
 }
 
-// refused checks that the 5 tools answer at once that the user has to wait,
+// refused checks that the 6 tools answer at once that the user has to wait,
 // and that they do not read from Multica.
 func (l *longEnv) refused(t *testing.T, e *env) {
 	t.Helper()
@@ -189,7 +190,7 @@ func (l *longEnv) refused(t *testing.T, e *env) {
 	}
 }
 
-// A user has 2 long reads at a time, of the 5 tools together. The short reads
+// A user has 2 long reads at a time, of the 6 tools together. The short reads
 // of that user, and the long reads of the others, go on.
 func TestLongReadsPerUser(t *testing.T) {
 	l := newLongEnv(t, 2)
@@ -301,6 +302,7 @@ func TestLongReadsTimeLimit(t *testing.T) {
 		"uso_personas":          {call: peopleUse, want: slowUse},
 		"actividad_runtime":     {call: activity, want: slowActivity},
 		"uso_runtime":           {call: tokenUse, want: slowActivity},
+		"resumen_workspace":     {call: summary, want: slowActivity},
 		// The runs are complete, but not the identifiers of their issues.
 		"historial_ejecuciones/issues": {call: runHistory, want: slowRuns, runs: []multica.Run{
 			{ID: "r-1", AgentID: "agent-1", IssueID: "i-1", Status: "completed", CreatedAt: multica.Time{Time: time.Now().Add(-time.Hour)}}}},
@@ -320,7 +322,7 @@ func TestLongReadsTimeLimit(t *testing.T) {
 					t.Fatalf("error %v, %q", res.IsError, text)
 				}
 				st, _ := res.StructuredContent.(map[string]any)
-				if st["total"] == 1.0 || list(st, "issues")+list(st, "ejecuciones")+list(st, "personas")+list(st, "por_hora")+list(st, "por_dia") > 0 || st["resumen"] != nil && st["workspace_id"] != "" {
+				if st["total"] == 1.0 || list(st, "issues")+list(st, "ejecuciones")+list(st, "personas")+list(st, "por_hora")+list(st, "por_dia")+list(st, "issues_por_estado") > 0 || st["agentes"] == 1.0 || st["resumen"] != nil && st["workspace_id"] != "" {
 					t.Errorf("the error has a part of the data: %v", st)
 				}
 			}

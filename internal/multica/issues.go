@@ -185,11 +185,14 @@ type Agent struct {
 	OwnerID     string `json:"owner_id"` // a user ID; null is ""
 }
 
-// Squad is a squad of a workspace. Multica starts its leader.
+// Squad is a squad of a workspace. Multica starts its leader. It is an
+// allow-list: Multica also sends the instructions (squad.go:26-42).
 type Squad struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	LeaderID string `json:"leader_id"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	LeaderID    string `json:"leader_id"` // an agent ID, also of an agent that the user cannot see
+	MemberCount int    `json:"member_count"`
 }
 
 // Project is a project of a workspace. Status is planned, in_progress, paused,
@@ -520,7 +523,8 @@ func (c *Client) AllAgents(ctx context.Context, bearer, workspace string) ([]Age
 	return out, err
 }
 
-// Squads returns the squads of a workspace that are not archived.
+// Squads returns the squads of a workspace that are not archived, the oldest
+// first.
 func (c *Client) Squads(ctx context.Context, bearer, workspace string) ([]Squad, error) {
 	var raw []struct {
 		Squad

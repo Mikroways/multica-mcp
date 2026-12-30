@@ -92,6 +92,8 @@ func TestEmailAsNameIsNotShown(t *testing.T) {
 		AssigneeType: "member", AssigneeID: "user-mail"})
 	e.fake.AddComment("ws-1", multicatest.Comment{IssueID: is.ID, AuthorType: "member", AuthorID: "user-mail", Content: "Listo"})
 	e.fake.SetAgentJSON("ws-1", "agent-1", map[string]any{"owner_id": "user-mail"})
+	e.fake.AddRuntime("ws-1", "rt-1", "Laptop")
+	e.fake.SetRuntimeJSON("ws-1", "rt-1", map[string]any{"owner_id": "user-mail"})
 	e.fake.AddRun("ws-1", run("t-1", "agent-1", "2026-12-08T10:00:00Z", "completed", map[string]any{"source": "direct_human",
 		"originator": map[string]any{"id": "user-mail", "name": emailName, "email": emailName}}))
 	for _, tc := range []struct {
@@ -106,6 +108,7 @@ func TestEmailAsNameIsNotShown(t *testing.T) {
 		{"buscar_issues", map[string]any{"texto": "Informe"}},
 		{"contar_issues", map[string]any{"agrupar_por": "asignado"}},
 		{"listar_agentes", map[string]any{}},
+		{"listar_runtimes", map[string]any{}},
 		{"historial_ejecuciones", map[string]any{"desde": "2026-12-07T00:00:00Z", "hasta": "2026-12-14T00:00:00Z"}},
 	} {
 		text, isErr, st := e.tool(t, tc.tool, tc.args)

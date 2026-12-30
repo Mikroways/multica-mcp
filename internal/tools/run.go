@@ -46,6 +46,9 @@ type API interface {
 	IssueTableFacets(ctx context.Context, bearer, workspace string, q multica.TableQuery, kinds ...string) (multica.Facets, error)
 	IssueStatuses(ctx context.Context, bearer, workspace string) ([]multica.IssueStatus, error)
 	Runtimes(ctx context.Context, bearer, workspace string) ([]multica.Runtime, error)
+	Autopilots(ctx context.Context, bearer, workspace string) ([]multica.Autopilot, error)
+	AutopilotSchedules(ctx context.Context, bearer, workspace, id string) ([]multica.Schedule, error)
+	RunsDaily(ctx context.Context, bearer, workspace string, days int, tz string) (multica.RunsReport, error)
 	UsageDaily(ctx context.Context, bearer, workspace string, days int, tz string) (multica.UsageReport, error)
 	UsageByAgent(ctx context.Context, bearer, workspace string, days int, tz string) (multica.UsageReport, error)
 	RuntimeHours(ctx context.Context, bearer, workspace, runtimeID string, days int, tz string) ([]multica.HourRuns, error)
@@ -192,6 +195,8 @@ func (h *handlers) logError(tool string, id oauth.Identity, err error) {
 		}
 	case errors.Is(err, errLongReads):
 		attrs = append(attrs, slog.String("reason", "long_read_limit"))
+	case errors.Is(err, errCronTime):
+		attrs = append(attrs, slog.String("reason", "cron_time"))
 	case multica.IsUnavailable(err):
 		attrs = append(attrs, slog.String("reason", "multica_unavailable"))
 	default:
