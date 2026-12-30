@@ -65,6 +65,7 @@ type directory struct {
 	runtimes   [][2]string                 // id, name
 	runs       map[string][]map[string]any // agent id -> runs
 	deniedRuns map[string]bool             // agent id -> GET /api/agents/{id}/tasks answers 403
+	usage      *usageData                  // token use (usage.go)
 }
 
 func (s *Server) dirLocked(ws string) *directory {

@@ -58,8 +58,9 @@ type Token struct {
 	ExpiresAt time.Time // zero: no expiration
 }
 
-// User is the response of /api/me. Name has no email (PersonName).
-type User struct{ ID, Email, Name string }
+// User is the response of /api/me. Name has no email (PersonName). Timezone is
+// an IANA name, or "" when the user did not set one.
+type User struct{ ID, Email, Name, Timezone string }
 
 // Workspace is one element of /api/workspaces.
 type Workspace struct{ ID, Name, Slug, IssuePrefix string }
@@ -335,14 +336,15 @@ func (c *Client) RenewCurrentToken(ctx context.Context, pat string) (time.Time, 
 func (c *Client) Me(ctx context.Context, bearer string) (User, error) {
 	var out User
 	var raw struct {
-		ID    string     `json:"id"`
-		Email string     `json:"email"`
-		Name  PersonName `json:"name"`
+		ID       string     `json:"id"`
+		Email    string     `json:"email"`
+		Name     PersonName `json:"name"`
+		Timezone string     `json:"timezone"`
 	}
 	if err := c.do(ctx, http.MethodGet, "/api/me", "/api/me", bearer, nil, &raw); err != nil {
 		return out, err
 	}
-	return User{ID: raw.ID, Email: raw.Email, Name: string(raw.Name)}, nil
+	return User{ID: raw.ID, Email: raw.Email, Name: string(raw.Name), Timezone: raw.Timezone}, nil
 }
 
 // ListWorkspaces returns the workspaces of the bearer.

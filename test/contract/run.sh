@@ -42,6 +42,10 @@ for _ in $(seq 1 90); do
 done
 curl -fsS "$url/health" >/dev/null
 
+# The usage test changes a date and runs the rollup of the token use in the
+# database, instead of a wait of up to 10 minutes.
+db="$(compose ps -q postgres)"
+
 cd "$root"
-MULTICA_CONTRACT_URL="$url" MULTICA_CONTRACT_DEV_CODE="$MULTICA_DEV_VERIFICATION_CODE" \
+MULTICA_CONTRACT_URL="$url" MULTICA_CONTRACT_DEV_CODE="$MULTICA_DEV_VERIFICATION_CODE" MULTICA_CONTRACT_DB="$db" \
   go test -count=1 -tags contract -run Contract -v ./internal/linking/ ./internal/multica/

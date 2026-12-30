@@ -9,8 +9,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Long reads: buscar_issues with a date, historial_ejecuciones and
-// uso_personas. One call makes many reads of Multica and keeps the results in memory until it
+// Long reads: buscar_issues with a date, historial_ejecuciones, uso_personas,
+// actividad_runtime and uso_runtime. One call makes many reads of Multica, or
+// one large read (uso_runtime), and keeps the results in memory until it
 // answers. Many at a time can use all the memory of the container, and then
 // the service stops for all the users. The limits are per replica.
 const (
@@ -67,7 +68,9 @@ func (e *longReadTimeout) Error() string { return "tools: long read timeout" }
 var (
 	errSearchTime = &longReadTimeout{"La búsqueda tardó más de un minuto y la corté. Probá con un texto más preciso o con un proyecto."}
 	errRunsTime   = &longReadTimeout{"La lectura tardó más de un minuto y la corté. Pedí un rango más corto o un solo agente."}
-	errUsageTime  = &longReadTimeout{"La lectura tardó más de un minuto y la corté. Pedí un rango más corto o más reciente."}
+	// errDaysTime is the one of uso_runtime and actividad_runtime.
+	errDaysTime  = &longReadTimeout{"La lectura tardó más de un minuto y la corté. Pedí menos días."}
+	errUsageTime = &longReadTimeout{"La lectura tardó más de un minuto y la corté. Pedí un rango más corto o más reciente."}
 )
 
 // longRead runs read with a place and a time limit. After the limit the error
