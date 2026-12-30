@@ -36,6 +36,10 @@ const (
 	msgTooLong      = "El texto es muy largo. Acortalo."
 	msgNotFound     = "No encontré eso en Multica."
 	msgBadRequest   = "Multica no aceptó el pedido. Revisá los datos."
+
+	// The number is maxLongReadsPerUser.
+	msgUserLongReads = "Ya tenés 2 lecturas largas en curso. Esperá a que termine una y probá de nuevo."
+	msgAllLongReads  = "El servicio está ocupado con otras lecturas largas. Probá de nuevo en un minuto."
 )
 
 // message returns the text for an error of the linking service or of Multica.
@@ -48,8 +52,12 @@ func message(err error) string {
 		return msgNotLinked
 	case errors.Is(err, linking.ErrLinkInvalid):
 		return msgLinkInvalid
-	case errors.Is(err, linking.ErrRateLimited), errors.Is(err, errLongReads):
+	case errors.Is(err, linking.ErrRateLimited):
 		return msgRateLimited
+	case errors.Is(err, errUserLongReads):
+		return msgUserLongReads
+	case errors.Is(err, errAllLongReads):
+		return msgAllLongReads
 	case errors.Is(err, linking.ErrNoAccount), errors.Is(err, linking.ErrNoAccess):
 		return msgNoAccess
 	case errors.Is(err, linking.ErrBadCodeFormat):

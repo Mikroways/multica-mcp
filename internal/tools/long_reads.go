@@ -23,9 +23,17 @@ const (
 	defaultLongReadBudget = 60 * time.Second
 )
 
-// errLongReads means that there is no place for another long read. The user
-// tries again: a call does not wait for a place.
-var errLongReads = errors.New("tools: too many long reads")
+// There is no place for another long read: the user, or the replica, is at the
+// limit. The user tries again: a call does not wait for a place.
+var (
+	errUserLongReads = errors.New("tools: too many long reads of the user")
+	errAllLongReads  = errors.New("tools: too many long reads")
+)
+
+// longReadNotice goes in the description of the tools that are always a long
+// read. buscar_issues has its own: it is a long read only with dates. The
+// number is maxLongReadsPerUser.
+const longReadNotice = "Es una lectura larga: no llames más de 2 lecturas largas a la vez. "
 
 // longReads counts the long reads in progress. The zero value is ready.
 type longReads struct {
@@ -34,13 +42,18 @@ type longReads struct {
 	byUser map[string]int // oauth.UserID -> long reads; no entry with 0
 }
 
-// start takes a place for user, or returns errLongReads. The caller calls
-// done once, when the answer is ready.
+// start takes a place for user, or returns errUserLongReads or
+// errAllLongReads. With the two limits reached, the error is the one of the
+// user, who can do something about it. The caller calls done once, when the
+// answer is ready.
 func (l *longReads) start(user string) (done func(), err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.total >= maxLongReads || l.byUser[user] >= maxLongReadsPerUser {
-		return nil, errLongReads
+	if l.byUser[user] >= maxLongReadsPerUser {
+		return nil, errUserLongReads
+	}
+	if l.total >= maxLongReads {
+		return nil, errAllLongReads
 	}
 	if l.byUser == nil {
 		l.byUser = map[string]int{}
