@@ -357,11 +357,12 @@ func (c *Client) threadComments(ctx context.Context, bearer, workspace, issueID 
 	return list, nil
 }
 
-// CommentAuthor tells who wrote a comment and when. It has no text: Multica
-// sends it, and the client does not read it.
+// CommentAuthor tells who wrote a comment, its type and when. It has no text:
+// Multica sends it, and the client does not read it.
 type CommentAuthor struct {
 	AuthorType string `json:"author_type"` // member, agent, system or plugin
 	AuthorID   string `json:"author_id"`
+	Type       string `json:"type"` // comment, progress_update, status_change or system
 	CreatedAt  Time   `json:"created_at"`
 }
 

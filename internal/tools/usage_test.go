@@ -134,6 +134,52 @@ Workspace: Acme.
 	}
 }
 
+// LABSMW-258: when a run fails, Multica writes its error as a comment with the
+// type system and the agent as the author. Nobody wrote it: it does not count.
+// The type decides, not the author.
+func TestPeopleUseWithoutSystemComments(t *testing.T) {
+	for _, c := range []struct {
+		author, typ    string
+		people, agents int
+	}{
+		{"agent", "system", 0, 0},
+		{"member", "system", 0, 0},
+		{"system", "system", 0, 0},
+		// The other types count as before.
+		{"member", "comment", 1, 0},
+		{"member", "progress_update", 1, 0},
+		{"member", "status_change", 1, 0},
+		{"agent", "comment", 0, 1},
+		{"agent", "progress_update", 0, 1},
+		{"agent", "status_change", 0, 1},
+		{"plugin", "comment", 0, 0},
+	} {
+		t.Run(c.author+" "+c.typ, func(t *testing.T) {
+			e := newUsageEnv(t)
+			is := e.fake.AddIssue("ws-1", multicatest.Issue{Title: "Falla", CreatorType: "member", CreatorID: e.user,
+				CreatedAt: utc("2026-11-01T10:00:00Z"), UpdatedAt: utc("2026-12-09T10:00:00Z")})
+			id := map[string]string{"member": e.user, "agent": "agent-1"}[c.author]
+			e.fake.AddComment("ws-1", multicatest.Comment{IssueID: is.ID, AuthorType: c.author, AuthorID: id, Type: c.typ,
+				Content: "Error inventado", CreatedAt: utc("2026-12-09T10:00:00Z")})
+			text, isErr, st := e.tool(t, "uso_personas", week)
+			if isErr {
+				t.Fatalf("error: %s", text)
+			}
+			people := 0
+			for _, p := range st["personas"].([]any) {
+				people += int(p.(map[string]any)["comentarios"].(float64))
+			}
+			agents := int(st["agentes"].(map[string]any)["comentarios"].(float64))
+			if people != c.people || agents != c.agents {
+				t.Errorf("%d comments of people and %d of agents, want %d and %d", people, agents, c.people, c.agents)
+			}
+			if n := int(st["issues_leidos"].(float64)); n != 1 {
+				t.Errorf("%d issues read", n)
+			}
+		})
+	}
+}
+
 // from makes an attribution one that a run copied from its parent.
 func from(parent string, attr map[string]any) map[string]any {
 	attr["delegated_from_task_id"] = parent
