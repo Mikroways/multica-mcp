@@ -106,21 +106,47 @@ const maxLine = 80
 func oneLine(s string) string { return cleanN(s, 0) }
 
 // cleanN is clean with a limit of n characters. With n <= 0 there is no limit.
+func cleanN(s string, n int) string {
+	s, _ = cut(s, n)
+	return s
+}
+
+// cut is cleanN, and tells if it cut the text. It reads s only up to the
+// limit: a text of Multica can have 1 MB, and many calls at a time would use
+// all the memory of the container.
+//
 // A variation selector and the other invisible characters go away without a
 // space: a run of them can carry text that a person does not see.
-func cleanN(s string, n int) string {
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == ' ' || r == ' ' {
-			return ' '
+func cut(s string, n int) (string, bool) {
+	var b strings.Builder
+	count := 0 // characters in b
+	keep := 0  // bytes of b with n-1 characters: the rest of the limit is for "…"
+	add := func(r rune) {
+		if count == n-1 {
+			keep = b.Len()
+		}
+		b.WriteRune(r)
+		count++
+	}
+	space := false
+	for _, r := range s {
+		// Cf has the format characters. IsSpace has the line and the paragraph
+		// separators, U+2028 and U+2029.
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.IsSpace(r) {
+			space = true
+			continue
 		}
 		if unicode.In(r, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) {
-			return -1
+			continue
 		}
-		return r
-	}, s)
-	s = strings.Join(strings.Fields(s), " ")
-	if r := []rune(s); n > 0 && len(r) > n {
-		s = string(r[:n-1]) + "…"
+		if space && count > 0 {
+			add(' ')
+		}
+		space = false
+		add(r)
+		if n > 0 && count > n {
+			return b.String()[:keep] + "…", true
+		}
 	}
-	return s
+	return b.String(), false
 }
