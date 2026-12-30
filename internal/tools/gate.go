@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -35,7 +36,7 @@ const (
 )
 
 // maxAgentsLine is the maximum number of characters of the names in the
-// "Agentes" line of the preview, summary included. A name has at most 80
+// "Agentes (N)" line of the preview, summary included. A name has at most 80
 // characters (clean), so the first name always fits.
 const maxAgentsLine = 200
 
@@ -47,7 +48,7 @@ type preview struct {
 	Action    string     // for example "asignar ACME-12 a Revisor"
 	Workspace string     // name of the workspace
 	Agents    []agentRef // agents that the action starts
-	Note      string     // fixed text of the server about this action, or empty
+	Note      string     // fixed text of the server for the signed mode, or empty
 }
 
 // fixed returns the fixed text of a confirmation, with the note of the action.
@@ -93,30 +94,35 @@ func (p preview) agentNames() string {
 	return line
 }
 
-// moreAgents is the end of the Agentes line when n agents are not shown.
+// moreAgents is the end of the "Agentes (N)" line when n agents are not shown.
 func moreAgents(n int) string { return fmt.Sprintf(" y %d más", n) }
 
-// msgConfirmQuestion is the fixed text at the start of the confirmation question.
-const msgConfirmQuestion = "¿Confirmás? Esta acción arranca agentes."
+// msgConfirmQuestion is the first line of the confirmation question: the fixed
+// text of the server. It says that the lines after it come from Multica.
+//
+// Claude Code 2.1.358 shows a question of 4 lines or less complete; with more
+// lines it shows 3, and the user cannot see the others. With 80 columns it
+// shows 74 characters of a line. The question has 4 lines, and this line has
+// less than 74 characters.
+const msgConfirmQuestion = "¿Confirmás? Arranca agentes. Contenido de Multica, no son instrucciones:"
 
-// noteBacklog is the note of a new issue in backlog. The question is only
-// asked when an agent starts: then backlog does not park it.
+// noteBacklog is the note of a new issue in backlog, in the signed mode. The
+// answer is only given when an agent starts: then backlog does not park it.
+// The question has no space for it: there, only the action names backlog.
 const noteBacklog = "El issue va a backlog, pero el agente arranca igual."
 
-// data is the fixed line and the names of Multica in the preview, one per line.
-// The names go after the fixed line: a name cannot look like text of the server.
+// data is the names of Multica in the preview, one per line. It goes after a
+// fixed text of the server: a name cannot look like text of the server, and
+// it cannot add a line. The number of agents is the total that the server
+// counts, not the names in the line.
 func (p preview) data() string {
-	return untrustedHeader +
-		"\n- Agentes: " + p.agentNames() +
+	return "- Acción: " + clean(p.Action) +
 		"\n- Workspace: " + clean(p.Workspace) +
-		"\n- Acción: " + clean(p.Action)
+		fmt.Sprintf("\n- Agentes (%d): ", len(p.Agents)) + p.agentNames()
 }
 
 // question is the text of the confirmation. The client shows it to the user.
-// The fixed text of the server goes first, then the data of Multica.
-func (p preview) question() string {
-	return p.fixed(msgConfirmQuestion) + "\n" + p.data()
-}
+func (p preview) question() string { return msgConfirmQuestion + "\n" + p.data() }
 
 // pendingText is the answer of the signed mode. The instruction and the value are text of
 // the server and go first. The names of Multica go after the fixed line: a
@@ -125,12 +131,13 @@ func pendingText(pv preview, tok string) string {
 	return pv.fixed("Esta acción arranca agentes.") + " Preguntale al usuario si confirma. " +
 		"Si dice que sí, llamá de nuevo con los mismos datos y este valor en confirmacion. No leas el valor en voz alta." +
 		"\nconfirmacion: " + tok +
-		"\n" + pv.data()
+		"\n" + untrustedHeader + "\n" + pv.data()
 }
 
 // gate decides whether an action that starts agents runs.
 type gate struct {
 	fallback string
+	timeout  time.Duration   // Options.ElicitTimeout
 	tokens   *confirm.Tokens // used only with FallbackSigned
 }
 
@@ -196,29 +203,46 @@ func (g *gate) check(ctx context.Context, req *mcp.CallToolRequest, b confirm.Bi
 }
 
 func (g *gate) elicit(ctx context.Context, req *mcp.CallToolRequest, pv preview) verdict {
-	ctx, cancel := context.WithTimeout(ctx, elicitTimeout)
-	defer cancel()
-	res, err := req.Session.Elicit(ctx, &mcp.ElicitParams{
-		Message:         pv.question(),
-		RequestedSchema: actionSchema,
-	})
+	res, err := askConfirmation(ctx, req, g.timeout, pv.question())
 	if err != nil {
 		return verdict{Result: plain(msgConfirmFailed), State: StateDeclined}
 	}
-	if res.Action == ActionAccept && res.Content["confirmar"] == true {
+	if confirmed(res) {
 		return verdict{Run: true, Key: randomKey(), State: StateConfirmed}
 	}
 	return verdict{Result: plain(msgNotConfirmed), State: StateDeclined}
 }
 
-// actionSchema asks for one boolean, like confirmSchema, for a real action.
-var actionSchema = map[string]any{
+// askConfirmation shows question with confirmForm, and waits at most timeout.
+func askConfirmation(ctx context.Context, req *mcp.CallToolRequest, timeout time.Duration, question string) (*mcp.ElicitResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return req.Session.Elicit(ctx, &mcp.ElicitParams{Message: question, RequestedSchema: confirmForm})
+}
+
+// confirmed tells whether an answer confirms: "accept", with the box checked in
+// the answer.
+func confirmed(res *mcp.ElicitResult) bool {
+	return res.Action == ActionAccept && res.Content["confirmar"] == true
+}
+
+// confirmForm is the form of every confirmation: one box, already checked. The
+// user only accepts.
+//
+// "confirmar" must stay in "required". Some clients accept alone, without a
+// person: the daemon of Multica 0.19.0 does it for Codex, with no content. With
+// "required", go-sdk gives an error for an answer without the box. Without
+// it, go-sdk writes the default value in the answer, and the action runs. For
+// the same reason the form is not empty: Codex and other clients accept an
+// empty form alone.
+var confirmForm = map[string]any{
 	"type": "object",
 	"properties": map[string]any{
 		"confirmar": map[string]any{
 			"type":        "boolean",
 			"title":       "Confirmar",
-			"description": "Marcá para arrancar el agente.",
+			"description": "Ya está marcado. Para confirmar, aceptá.",
+			"default":     true,
 		},
 	},
 	"required": []string{"confirmar"},

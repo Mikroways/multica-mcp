@@ -7,11 +7,11 @@ import (
 	"unicode/utf8"
 )
 
-// agentsLine returns the "- Agentes: " line of the preview data.
+// agentsLine returns the names of the "- Agentes (N): " line of the preview data.
 func agentsLine(t *testing.T, pv preview) string {
 	t.Helper()
 	for _, line := range strings.Split(pv.data(), "\n") {
-		if names, ok := strings.CutPrefix(line, "- Agentes: "); ok {
+		if names, ok := strings.CutPrefix(line, fmt.Sprintf("- Agentes (%d): ", len(pv.Agents))); ok {
 			return names
 		}
 	}

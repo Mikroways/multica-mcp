@@ -50,8 +50,8 @@ import (
 	"github.com/Mikroways/multica-mcp/internal/oauth"
 )
 
-// elicitTimeout is the maximum time to wait for the user answer.
-const elicitTimeout = 2 * time.Minute
+// defaultElicitTimeout is the default of Options.ElicitTimeout.
+const defaultElicitTimeout = 2 * time.Minute
 
 // Elicitation actions. "unsupported" and "error" are local values; the others come from MCP.
 const (
@@ -107,6 +107,9 @@ type Options struct {
 	// CronBudget is the time to read the schedules of one page of
 	// listar_autopilots. Default: 20 s.
 	CronBudget time.Duration
+	// ElicitTimeout is the maximum time to wait for the answer to a
+	// confirmation question. Default: 2 min.
+	ElicitTimeout time.Duration
 	// Now is the clock of the windows in days (uso_runtime, actividad_runtime
 	// and resumen_workspace). Default: time.Now.
 	Now func() time.Time
@@ -139,6 +142,9 @@ func Register(s *mcp.Server, links *linking.Service, opts Options) error {
 	}
 	if h.cronBudget <= 0 {
 		h.cronBudget = defaultCronBudget
+	}
+	if h.gate.timeout = opts.ElicitTimeout; h.gate.timeout <= 0 {
+		h.gate.timeout = defaultElicitTimeout
 	}
 	if h.api == nil {
 		api, ok := links.Multica().(API)
@@ -177,7 +183,7 @@ func Register(s *mcp.Server, links *linking.Service, opts Options) error {
 		Description: "Prueba: pide una confirmación y dice qué contestó el cliente. " +
 			"No hace ningún cambio. Sirve para saber si este cliente de Claude muestra confirmaciones.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: new(false)},
-	}, confirmationTest)
+	}, h.confirmationTest)
 
 	registerAccount(s, h)
 	registerWorkspaces(s, h)
@@ -276,20 +282,8 @@ func (h *handlers) accountStatus(ctx context.Context, req *mcp.CallToolRequest, 
 	return &mcp.CallToolResult{Content: text(msg)}, out, nil
 }
 
-// confirmSchema asks for one boolean. MCP form elicitation allows only flat schemas.
-var confirmSchema = map[string]any{
-	"type": "object",
-	"properties": map[string]any{
-		"confirmar": map[string]any{
-			"type":        "boolean",
-			"title":       "Confirmar",
-			"description": "Marcá para confirmar la prueba.",
-		},
-	},
-	"required": []string{"confirmar"},
-}
-
-func confirmationTest(ctx context.Context, req *mcp.CallToolRequest, _ NoInput) (*mcp.CallToolResult, ConfirmationTest, error) {
+// confirmationTest asks with the form and the wait of a real action.
+func (h *handlers) confirmationTest(ctx context.Context, req *mcp.CallToolRequest, _ NoInput) (*mcp.CallToolResult, ConfirmationTest, error) {
 	if _, err := identity(req); err != nil {
 		return nil, ConfirmationTest{}, err
 	}
@@ -300,12 +294,7 @@ func confirmationTest(ctx context.Context, req *mcp.CallToolRequest, _ NoInput) 
 			"Tu cliente no soporta confirmaciones (elicitación MCP). No pude pedir la confirmación.")}, out, nil
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, elicitTimeout)
-	defer cancel()
-	res, err := req.Session.Elicit(ctx, &mcp.ElicitParams{
-		Message:         "Prueba de confirmación de Multica. No hace ningún cambio. ¿Confirmás?",
-		RequestedSchema: confirmSchema,
-	})
+	res, err := askConfirmation(ctx, req, h.gate.timeout, "Prueba de confirmación de Multica. No hace ningún cambio. ¿Confirmás?")
 	if err != nil {
 		out.Action = ActionError
 		return &mcp.CallToolResult{Content: text(
@@ -316,7 +305,7 @@ func confirmationTest(ctx context.Context, req *mcp.CallToolRequest, _ NoInput) 
 	var msg string
 	switch res.Action {
 	case ActionAccept:
-		out.Confirmed = res.Content["confirmar"] == true
+		out.Confirmed = confirmed(res)
 		if out.Confirmed {
 			msg = "Resultado: confirmaste."
 		} else {
