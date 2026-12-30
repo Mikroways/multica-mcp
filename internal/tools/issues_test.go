@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/Mikroways/multica-mcp/internal/linking/linkingtest"
 	"github.com/Mikroways/multica-mcp/internal/multica/multicatest"
 	"github.com/Mikroways/multica-mcp/internal/oauth/oauthtest"
 	"github.com/Mikroways/multica-mcp/internal/tools"
@@ -59,19 +62,27 @@ type mode struct {
 	search   *searchStub   // changes the reads of the search
 	budget   time.Duration // Options.SearchBudget
 	now      func() time.Time
+	wait     time.Duration     // Options.ElicitTimeout
+	base     http.RoundTripper // transport of the client, or nil
+	// handler answers the elicitation when elicit is nil.
+	handler func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error)
 }
+
+// discard is a logger with no output.
+func discard() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
 func newIssueEnv(t *testing.T, m mode) *env {
 	t.Helper()
-	var handler func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error)
+	handler := m.handler
 	if m.elicit != nil {
 		handler = m.elicit.handle
 	}
-	opts := tools.Options{Fallback: m.fallback, SearchBudget: m.budget, Now: m.now}
+	opts := tools.Options{Fallback: m.fallback, SearchBudget: m.budget, Now: m.now, ElicitTimeout: m.wait}
 	if m.search != nil {
 		opts.API = m.search
 	}
-	cs, le := connectWith(t, nil, handler, opts)
+	st := newSite(t, linkingtest.New(t, discard()), opts)
+	cs, le := st.connectVia(t, m.base, "user-a", nil, handler), st.linking
 	if m.search != nil {
 		m.search.API = le.Service.Multica().(tools.API)
 	}
@@ -283,6 +294,10 @@ func TestWriteWithSignedConfirmation(t *testing.T) {
 			if header < 0 || strings.Index(text, token) > header || strings.Index(text, wc.agent) < header {
 				t.Fatalf("order of the signed answer: %q", text)
 			}
+			action, ws, ag := strings.Index(text, "\n- Acción: "), strings.Index(text, "\n- Workspace: Acme"), strings.Index(text, "\n- Agentes (1): "+wc.agent)
+			if action < header || ws < action || ag < ws {
+				t.Errorf("order of the data: %q", text)
+			}
 			if wc.effect(e) || len(e.fake.Started()) != 0 {
 				t.Fatal("the preview ran the action")
 			}
@@ -364,7 +379,8 @@ func TestWriteWithoutAgentsNeedsNoConfirmation(t *testing.T) {
 	}
 }
 
-// backlogNote is in the question when the agent starts from backlog.
+// backlogNote is in the signed answer when the agent starts from backlog. In
+// the question, the action says it: the note does not fit (LABSMW-252).
 const backlogNote = "El issue va a backlog, pero el agente arranca igual."
 
 // backlogCases create an issue in backlog that gets the agent Ingeniero.
@@ -388,10 +404,9 @@ func TestCreateInBacklogThatDoesNotParkAsksFirst(t *testing.T) {
 				if len(q) != 1 {
 					t.Fatalf("questions %q, want one", q)
 				}
-				contains(t, q[0], backlogNote, "Ingeniero")
-				// The note is text of the server: before the names of Multica.
-				if strings.Index(q[0], backlogNote) > strings.Index(q[0], "Contenido de Multica.") {
-					t.Errorf("the note is after the fixed line: %q", q[0])
+				want := confirmPrefix + "- Acción: crear en backlog el issue \"Para después\"\n- Workspace: Acme\n- Agentes (1): Ingeniero"
+				if q[0] != want {
+					t.Errorf("question %q, want %q", q[0], want)
 				}
 				created, started := len(e.fake.Issues("ws-1")) == 3, len(e.fake.Started()) == 1
 				if created != yes || started != yes || (st["hecho"] == true) != yes {
@@ -414,7 +429,12 @@ func TestCreateInBacklogThatDoesNotParkAsksFirst(t *testing.T) {
 			if st["confirmacion"] != tools.StatePending || len(e.fake.Started()) != 0 {
 				t.Fatalf("the action ran: %q %v", text, st)
 			}
-			contains(t, text, backlogNote)
+			// The note is text of the server: before the names of Multica.
+			fixed, data, _ := strings.Cut(text, "\n"+fixedLine+"\n")
+			contains(t, fixed, "Esta acción arranca agentes. "+backlogNote)
+			if want := "- Acción: crear en backlog el issue \"Para después\"\n- Workspace: Acme\n- Agentes (1): Ingeniero"; data != want {
+				t.Errorf("data %q, want %q", data, want)
+			}
 		})
 	}
 }

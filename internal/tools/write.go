@@ -238,7 +238,11 @@ func (h *handlers) createIssue(ctx context.Context, req *mcp.CallToolRequest, in
 		if err != nil {
 			return nil, err
 		}
-		pv := c.previewOf(ctx, "crear el issue "+strconv.Quote(clean(title)), ids)
+		action := "crear el issue "
+		if ni.Status == "backlog" {
+			action = "crear en backlog el issue "
+		}
+		pv := c.previewOf(ctx, action+strconv.Quote(clean(title)), ids)
 		if ni.Status == "backlog" {
 			pv.Note = noteBacklog
 		}
