@@ -61,7 +61,7 @@ type WriteOutput struct {
 	Identifier   string       `json:"identificador,omitempty"`
 	Assignee     *AssigneeRef `json:"asignado,omitempty" jsonschema:"Sólo en crear_issue: a quién quedó asignado el issue. No está si no tiene asignado."`
 	CommentID    string       `json:"comentario_id,omitempty"`
-	Confirmation string       `json:"confirmacion"`
+	Confirmation string       `json:"confirmacion" jsonschema:"Resultado de la confirmación. rechazada: el MCP no recibió la confirmación. No dice que una persona contestó que no."`
 	Token        string       `json:"valor_confirmacion,omitempty"`
 	Agents       []string     `json:"agentes"`
 	Unexpected   []string     `json:"agentes_no_previstos"`

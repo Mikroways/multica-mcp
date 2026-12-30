@@ -229,7 +229,7 @@ Sólo puede operar un usuario con el email verificado en el servidor de autoriza
 | Herramienta | Qué hace | Ejemplo por voz | Cambia algo |
 |---|---|---|---|
 | `estado_cuenta` | Dice quién sos, si tu cuenta está vinculada y si tu cliente soporta confirmaciones. | "¿Mi cuenta de Multica está vinculada?" | No |
-| `probar_confirmacion` | Pide una confirmación y dice qué contestaste. | "Probá la confirmación de Multica." | No |
+| `probar_confirmacion` | Pide una confirmación y dice qué contestó tu cliente. | "Probá la confirmación de Multica." | No |
 | `vincular_cuenta` | Manda un código a tu email. | "Vinculá mi cuenta de Multica." | Sí |
 | `confirmar_codigo` | Confirma el código y vincula la cuenta. | "El código es 123 456." | Sí |
 | `desvincular_cuenta` | Revoca el token en Multica y borra la vinculación. | "Desvinculá mi cuenta de Multica." | Sí |
@@ -1100,6 +1100,30 @@ En Claude, no elijas "permitir siempre" para `crear_issue` ni para `comentar_iss
 Para saber si tu cliente muestra la pregunta, decí "probá la confirmación de Multica".
 
 Después de la acción, si arrancó un agente que la lista no mostró, la respuesta lo dice.
+
+### Runs sin una persona delante
+
+Un agente puede correr sin una persona delante, por ejemplo en un run del daemon de Multica. En ese caso nadie contesta la pregunta, y el MCP no hace la acción que arranca un agente.
+
+`soporta_elicitacion: true` (en `estado_cuenta` y en `probar_confirmacion`) dice que el cliente declaró que puede preguntar. No dice que haya una persona para contestar.
+
+El MCP responde:
+
+- Si el cliente contesta sin aceptar: "No recibí la confirmación. No hice ningún cambio. Si nadie vio la pregunta, hacé la acción desde la web de Multica o desde un cliente de Claude con una persona delante."
+- Si el cliente da un error o no contesta: "No recibí la confirmación: hubo un error o venció la espera. No hice ningún cambio." y la misma indicación.
+
+En los dos casos, el resultado estructurado trae `hecho: false` y `confirmacion: rechazada`. Ese valor dice que el MCP no recibió la confirmación. No dice que una persona contestó que no.
+
+La espera depende del cliente:
+
+- Claude Code 2.1.358 con `claude -p` y salida de texto contesta `cancel` en menos de un segundo.
+- Claude Code 2.1.358 con la respuesta que manda el daemon de Multica 0.19.0 también contesta `cancel` en menos de un segundo. Lo comprobamos con un servidor local que imita esa respuesta, no con un run real.
+- Si el cliente no contesta, el MCP espera hasta 2 minutos y no hace la acción.
+
+Estas acciones funcionan igual sin una persona:
+
+- Las lecturas.
+- Las escrituras que no arrancan agentes, por ejemplo comentar en un issue de una persona.
 
 ### Issues en `backlog`
 

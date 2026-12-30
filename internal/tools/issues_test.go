@@ -3,6 +3,7 @@ package tools_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ type elicitor struct {
 	mu        sync.Mutex
 	action    string
 	confirm   bool
+	err       error // when set, the client answers with an error
 	questions []string
 }
 
@@ -29,6 +31,9 @@ func (e *elicitor) handle(_ context.Context, r *mcp.ElicitRequest) (*mcp.ElicitR
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.questions = append(e.questions, r.Params.Message)
+	if e.err != nil {
+		return nil, e.err
+	}
 	return &mcp.ElicitResult{Action: e.action, Content: map[string]any{"confirmar": e.confirm}}, nil
 }
 
@@ -198,12 +203,32 @@ func TestWriteWithElicitation(t *testing.T) {
 				t.Fatalf("effect %v, started %v", wc.effect(e), e.fake.Started())
 			}
 		})
-		for _, answer := range []struct{ action string }{{"decline"}, {"cancel"}, {"accept"}} {
-			t.Run(wc.testName()+"/no confirma: "+answer.action, func(t *testing.T) {
-				el := &elicitor{action: answer.action, confirm: false}
-				e := newIssueEnv(t, mode{elicit: el})
-				text, _, st := e.tool(t, wc.tool, wc.args)
-				contains(t, text, "No confirmaste")
+		// LABSMW-246: without a confirmation nothing runs. The text says it, and
+		// it does not say that a person refused: maybe nobody saw the question.
+		for _, answer := range []struct {
+			name string
+			el   *elicitor
+			text string
+		}{
+			{"decline", &elicitor{action: "decline"}, "No recibí la confirmación."},
+			{"cancel", &elicitor{action: "cancel"}, "No recibí la confirmación."},
+			{"accept", &elicitor{action: "accept"}, "No recibí la confirmación."},
+			{"error", &elicitor{err: errors.New("no user")}, "No recibí la confirmación: hubo un error o venció la espera."},
+		} {
+			t.Run(wc.testName()+"/no confirma: "+answer.name, func(t *testing.T) {
+				e := newIssueEnv(t, mode{elicit: answer.el})
+				text, isErr, st := e.tool(t, wc.tool, wc.args)
+				if isErr || st["confirmacion"] != tools.StateDeclined {
+					t.Errorf("text %q, error %v, out %v", text, isErr, st)
+				}
+				want := answer.text + " No hice ningún cambio. Si nadie vio la pregunta, hacé la acción " +
+					"desde la web de Multica o desde un cliente de Claude con una persona delante."
+				if text != want {
+					t.Errorf("text %q, want %q", text, want)
+				}
+				if len(answer.el.asked()) != 1 {
+					t.Errorf("questions %q: want one", answer.el.asked())
+				}
 				if st["hecho"] == true || wc.effect(e) || len(e.fake.Started()) != 0 {
 					t.Fatalf("the action ran: out %v, started %v", st, e.fake.Started())
 				}
@@ -595,7 +620,7 @@ func TestElicitationErrorDoesNotRun(t *testing.T) {
 	le.Fake.AddIssue("ws-1", multicatest.Issue{Title: "Login"})
 	e := &env{cs: cs, fake: le.Fake}
 	text, _, st := e.tool(t, "asignar_agente", map[string]any{"issue": "MW-1", "agente": "Ingeniero"})
-	contains(t, text, "No pude pedir la confirmación")
+	contains(t, text, "No recibí la confirmación: hubo un error")
 	if st["hecho"] == true || len(le.Fake.Started()) != 0 {
 		t.Fatalf("the action ran: %v", st)
 	}

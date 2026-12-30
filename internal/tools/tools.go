@@ -72,12 +72,12 @@ type AccountStatus struct {
 	Name        string `json:"nombre"`
 	Linked      bool   `json:"vinculada"`
 	State       string `json:"estado"`
-	Elicitation bool   `json:"soporta_elicitacion"`
+	Elicitation bool   `json:"soporta_elicitacion" jsonschema:"El cliente declaró que puede preguntar. No dice que haya una persona para contestar."`
 }
 
 // ConfirmationTest is the structured output of probar_confirmacion.
 type ConfirmationTest struct {
-	Elicitation bool   `json:"soporta_elicitacion"`
+	Elicitation bool   `json:"soporta_elicitacion" jsonschema:"El cliente declaró que puede preguntar. No dice que haya una persona para contestar."`
 	Action      string `json:"accion"`
 	Confirmed   bool   `json:"confirmo"`
 }
@@ -162,7 +162,7 @@ func Register(s *mcp.Server, links *linking.Service, opts Options) error {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:  "probar_confirmacion",
 		Title: "Probar confirmación",
-		Description: "Prueba: te pide una confirmación y dice qué contestaste. " +
+		Description: "Prueba: pide una confirmación y dice qué contestó el cliente. " +
 			"No hace ningún cambio. Sirve para saber si este cliente de Claude muestra confirmaciones.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: new(false)},
 	}, confirmationTest)
@@ -293,7 +293,7 @@ func confirmationTest(ctx context.Context, req *mcp.CallToolRequest, _ NoInput) 
 	if err != nil {
 		out.Action = ActionError
 		return &mcp.CallToolResult{Content: text(
-			"Tu cliente declara confirmaciones, pero no pude pedir la confirmación.")}, out, nil
+			"Tu cliente declara confirmaciones, pero no recibí la confirmación: hubo un error o venció la espera.")}, out, nil
 	}
 
 	out.Action = res.Action
@@ -306,10 +306,8 @@ func confirmationTest(ctx context.Context, req *mcp.CallToolRequest, _ NoInput) 
 		} else {
 			msg = "Resultado: aceptaste el formulario, pero no confirmaste."
 		}
-	case ActionDecline:
-		msg = "Resultado: rechazaste la confirmación."
-	case ActionCancel:
-		msg = "Resultado: cancelaste sin contestar."
+	case ActionDecline, ActionCancel:
+		msg = "Resultado: no recibí la confirmación (" + res.Action + ")."
 	default:
 		msg = "Resultado: respuesta desconocida."
 	}
