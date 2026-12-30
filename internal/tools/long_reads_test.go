@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,6 +36,13 @@ type slowAPI struct {
 	stop    chan struct{} // ends all the reads, at the end of the test
 	// With runs, the runs of an agent do not wait: the reads of their issues do.
 	runs []multica.Run
+	// agents counts the reads of the list of agents, that do not wait.
+	agents atomic.Int32
+}
+
+func (s *slowAPI) Agents(ctx context.Context, bearer, ws string) ([]multica.Agent, error) {
+	s.agents.Add(1)
+	return s.API.Agents(ctx, bearer, ws)
 }
 
 func (s *slowAPI) wait(ctx context.Context) error {
@@ -326,9 +334,30 @@ func TestLongReadsQuestionGivesThePlaceBack(t *testing.T) {
 		for tool, args := range map[string]map[string]any{
 			"buscar_issues":         {"texto": "lento", "desde": dec7, "proyecto": "no existe"},
 			"historial_ejecuciones": {"agente": "no existe"},
+			"uso_runtime":           {"agente": "no existe"},
 		} {
 			if text, isErr, _ := l.users[0].tool(t, tool, args); isErr {
 				t.Fatalf("%s: %q", tool, text)
+			}
+		}
+	}
+}
+
+// The list of agents of a workspace can be 1 MB: over the limit, a long read
+// with an agent does not read it.
+func TestLongReadsOverTheLimitDoNotReadTheAgents(t *testing.T) {
+	l := newLongEnv(t, 1)
+	e := l.users[0]
+	l.start(t, e, tokenUse)
+	l.start(t, e, tokenUse)
+	for _, tool := range []string{"uso_runtime", "historial_ejecuciones"} {
+		for _, agent := range []string{"Ingeniero", "privados"} {
+			before := l.api.agents.Load()
+			if text, isErr, _ := e.tool(t, tool, map[string]any{"agente": agent}); !isErr || text != busyUser {
+				t.Errorf("%s of %s: error %v, %q", tool, agent, isErr, text)
+			}
+			if n := l.api.agents.Load() - before; n != 0 {
+				t.Errorf("%s of %s: %d reads of the agents over the limit", tool, agent, n)
 			}
 		}
 	}

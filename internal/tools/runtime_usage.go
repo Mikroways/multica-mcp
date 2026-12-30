@@ -272,21 +272,23 @@ func (h *handlers) runtimeUse(ctx context.Context, req *mcp.CallToolRequest, in 
 		if err != nil {
 			return nil, err
 		}
-		var agentID, agent string
-		if strings.TrimSpace(in.Agente) != "" {
-			if agentID, agent, err = c.useAgent(ctx, in.Agente); err != nil {
-				return nil, err
-			}
-		}
-		// The first day is in the hash: after midnight the pages are other ones.
-		hash := filterHash("uso_runtime", c.ws.ID, agentID, w.firstDay(), w.loc.String())
-		pg, err := cursorPager(in.Cursor, hash)
-		if err != nil {
-			return nil, err
-		}
-
 		var got RuntimeUseOutput
 		res, err := h.longRead(ctx, c, errDaysTime, func(ctx context.Context) (*mcp.CallToolResult, error) {
+			// The list of agents can be 1 MB: it is read with a place.
+			var agentID, agent string
+			if strings.TrimSpace(in.Agente) != "" {
+				var err error
+				if agentID, agent, err = c.useAgent(ctx, in.Agente); err != nil {
+					return nil, err
+				}
+			}
+			// The first day is in the hash: after midnight the pages are other ones.
+			hash := filterHash("uso_runtime", c.ws.ID, agentID, w.firstDay(), w.loc.String())
+			pg, err := cursorPager(in.Cursor, hash)
+			if err != nil {
+				return nil, err
+			}
+
 			read := c.api.UsageDaily
 			if agentID != "" {
 				read = c.api.UsageByAgent
