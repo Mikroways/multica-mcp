@@ -45,7 +45,8 @@ func registerSummary(s *mcp.Server, h *handlers) {
 		Title: "Resumen del workspace",
 		Description: "Resume un workspace de Multica en números: cantidad de agentes, issues por estado, y ejecuciones, fallos, " +
 			"cancelaciones y tokens de los últimos días. Por defecto, los últimos 7 días. " +
-			"No trae títulos ni nombres de personas o de agentes. No cambia nada.",
+			"No trae títulos ni nombres de personas o de agentes. " +
+			longReadNotice + "No cambia nada.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(true)},
 	}, h.workspaceSummary)
 }

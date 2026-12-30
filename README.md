@@ -1268,7 +1268,14 @@ Resultado estructurado (un runtime):
 - 2 a la vez por usuario, sumando las 6 herramientas.
 - 8 a la vez en total, por pod.
 
-Si no hay lugar, la respuesta es un error que dice "Probá de nuevo en un minuto.". La llamada no espera en cola y no lee los issues, los comentarios, las ejecuciones ni el uso de tokens. El lugar queda libre cuando la otra llamada termina, falla o se cancela.
+Si no hay lugar, la respuesta es un error que dice la causa:
+
+- Límite por usuario: "Ya tenés 2 lecturas largas en curso. Esperá a que termine una y probá de nuevo."
+- Límite por pod: "El servicio está ocupado con otras lecturas largas. Probá de nuevo en un minuto."
+
+Si se cumplen los 2 límites, la respuesta es la del límite por usuario. La descripción de cada una de las 6 herramientas le avisa a Claude que no llame más de 2 a la vez. El aviso no evita el error: Claude decide si lo sigue.
+
+La llamada no espera en cola y no lee los issues, los comentarios, las ejecuciones ni el uso de tokens. El lugar queda libre cuando la otra llamada termina, falla o se cancela.
 
 Cerrar la app puede no cancelar la llamada: el MCP sigue leyendo. Por eso cada llamada tiene un máximo de 60 segundos desde que toma el lugar. Al vencer, el lugar queda libre y la respuesta es un error, sin datos parciales:
 

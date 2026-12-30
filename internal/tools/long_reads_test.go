@@ -20,7 +20,11 @@ import (
 	"github.com/Mikroways/multica-mcp/internal/tools"
 )
 
-const busy = "Probá de nuevo en un minuto."
+const (
+	busy     = "Probá de nuevo en un minuto." // a 429 of Multica
+	busyUser = "Ya tenés 2 lecturas largas en curso. Esperá a que termine una y probá de nuevo."
+	busyPod  = "El servicio está ocupado con otras lecturas largas. Probá de nuevo en un minuto."
+)
 
 // slowAPI is the real client, except that a search of "lento" and a read of
 // the runs of an agent or a runtime, or of the token use, wait: the test says when each one ends, and how.
@@ -170,9 +174,9 @@ func (l *longEnv) start(t *testing.T, e *env, p *mcp.CallToolParams) *longCall {
 	return c
 }
 
-// refused checks that the 6 tools answer at once that the user has to wait,
-// and that they do not read from Multica.
-func (l *longEnv) refused(t *testing.T, e *env) {
+// refused checks that the 6 tools answer at once with the text want, and that
+// they do not read from Multica.
+func (l *longEnv) refused(t *testing.T, e *env, want string) {
 	t.Helper()
 	for _, p := range longReads {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -181,7 +185,7 @@ func (l *longEnv) refused(t *testing.T, e *env) {
 		if err != nil {
 			t.Fatalf("%s waits, want an answer at once: %v", p.Name, err)
 		}
-		if text := res.Content[0].(*mcp.TextContent).Text; !res.IsError || text != busy {
+		if text := res.Content[0].(*mcp.TextContent).Text; !res.IsError || text != want {
 			t.Errorf("%s: error %v, %q", p.Name, res.IsError, text)
 		}
 	}
@@ -196,7 +200,7 @@ func TestLongReadsPerUser(t *testing.T) {
 	l := newLongEnv(t, 2)
 	l.start(t, l.users[0], slowSearch)
 	l.start(t, l.users[0], runHistory)
-	l.refused(t, l.users[0])
+	l.refused(t, l.users[0], busyUser)
 	if log := l.log.String(); !strings.Contains(log, `"reason":"long_read_limit"`) || strings.Contains(log, "lento") {
 		t.Errorf("log %s", log)
 	}
@@ -210,7 +214,7 @@ func TestLongReadsPerUser(t *testing.T) {
 	}
 	l.start(t, l.users[1], peopleUse)
 	l.start(t, l.users[1], tokenUse)
-	l.refused(t, l.users[1])
+	l.refused(t, l.users[1], busyUser)
 }
 
 // All the users together have 8 long reads at a time.
@@ -220,9 +224,57 @@ func TestLongReadsInTotal(t *testing.T) {
 		l.start(t, e, slowSearch)
 		l.start(t, e, runHistory)
 	}
-	l.refused(t, l.users[4])
+	l.refused(t, l.users[4], busyPod)
+	if log := l.log.String(); !strings.Contains(log, `"reason":"long_read_limit"`) {
+		t.Errorf("log %s", log)
+	}
 	l.api.finish <- nil
 	waitForPlace(t, l, l.users[4])
+}
+
+// With the two limits reached, the answer is the one of the user: it says what
+// the user can do.
+func TestLongReadsUserLimitGoesFirst(t *testing.T) {
+	l := newLongEnv(t, 4)
+	for _, e := range l.users {
+		l.start(t, e, slowSearch)
+		l.start(t, e, runHistory)
+	}
+	l.refused(t, l.users[0], busyUser)
+}
+
+// The 6 tools say the limit in the description, and no other tool does. A
+// search is a long read only with dates.
+func TestLongReadsInTheDescriptions(t *testing.T) {
+	const notice = "Es una lectura larga: no llames más de 2 lecturas largas a la vez."
+	want := map[string]string{
+		"buscar_issues": "Con fechas es una lectura larga: no llames más de 2 lecturas largas a la vez.",
+	}
+	for _, p := range longReads {
+		if want[p.Name] == "" {
+			want[p.Name] = notice
+		}
+	}
+	res, err := newIssueEnv(t, mode{}).cs.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, tool := range res.Tools {
+		text, long := want[tool.Name]
+		switch {
+		case long:
+			found++
+			if !strings.Contains(tool.Description, text) {
+				t.Errorf("%s: no notice of the limit: %q", tool.Name, tool.Description)
+			}
+		case strings.Contains(tool.Description, "lectura larga"):
+			t.Errorf("%s is not a long read: %q", tool.Name, tool.Description)
+		}
+	}
+	if found != 6 {
+		t.Errorf("%d tools with long reads, want 6", found)
+	}
 }
 
 // waitForPlace waits until the user can start a long read. A canceled call
@@ -258,10 +310,10 @@ func TestLongReadsGiveThePlaceBack(t *testing.T) {
 				l := newLongEnv(t, 1)
 				l.start(t, l.users[0], p)
 				last := l.start(t, l.users[0], p)
-				l.refused(t, l.users[0])
+				l.refused(t, l.users[0], busyUser)
 				end(l, last)
 				waitForPlace(t, l, l.users[0])
-				l.refused(t, l.users[0]) // one place, not 2
+				l.refused(t, l.users[0], busyUser) // one place, not 2
 			})
 		}
 	}
@@ -275,7 +327,7 @@ func TestLongReadsQuestionGivesThePlaceBack(t *testing.T) {
 			"buscar_issues":         {"texto": "lento", "desde": dec7, "proyecto": "no existe"},
 			"historial_ejecuciones": {"agente": "no existe"},
 		} {
-			if text, isErr, _ := l.users[0].tool(t, tool, args); isErr || text == busy {
+			if text, isErr, _ := l.users[0].tool(t, tool, args); isErr {
 				t.Fatalf("%s: %q", tool, text)
 			}
 		}
@@ -381,7 +433,7 @@ func TestLongReadsTimeLimitWithoutTheClient(t *testing.T) {
 			l.start(t, gone, p)
 			l.start(t, gone, p)
 			c.cut()
-			l.refused(t, l.users[0]) // the places are still taken
+			l.refused(t, l.users[0], busyUser) // the places are still taken
 			waitForPlace(t, l, l.users[0])
 		})
 	}

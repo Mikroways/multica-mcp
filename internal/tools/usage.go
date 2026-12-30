@@ -124,7 +124,8 @@ func registerUsage(s *mcp.Server, h *handlers) {
 			"Los agentes, los autopilots, los wakeups y las ejecuciones sin atribuir van aparte. " +
 			"Cada ejecución cuenta para quien empezó su cadena: por eso los números no son los de historial_ejecuciones. " +
 			"Lee las ejecuciones que podés ver, también las de agentes archivados. " +
-			"Devuelve sólo nombres, ids y números, sin emails ni contenido. No cambia nada.",
+			"Devuelve sólo nombres, ids y números, sin emails ni contenido. " +
+			longReadNotice + "No cambia nada.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(true)},
 	}, h.peopleUse)
 }
