@@ -1652,7 +1652,7 @@ El MCP tiene su propio SemVer. No copia el número de versión de Multica. Cada 
 
 | MCP | Multica mínima | Multica máxima probada |
 |---|---|---|
-| próximo release | `v0.14.3` | `v0.19.0` |
+| `v0.6.0` | `v0.14.3` | `v0.19.0` |
 | `v0.3.0` a `v0.5.0` | `v0.14.3` | `v0.14.3` |
 
 Los releases `v0.3.0` a `v0.5.0` se probaron sólo contra `v0.14.3`. No sabemos si funcionan con versiones más nuevas.
