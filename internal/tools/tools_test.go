@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -234,8 +235,11 @@ func TestProbarConfirmacion(t *testing.T) {
 	}{
 		{"accept", answer("accept", map[string]any{"confirmar": true}), "accept", true, "confirmaste"},
 		{"accept with false", answer("accept", map[string]any{"confirmar": false}), "accept", false, "no confirmaste"},
-		{"decline", answer("decline", nil), "decline", false, "rechazaste"},
-		{"cancel", answer("cancel", nil), "cancel", false, "cancelaste"},
+		{"decline", answer("decline", nil), "decline", false, "Resultado: no recibí la confirmación (decline)."},
+		{"cancel", answer("cancel", nil), "cancel", false, "Resultado: no recibí la confirmación (cancel)."},
+		{"error", func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			return nil, errors.New("no user")
+		}, "error", false, "no recibí la confirmación: hubo un error o venció la espera"},
 		{"unsupported", nil, "unsupported", false, "Tu cliente no soporta"},
 	}
 	for _, tc := range cases {
@@ -251,6 +255,38 @@ func TestProbarConfirmacion(t *testing.T) {
 				t.Errorf("text %q does not contain %q", text, tc.text)
 			}
 		})
+	}
+}
+
+// LABSMW-246: a client without a person can declare elicitation too. The
+// fields that the model reads say it.
+func TestConfirmationFieldDescriptions(t *testing.T) {
+	res, err := connect(t, nil, nil).ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]struct{ field, text string }{
+		"estado_cuenta":       {"soporta_elicitacion", "No dice que haya una persona para contestar."},
+		"probar_confirmacion": {"soporta_elicitacion", "No dice que haya una persona para contestar."},
+		"crear_issue":         {"confirmacion", "No dice que una persona contestó que no."},
+		"comentar_issue":      {"confirmacion", "No dice que una persona contestó que no."},
+		"asignar_agente":      {"confirmacion", "No dice que una persona contestó que no."},
+	}
+	for _, tool := range res.Tools {
+		w, ok := want[tool.Name]
+		if !ok {
+			continue
+		}
+		delete(want, tool.Name)
+		out, _ := tool.OutputSchema.(map[string]any)
+		props, _ := out["properties"].(map[string]any)
+		field, _ := props[w.field].(map[string]any)
+		if d, _ := field["description"].(string); !strings.Contains(d, w.text) {
+			t.Errorf("%s.%s: description %q does not contain %q", tool.Name, w.field, d, w.text)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("tools not listed: %v", want)
 	}
 }
 

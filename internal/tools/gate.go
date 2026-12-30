@@ -22,11 +22,14 @@ const (
 	FallbackSigned = "signed"
 )
 
-// Messages of the confirmation. They are short, for voice.
+// Messages of the confirmation. They are short, for voice. Without an "accept",
+// the server does not know whether a person saw the question: no message says
+// that a person refused.
 const (
 	msgNoElicitation = "Tu cliente de Claude no permite confirmar. No hice el cambio porque arranca un agente. No arranqué ningún agente."
-	msgNotConfirmed  = "No confirmaste. No hice ningún cambio."
-	msgConfirmFailed = "No pude pedir la confirmación. No hice ningún cambio."
+	msgNotConfirmed  = "No recibí la confirmación. No hice ningún cambio. " + msgNobodySaw
+	msgConfirmFailed = "No recibí la confirmación: hubo un error o venció la espera. No hice ningún cambio. " + msgNobodySaw
+	msgNobodySaw     = "Si nadie vio la pregunta, hacé la acción desde la web de Multica o desde un cliente de Claude con una persona delante."
 	msgBadConfirm    = "La confirmación no vale. Pedí la acción de nuevo, sin confirmacion."
 	msgConfirmExpird = "La confirmación venció. Pedí la acción de nuevo, sin confirmacion."
 )
