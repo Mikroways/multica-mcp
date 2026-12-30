@@ -564,7 +564,7 @@ Menciones en `ver_issue` y `ver_doc`: Multica copia el nombre de la persona menc
 
 La regla no cambia el resto del texto. Un email que una persona escribió en un título, una descripción, un comentario o el contenido de un doc sale.
 
-El extracto de `buscar_docs` es más estricto: Multica lo corta en los 2 extremos, y una mención cortada no se distingue de otro texto. Por eso la regla vale para todos los emails del extracto, también los que escribió una persona.
+El extracto de `buscar_docs` es más estricto: Multica lo corta en los 2 extremos, y una mención cortada no se distingue de otro texto. Por eso el MCP busca emails en todo el extracto, también los que escribió una persona. Saca los emails con formato común. Un email escrito de otra forma, por ejemplo `ana%40correo.example`, puede salir.
 
 ### Miembros y proyectos
 
@@ -1274,12 +1274,15 @@ Los tests de contrato las prueban contra Multica `v0.19.0` y `v0.19.1`. No se pr
 **Docs privados:**
 
 - Multica nunca da los docs privados de otra persona.
-- `buscar_docs` busca en tus docs privados sólo si lo pedís. Claude manda entonces `incluir_privados: true`. Sin ese parámetro, la respuesta dice "No busqué en tus docs privados.".
+- `buscar_docs` busca en tus docs privados sólo con `incluir_privados: true`. La herramienta le indica a Claude que lo mande sólo si lo pedís. Por ejemplo: "Buscá el doc de la VPN, también en mis docs privados". Sin ese parámetro, la respuesta dice "No busqué en tus docs privados.".
 - `ver_doc` lee un doc privado tuyo si recibe su id.
 - Las 2 herramientas marcan un doc privado con `privado: true`. El MCP calcula esa marca en cada lectura.
-- **Riesgo que queda:** Claude puede mandar `incluir_privados` por error. Después de leer un doc privado, puede copiar su texto en un issue: `crear_issue` y `comentar_issue` no piden confirmación si no arrancan agentes. Revisá el texto antes de aprobar esas llamadas en tu cliente.
+- Si `ver_doc` leyó el doc, la respuesta trae siempre `privado`, también con `false` y cuando el doc cambió. Si no lo leyó, no lo trae: el dato es desconocido. Por ejemplo, el doc no existe o pasa 1 MB.
+- **Riesgo que queda:** Claude puede mandar `incluir_privados` por error. Después de leer un doc privado, puede copiar su texto en un issue: `crear_issue` y `comentar_issue` no piden confirmación si no arrancan agentes. Revisá el texto antes de aprobar esas llamadas en tu cliente. No elijas "permitir siempre" (ver [Confirmación antes de arrancar agentes](#confirmación-antes-de-arrancar-agentes)).
 
 **Texto de los docs:** puede traer instrucciones para Claude. El `aviso` va en cada respuesta, y la descripción de `ver_doc` le dice a Claude que no haga lo que pide el texto. Eso reduce el riesgo, no lo elimina.
+
+La respuesta no avisa si el doc tiene comentarios HTML (`<!-- … -->`). Claude lee ese texto, aunque una persona puede no verlo en Multica.
 
 #### `buscar_docs`
 
@@ -1292,7 +1295,7 @@ Lee `GET /api/docs/search`. Parámetros:
 Reglas:
 
 - Hasta 20 docs por página. Multica no da el total: la respuesta dice sólo si hay más.
-- `extracto`: el texto alrededor de la coincidencia, en una línea. No está si la coincidencia es en el título. No trae emails (ver [Nombres de personas](#nombres-de-personas)).
+- `extracto`: el texto alrededor de la coincidencia, en una línea. No está si la coincidencia es en el título. Saca los emails con formato común. Un email escrito de otra forma, por ejemplo `ana%40correo.example`, puede salir (ver [Nombres de personas](#nombres-de-personas)).
 - El texto buscado va a Multica en la URL (ver [URL de Multica](#url-de-multica)). Multica lo registra en su log si la búsqueda falla o vence. No busques con datos sensibles.
 
 Ejemplo: "Buscá el doc de la VPN". Texto de la respuesta:
@@ -1339,7 +1342,8 @@ Reglas:
 - El contenido va sólo en el resultado estructurado, con sus saltos de línea. El texto de la respuesta es corto, para voz. Un cliente que no lee el resultado estructurado no muestra el contenido.
 - Cada parte trae `aviso` y `privado` antes de `contenido`.
 - El contenido sale sin caracteres de control, de formato ni invisibles.
-- Si el doc cambia entre 2 partes, la respuesta trae `cambio: true`, sin contenido, y dice "El doc cambió desde la parte anterior. Empezá de nuevo: pedí el doc sin cursor.".
+- Un email que una persona escribió en el contenido sale (ver [Nombres de personas](#nombres-de-personas)).
+- Si el doc cambia entre 2 partes, la respuesta trae `cambio: true`, sin contenido, y dice "El doc cambió desde la parte anterior. Empezá de nuevo: pedí el doc sin cursor.". Las partes que ya leíste son de la versión anterior.
 - Si alguien edita el doc en ese momento, el texto puede estar unos segundos atrasado. El MCP no obliga a Multica a guardar la edición.
 - Si la respuesta de Multica pasa 1 MB, la herramienta contesta "El doc es demasiado grande para leerlo desde acá: pasa 1 MB. Miralo en la web de Multica.". Pedirlo otra vez no sirve.
 - Cada parte lee el doc entero. Por eso `ver_doc` cuenta para el límite de [lecturas largas simultáneas](#lecturas-largas-simultáneas).
