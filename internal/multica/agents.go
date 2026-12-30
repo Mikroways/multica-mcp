@@ -7,7 +7,7 @@ import (
 	"strconv"
 )
 
-// Endpoints of the agent tools, as in Multica v0.14.3 (also v0.16.1).
+// Endpoints of the agent tools, as in Multica v0.14.3 (also v0.19.0).
 // The structs of this file are allow-lists: they read only the fields that
 // the tools show. A run of Multica also has remote_mcp_daemon_token,
 // workspace_context, auth_token, the trigger comment, the chat message, the

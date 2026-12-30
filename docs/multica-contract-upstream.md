@@ -48,13 +48,13 @@ Con la CLI de GitHub:
 gh workflow run multica-contract-upstream.yml --repo Mikroways/multica-mcp
 
 # Un release determinado. Corre los tests aunque sea la versión fijada.
-gh workflow run multica-contract-upstream.yml --repo Mikroways/multica-mcp -f tag=v0.16.1
+gh workflow run multica-contract-upstream.yml --repo Mikroways/multica-mcp -f tag=v0.19.0
 ```
 
 La entrada `commit` reemplaza el commit esperado. Sirve sólo para simular una falla: con un commit incorrecto, `TestContractLinkingFlow` falla y el workflow abre el issue.
 
 ```bash
-gh workflow run multica-contract-upstream.yml --repo <cuenta>/multica-mcp -f tag=v0.16.1 -f commit=000000000
+gh workflow run multica-contract-upstream.yml --repo <cuenta>/multica-mcp -f tag=v0.19.0 -f commit=000000000
 ```
 
 En un fork, los issues tienen que estar habilitados (**Settings** → **Features** → **Issues**).
@@ -84,7 +84,11 @@ MULTICA_CONTRACT_COMMIT=<primeros 9 caracteres del commit> \
    - `MULTICA_PINNED_TAG`: el tag del release.
    - `MULTICA_PINNED_IMAGE`: la imagen por digest del índice multi-arquitectura (`docker buildx imagetools inspect ghcr.io/multica-ai/multica-backend:<tag>`).
    - `MULTICA_PINNED_COMMIT`: los primeros 9 caracteres del label `org.opencontainers.image.revision`.
-6. Actualizá la versión del `README.md` (sección **Qué hace**).
+
+   El issue ya tiene la imagen por digest y el commit. Usalos si tu `docker` no tiene `buildx imagetools` (por ejemplo, si es podman).
+6. Actualizá el `README.md`:
+   - En la sección **Qué hace**, la versión de Multica.
+   - En [Versiones y compatibilidad con Multica](../README.md#versiones-y-compatibilidad-con-multica), la máxima de la fila **próximo release**. Si la tabla no tiene esa fila, agregala arriba de las otras, con la mínima de la fila siguiente.
 7. Corré `./test/contract/run.sh` y `go test ./...`.
 8. Cerrá el issue con el link al PR.
 

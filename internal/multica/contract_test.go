@@ -117,6 +117,109 @@ func newContractUser(t *testing.T, c *multica.Client, base, code string) contrac
 	return u
 }
 
+// backlogOption returns the ID of the status backlog and whether it parks
+// agents: an agent that gets an issue in a parked status does not start.
+// Before v0.17.0, Multica has no parks_agent field and backlog always parks:
+// configurable is false.
+func backlogOption(t *testing.T, base string, u contractUser) (id string, parks, configurable bool) {
+	t.Helper()
+	var catalog struct {
+		Statuses []struct {
+			ID         string `json:"id"`
+			Key        string `json:"key"`
+			ParksAgent *bool  `json:"parks_agent"`
+		} `json:"statuses"`
+	}
+	raw(t, base, http.MethodGet, "/api/issue-statuses", u.pat, u.ws, nil, &catalog)
+	for _, s := range catalog.Statuses {
+		if s.Key == "backlog" {
+			return s.ID, s.ParksAgent == nil || *s.ParksAgent, s.ParksAgent != nil
+		}
+	}
+	t.Fatalf("no backlog in the catalog: %+v", catalog)
+	return "", false, false
+}
+
+// parkBacklog makes backlog park the agents, as an admin does. It does
+// nothing in a version of Multica where backlog always parks.
+func parkBacklog(t *testing.T, base string, u contractUser) {
+	t.Helper()
+	id, _, configurable := backlogOption(t, base, u)
+	if !configurable {
+		return
+	}
+	raw(t, base, http.MethodPatch, "/api/issue-statuses/"+id, u.pat, u.ws, map[string]bool{"parks_agent": true}, nil)
+	if _, parks, _ := backlogOption(t, base, u); !parks {
+		t.Fatal("backlog does not park after the change")
+	}
+}
+
+// crear_issue asks for the confirmation only if the preview shows an agent.
+// So in backlog the preview must say the same as the creation, when backlog
+// parks the agents and when it does not.
+func TestContractBacklog(t *testing.T) {
+	base := os.Getenv("MULTICA_CONTRACT_URL")
+	code := os.Getenv("MULTICA_CONTRACT_DEV_CODE")
+	if base == "" || code == "" {
+		t.Skip("MULTICA_CONTRACT_URL and MULTICA_CONTRACT_DEV_CODE are not set (use test/contract/run.sh)")
+	}
+	ctx := context.Background()
+	c := multica.New(base, &http.Client{Timeout: 15 * time.Second}, "contract")
+	u := newContractUser(t, c, base, code)
+
+	// check compares the preview and the active tasks of a new issue with want.
+	check := func(t *testing.T, title string, want []string) multica.Issue {
+		t.Helper()
+		ids, err := c.PreviewTrigger(ctx, u.pat, u.ws, multica.TriggerPreview{IsCreate: true,
+			AssigneeType: "agent", AssigneeID: u.agent, Status: "backlog"})
+		if err != nil || !slices.Equal(ids, want) {
+			t.Fatalf("preview: %v %v, want %v", ids, err, want)
+		}
+		is, err := c.CreateIssue(ctx, u.pat, u.ws, multica.NewIssue{Title: title, Status: "backlog",
+			AssigneeType: "agent", AssigneeID: u.agent})
+		if err != nil || is.Status != "backlog" || is.AssigneeID != u.agent {
+			t.Fatalf("create: %+v %v", is, err)
+		}
+		active, err := c.ActiveTasks(ctx, u.pat, u.ws, is.ID)
+		var started []string
+		for _, task := range active {
+			started = append(started, task.AgentID)
+		}
+		if err != nil || !slices.Equal(started, want) {
+			t.Fatalf("started: %v %v, want %v", started, err, want)
+		}
+		return is
+	}
+
+	t.Run("without parking the agent starts", func(t *testing.T) {
+		_, parks, configurable := backlogOption(t, base, u)
+		if !configurable {
+			t.Skip("this Multica has no parks_agent (before v0.17.0): backlog always parks")
+		}
+		if parks {
+			t.Fatal("backlog of a new workspace parks the agents: the contract changed")
+		}
+		check(t, "Contrato backlog sin freno", []string{u.agent})
+	})
+
+	t.Run("with parking the agent does not start", func(t *testing.T) {
+		parkBacklog(t, base, u)
+		is := check(t, "Contrato backlog con freno", nil)
+		// Parking stops the assignment, not the comments.
+		agents, err := c.PreviewComment(ctx, u.pat, u.ws, is.ID, "Sin menciones")
+		if err != nil || len(agents) != 1 || agents[0].ID != u.agent || agents[0].Source != "issue_assignee" {
+			t.Fatalf("preview of a comment: %+v %v", agents, err)
+		}
+		if _, _, err := c.AddComment(ctx, u.pat, u.ws, is.ID, "Sin menciones", "contract-key-backlog"); err != nil {
+			t.Fatalf("comment: %v", err)
+		}
+		active, err := c.ActiveTasks(ctx, u.pat, u.ws, is.ID)
+		if err != nil || len(active) != 1 || active[0].AgentID != u.agent {
+			t.Fatalf("started by the comment: %+v %v", active, err)
+		}
+	})
+}
+
 func TestContractIssues(t *testing.T) {
 	base := os.Getenv("MULTICA_CONTRACT_URL")
 	code := os.Getenv("MULTICA_CONTRACT_DEV_CODE")
@@ -145,7 +248,7 @@ func TestContractIssues(t *testing.T) {
 		}
 	})
 
-	var parked multica.Issue // in backlog: no run
+	var parked multica.Issue // in backlog, assigned to a person: no run
 	t.Run("create, read and list", func(t *testing.T) {
 		ids, err := c.PreviewTrigger(ctx, u.pat, u.ws, multica.TriggerPreview{IsCreate: true,
 			AssigneeType: "member", AssigneeID: u.userID, Status: "todo"})
@@ -156,11 +259,6 @@ func TestContractIssues(t *testing.T) {
 			AssigneeType: "agent", AssigneeID: u.agent, Status: "todo"})
 		if err != nil || !slices.Equal(ids, []string{u.agent}) {
 			t.Fatalf("preview of an agent: %v %v", ids, err)
-		}
-		ids, err = c.PreviewTrigger(ctx, u.pat, u.ws, multica.TriggerPreview{IsCreate: true,
-			AssigneeType: "agent", AssigneeID: u.agent, Status: "backlog"})
-		if err != nil || len(ids) != 0 {
-			t.Fatalf("preview in backlog: %v %v", ids, err)
 		}
 
 		parked, err = c.CreateIssue(ctx, u.pat, u.ws, multica.NewIssue{Title: "Contrato estacionado", Description: "Detalle",

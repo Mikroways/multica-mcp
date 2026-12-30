@@ -85,17 +85,9 @@ func TestContractAgents(t *testing.T) {
 	}, &private)
 
 	t.Run("agents keep only the allow-list", func(t *testing.T) {
-		// The response of Multica has the instructions: the allow-list matters.
-		raw(t, base, http.MethodGet, "/api/agents?workspace_id="+u.ws, u.pat, u.ws, nil, &agentRaw)
-		found := false
-		for _, a := range agentRaw {
-			if _, ok := a["instructions"]; ok {
-				found = true
-			}
-		}
-		if !found {
-			t.Fatalf("GET /api/agents has no instructions field: the contract changed")
-		}
+		// Until v0.17.2 the response also has the instructions; since v0.17.3
+		// it does not. TestAgentsKeepsOnlyTheAllowList covers a response that
+		// has them, for every version.
 		agents, err := c.Agents(ctx, u.pat, u.ws)
 		if err != nil {
 			t.Fatal(err)

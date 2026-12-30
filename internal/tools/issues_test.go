@@ -324,7 +324,7 @@ func TestWriteWithoutAgentsNeedsNoConfirmation(t *testing.T) {
 			if got.AssigneeID != "user-jose" || got.ProjectID != "proj-1" || got.Priority != "high" {
 				t.Fatalf("created %+v", got)
 			}
-			// Backlog: Multica does not start the agent.
+			// This workspace parks backlog: Multica does not start the agent.
 			_, _, st = e.tool(t, "crear_issue", map[string]any{"titulo": "Para después", "asignado": "Ingeniero", "estado": "backlog", "sin_proyecto": true})
 			if st["hecho"] != true {
 				t.Fatalf("crear en backlog: %v", st)
@@ -337,6 +337,104 @@ func TestWriteWithoutAgentsNeedsNoConfirmation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// backlogNote is in the question when the agent starts from backlog.
+const backlogNote = "El issue va a backlog, pero el agente arranca igual."
+
+// backlogCases create an issue in backlog that gets the agent Ingeniero.
+func backlogCases() []writeCase {
+	return []writeCase{
+		{name: "asignado", args: map[string]any{"titulo": "Para después", "asignado": "Ingeniero", "estado": "backlog", "sin_proyecto": true}},
+		{name: "por el workflow del proyecto", args: map[string]any{"titulo": "Para después", "proyecto": "automatico", "estado": "backlog"}},
+	}
+}
+
+// Without parking, an issue in backlog starts its agent: only after a yes.
+func TestCreateInBacklogThatDoesNotParkAsksFirst(t *testing.T) {
+	for _, wc := range backlogCases() {
+		for _, yes := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/confirma %v", wc.name, yes), func(t *testing.T) {
+				el := &elicitor{action: "accept", confirm: yes}
+				e := newIssueEnv(t, mode{elicit: el})
+				e.fake.SetBacklogParks("ws-1", false)
+				text, _, st := e.tool(t, "crear_issue", wc.args)
+				q := el.asked()
+				if len(q) != 1 {
+					t.Fatalf("questions %q, want one", q)
+				}
+				contains(t, q[0], backlogNote, "Ingeniero")
+				// The note is text of the server: before the names of Multica.
+				if strings.Index(q[0], backlogNote) > strings.Index(q[0], "Contenido de Multica.") {
+					t.Errorf("the note is after the fixed line: %q", q[0])
+				}
+				created, started := len(e.fake.Issues("ws-1")) == 3, len(e.fake.Started()) == 1
+				if created != yes || started != yes || (st["hecho"] == true) != yes {
+					t.Fatalf("created %v, started %v, want %v: %q", created, started, yes, text)
+				}
+			})
+		}
+		t.Run(wc.name+"/sin elicitación", func(t *testing.T) {
+			e := newIssueEnv(t, mode{})
+			e.fake.SetBacklogParks("ws-1", false)
+			text, _, st := e.tool(t, "crear_issue", wc.args)
+			if st["confirmacion"] != tools.StateUnsupported || len(e.fake.Issues("ws-1")) != 2 || len(e.fake.Started()) != 0 {
+				t.Fatalf("the action ran: %q %v", text, st)
+			}
+		})
+		t.Run(wc.name+"/firmada", func(t *testing.T) {
+			e := newIssueEnv(t, mode{fallback: tools.FallbackSigned})
+			e.fake.SetBacklogParks("ws-1", false)
+			text, _, st := e.tool(t, "crear_issue", wc.args)
+			if st["confirmacion"] != tools.StatePending || len(e.fake.Started()) != 0 {
+				t.Fatalf("the action ran: %q %v", text, st)
+			}
+			contains(t, text, backlogNote)
+		})
+	}
+}
+
+// With parking, an issue in backlog starts no agent: no question.
+func TestCreateInBacklogThatParksDoesNotAsk(t *testing.T) {
+	for _, wc := range backlogCases() {
+		t.Run(wc.name, func(t *testing.T) {
+			el := &elicitor{action: "decline"}
+			e := newIssueEnv(t, mode{elicit: el})
+			e.fake.SetBacklogParks("ws-1", true)
+			text, _, st := e.tool(t, "crear_issue", wc.args)
+			if st["hecho"] != true || st["confirmacion"] != tools.StateNotNeeded || len(el.asked()) != 0 || len(e.fake.Started()) != 0 {
+				t.Fatalf("%q %v, asked %q, started %v", text, st, el.asked(), e.fake.Started())
+			}
+		})
+	}
+}
+
+// Outside backlog, the question has no note about backlog.
+func TestQuestionOutsideBacklogHasNoNote(t *testing.T) {
+	el := &elicitor{action: "decline"}
+	e := newIssueEnv(t, mode{elicit: el})
+	e.tool(t, "crear_issue", map[string]any{"titulo": "Ahora", "asignado": "Ingeniero", "sin_proyecto": true})
+	if q := el.asked(); len(q) != 1 || strings.Contains(q[0], "backlog") {
+		t.Fatalf("questions %q", q)
+	}
+}
+
+// Backlog parks the agents only in some workspaces: no tool can promise it.
+func TestNoToolSaysThatBacklogNeverStartsAgents(t *testing.T) {
+	e := newIssueEnv(t, mode{})
+	res, err := e.cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all strings.Builder
+	for _, tool := range res.Tools {
+		b, _ := json.Marshal(tool)
+		all.Write(b)
+	}
+	if strings.Contains(all.String(), "En backlog no arranca agentes") {
+		t.Error("a tool says that backlog never starts agents")
+	}
+	contains(t, all.String(), "En backlog, un agente asignado puede arrancar o no, según el workspace.")
 }
 
 // An agent that the preview did not show is reported.

@@ -11,7 +11,7 @@ Licencia: Apache 2.0 ([LICENSE](LICENSE)).
 - Validación local del access token: firma, `iss`, `exp`, `typ`, `aud`, `azp` y `email_verified`.
 - Vinculación única con Multica: login por código al email del access token. El MCP guarda el PAT de Multica cifrado (AES-256-GCM) y asociado al `sub` del token. Nunca guarda el email ni el JWT de Multica.
 - Herramientas de issues, con confirmación antes de arrancar agentes.
-- Validado contra Multica `v0.16.1` (tests de contrato en el CI).
+- Validado contra Multica `v0.19.0` (tests de contrato en el CI). Versiones compatibles: [Versiones y compatibilidad con Multica](#versiones-y-compatibilidad-con-multica).
 
 ## Requisitos del servidor de autorización
 
@@ -1101,6 +1101,26 @@ Para saber si tu cliente muestra la pregunta, decí "probá la confirmación de 
 
 Después de la acción, si arrancó un agente que la lista no mostró, la respuesta lo dice.
 
+### Issues en `backlog`
+
+En `backlog`, un agente asignado puede arrancar o no. Depende del workspace:
+
+| Multica y workspace | ¿Arranca el agente al crear o asignar en `backlog`? |
+|---|---|
+| Multica anterior a `v0.17.0` | No. |
+| Multica `v0.17.0` o posterior, workspace que ya existía al actualizar Multica | No. |
+| Multica `v0.17.0` o posterior, workspace creado con `v0.17.0` o posterior | Sí. |
+
+Desde Multica `v0.17.0`, un admin del workspace puede cambiar este comportamiento. En Multica, abrí **Ajustes** → **Estados de tarea** y usá **Inicio auto** en el estado Backlog.
+
+`crear_issue` no supone ninguno de los dos casos. Le pide a Multica la lista de agentes que van a arrancar:
+
+- Si el agente no arranca, el MCP crea el issue sin preguntar.
+- Si el agente arranca, el MCP te pregunta antes. La pregunta agrega: "El issue va a backlog, pero el agente arranca igual."
+- Si el agente arranca y tu cliente no muestra la pregunta, el MCP no crea el issue y te lo dice.
+
+Un comentario es distinto: en un issue asignado a un agente, arranca al agente también en `backlog`. El MCP te pregunta antes, como en cualquier otro estado.
+
 ### Confirmación firmada (apagada)
 
 Con `MCP_CONFIRMATION_FALLBACK=signed`, un cliente sin pregunta en pantalla recibe una vista previa y un valor `confirmacion`. El modelo llama otra vez con ese valor. El valor vale 5 minutos y una sola vez, y está atado al usuario, a la herramienta, a los datos resueltos y a los argumentos.
@@ -1601,6 +1621,44 @@ helm unittest charts/multica-mcp
 `helm unittest` necesita el plugin [helm-unittest](https://github.com/helm-unittest/helm-unittest) `v1.3.0`.
 
 El chart sale del starter `multiple-containers` de [mw-helm-starter](https://github.com/Mikroways/mw-helm-starter). Para mantenerlo, leé [charts/multica-mcp/README.md](charts/multica-mcp/README.md).
+
+## Versiones y compatibilidad con Multica
+
+El MCP tiene su propio SemVer. No copia el número de versión de Multica. Cada release del MCP declara un rango de versiones de Multica:
+
+| MCP | Multica mínima | Multica máxima probada |
+|---|---|---|
+| próximo release | `v0.14.3` | `v0.19.0` |
+| `v0.3.0` a `v0.5.0` | `v0.14.3` | `v0.14.3` |
+
+Los releases `v0.3.0` a `v0.5.0` se probaron sólo contra `v0.14.3`. No sabemos si funcionan con versiones más nuevas.
+
+Reglas:
+
+1. En la fila **próximo release**, la máxima probada es la versión fijada en `test/contract/multica.env`. El CI la prueba en cada PR. Las filas de releases publicados no cambian.
+2. La mínima es la versión del servidor de Multica de la organización. El CI no la prueba: se prueba a mano antes de cada tag.
+3. Mientras el MCP sea `0.x`, subir la mínima incrementa su número minor. Las notas del release lo avisan.
+4. La máxima no bloquea: el MCP no rechaza un Multica más nuevo. Un release publicado no se prueba contra las versiones posteriores a su máxima. El workflow diario `multica-contract-upstream` prueba `main` contra el último release de Multica. Si falla 2 veces, abre un issue.
+
+### Antes de crear un tag
+
+1. En un PR, reemplazá "próximo release" en la tabla por la versión del tag.
+2. Después del merge, parate en el commit de `main` que va a llevar el tag.
+3. Corré los tests de contrato contra la versión mínima. Necesitan Docker Compose y Go.
+
+   ```bash
+   # Multica v0.14.3
+   MULTICA_CONTRACT_IMAGE=ghcr.io/multica-ai/multica-backend@sha256:686227573a03c26172b35d9caedf4323fecc39e6ce43d8dfbfe2a007dd601f17 \
+   MULTICA_CONTRACT_COMMIT=5258ad93a \
+     ./test/contract/run.sh
+   ```
+
+   En `v0.14.3`, el test `TestContractBacklog/without_parking_the_agent_starts` se saltea. Es correcto: en esa versión, un agente no arranca al crear o asignar en `backlog`.
+
+4. Si un test falla, no crees el tag. Corregí el MCP, o subí la versión mínima (regla 3). Después repetí desde el paso 2.
+5. Si los tests pasan, creá el tag en ese commit.
+
+Si subís la versión mínima, actualizá la tabla. En el paso 3, actualizá también el comentario, la imagen, el commit y la nota del test salteado.
 
 ## Imagen
 

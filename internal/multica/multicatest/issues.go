@@ -57,6 +57,8 @@ type directory struct {
 	handoff  map[string]string // project id -> agent id of the start step
 	statuses []Status          // custom statuses
 
+	backlogRuns bool // backlog does not park the agents
+
 	memberJSON  map[string]map[string]any // user id -> fields of GET /api/workspaces/{id}/members
 	projectJSON map[string]map[string]any // project id -> extra fields of GET /api/projects
 
@@ -140,8 +142,23 @@ func (s *Server) AddProject(ws, id, title string) {
 	d.projects = append(d.projects, [2]string{id, title})
 }
 
+// SetBacklogParks sets whether backlog parks the agents: a new or assigned
+// issue in backlog starts no agent. The default is true, as in Multica before
+// v0.17.0 and in the workspaces that existed then. A workspace that Multica
+// v0.17.0 or later creates does not park (parks_agent = false).
+func (s *Server) SetBacklogParks(ws string, parks bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dirLocked(ws).backlogRuns = !parks
+}
+
+// parked reports whether an issue in status starts no agent when it is
+// created or assigned.
+func (d *directory) parked(status string) bool { return status == "backlog" && !d.backlogRuns }
+
 // SetProjectHandoff makes the workflow of a project hand a new issue without
-// assignee, outside backlog, to an agent (Multica issue.go CreateIssue).
+// assignee to an agent, in a status that does not park the agents (Multica
+// issue.go CreateIssue).
 func (s *Server) SetProjectHandoff(ws, projectID, agentID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -154,7 +171,7 @@ func (s *Server) SetProjectHandoff(ws, projectID, agentID string) {
 
 // handoffLocked applies the workflow handoff of a new issue.
 func (s *Server) handoffLocked(d *directory, assigneeType, assigneeID, projectID, status string) (string, string) {
-	if assigneeType == "" && status != "backlog" {
+	if assigneeType == "" && !d.parked(status) {
 		if a, ok := d.handoff[projectID]; ok && projectID != "" {
 			return "agent", a
 		}
@@ -495,9 +512,9 @@ func (s *Server) getIssue(w http.ResponseWriter, r *http.Request, d *directory) 
 }
 
 // targetsLocked returns the agent that an assignee starts: the agent, or the
-// leader of a squad. Backlog starts nothing.
+// leader of a squad. A parked status starts nothing.
 func (s *Server) targetsLocked(d *directory, assigneeType, assigneeID, status string) []string {
-	if status == "backlog" {
+	if d.parked(status) {
 		return nil
 	}
 	switch assigneeType {
@@ -639,7 +656,9 @@ type commentTrigger struct {
 
 func (s *Server) commentTriggersLocked(d *directory, is *Issue, content string) []commentTrigger {
 	var out []commentTrigger
-	if is.AssigneeType == "agent" && is.Status != "backlog" {
+	// A comment starts the assignee in every status, also in a parked backlog
+	// (TestContractBacklog).
+	if is.AssigneeType == "agent" {
 		out = append(out, commentTrigger{agentID: is.AssigneeID, source: "issue_assignee"})
 	}
 	for _, m := range mentionRe.FindAllStringSubmatch(content, -1) {
