@@ -246,7 +246,7 @@ Sólo puede operar un usuario con el email verificado en el servidor de autoriza
 | `resumen_workspace` | Resume el workspace en números: agentes, issues por estado, y ejecuciones, fallos, cancelaciones y tokens de los últimos días. Por defecto, los últimos 7 días. No trae títulos ni nombres de personas o de agentes (ver [Resumen, squads, autopilots y runtimes](#resumen-squads-autopilots-y-runtimes)). Parámetros opcionales: `dias` y `zona_horaria`. | "Dame un resumen de Acme." | No |
 | `listar_squads` | Lista los squads, hasta 20 por página. Cada squad trae descripción, líder y cantidad de miembros. Nunca trae las instrucciones (ver [Resumen, squads, autopilots y runtimes](#resumen-squads-autopilots-y-runtimes)). Parámetro opcional: `cursor`. | "¿Qué squads hay?" | No |
 | `listar_autopilots` | Lista los autopilots que podés ver, hasta 20 por página. Cada autopilot trae estado, asignado, cron con su zona horaria, próxima ejecución, y fecha y resultado de la última. Nunca trae el prompt ni los datos del webhook (ver [Resumen, squads, autopilots y runtimes](#resumen-squads-autopilots-y-runtimes)). Parámetro opcional: `cursor`. | "¿Qué autopilots fallaron?" | No |
-| `listar_runtimes` | Lista los runtimes que podés ver, hasta 20 por página. Cada runtime trae dueño, modo, si está online y la última señal. Nunca trae datos de la máquina (ver [Resumen, squads, autopilots y runtimes](#resumen-squads-autopilots-y-runtimes)). Parámetro opcional: `cursor`. | "¿Qué runtimes están online?" | No |
+| `listar_runtimes` | Lista los runtimes que podés ver, hasta 20 por página. Cada runtime trae dueño, modo, si está online y la última señal. Nunca trae los datos técnicos de la máquina. El nombre del runtime puede incluir el nombre de la máquina (ver [Resumen, squads, autopilots y runtimes](#resumen-squads-autopilots-y-runtimes)). Parámetro opcional: `cursor`. | "¿Qué runtimes están online?" | No |
 | `buscar_issues` | Busca issues por palabras o por identificador. Mira el título, la descripción y los comentarios. Por defecto, sólo los abiertos. Cada issue trae estado, creador y su tipo, y fechas. Hasta 20 por página. Filtros opcionales: `proyecto`, `incluir_cerrados` y un rango de fechas (ver [Búsqueda por fecha](#búsqueda-por-fecha)). Parámetro opcional: `pagina`. | "Buscá los issues de la VPN." | No |
 | `ver_issue` | Título, estado, asignado, creador, fechas, proyecto, descripción y los últimos comentarios, con autor y fecha. Por defecto, 2 comentarios. Parámetros opcionales: `cantidad_comentarios` y `comentarios_desde` (ver [Detalle de un issue](#detalle-de-un-issue)). | "Leeme el 182." | No |
 | `ver_estado` | Con un issue: los agentes que trabajan en él y el progreso de los sub-issues. Sin issue: los agentes que trabajan en el workspace. Hasta 20 tareas o agentes por página; el progreso de los sub-issues va sólo en la página 1. Parámetro opcional: `pagina`. | "¿Cómo va el 182?" | No |
@@ -1034,15 +1034,16 @@ Datos que nunca devuelven:
 | `resumen_workspace` | Títulos de issues, ni nombres de personas o de agentes. |
 | `listar_squads` | Las instrucciones (`instructions`). |
 | `listar_autopilots` | La descripción (`description`: puede tener el prompt), la plantilla del título (`issue_title_template`), y el token, la URL, la ruta y la pista del secreto del webhook. |
-| `listar_runtimes` | Los datos de la máquina (`device_info`, `metadata`), `daemon_id` y `launch_header`. |
+| `listar_runtimes` | Los datos técnicos de la máquina (`device_info`, `metadata`), `daemon_id` y `launch_header`. |
 
 Reglas de las 3 listas:
 
 - Hasta 20 elementos por página. Para la página siguiente, mandá el `cursor`.
 - Las fechas del resultado estructurado están en RFC 3339, en UTC.
-- "no visible" en el texto: no podés ver al líder, al asignado o al dueño, o ya no está en el workspace. El resultado estructurado trae su `id`, sin `nombre`.
+- "no visible" en el texto: no podés ver al líder, al asignado o al dueño, está archivado, o ya no está en el workspace.
 - "sin leer" en el lugar de un nombre: Multica no dio la lista de nombres. El resto de la respuesta es correcto.
-- Multica manda la lista completa en una respuesta. Si pesa más de 1 MB (por ejemplo, por prompts o instrucciones muy largos), la herramienta da un error.
+- En los 2 casos, el resultado estructurado trae el `id`, sin `nombre`.
+- Multica manda la lista completa en una respuesta. Si pesa más de 1 MB (por ejemplo, por prompts o instrucciones muy largos), la herramienta no muestra ningún elemento y contesta: "La lista es demasiado grande para una respuesta. Mirala en la web de Multica.". Pedirla otra vez no sirve.
 
 #### `resumen_workspace`
 
@@ -1096,12 +1097,21 @@ Resultado estructurado:
 }
 ```
 
-- **Ejecuciones:** cuenta las que empezaron y terminaron, por su fecha de fin. `ejecuciones` incluye `fallos` y `cancelaciones`. No cuenta las que están en curso ni las que se cancelaron en la cola. [`historial_ejecuciones`](#historial_ejecuciones) cuenta por fecha de creación, en cualquier estado: el número puede ser distinto.
-- **Agentes:** cuenta los que podés ver, sin los archivados. Las ejecuciones y los tokens son de todos los agentes, también de los que no ves.
-- `agentes` e `issues_por_estado` son los de ahora. No dependen de `dias`. Los issues son los abiertos y los cerrados.
+- **Ejecuciones:** `ejecuciones` incluye `fallos` y `cancelaciones`. El número puede ser distinto al de [`historial_ejecuciones`](#historial_ejecuciones):
+
+  | | `resumen_workspace` | `historial_ejecuciones` |
+  |---|---|---|
+  | Fecha que mira | La de fin. | La de creación. |
+  | Estados | Las que empezaron y terminaron. | Todos, también en curso y pendientes. |
+  | Período por defecto | 7 días de calendario, con hoy, en tu zona. | Las últimas 168 horas. |
+  | Agentes | Todos, también los archivados y los que no ves. | Los que ves, sin los archivados. |
+
+- **Agentes:** cuenta los que podés ver, sin los archivados. Las ejecuciones y los tokens son de todos los agentes, también de los que no ves y de los archivados.
+- `agentes`, `issues` e `issues_por_estado` son los de ahora. No dependen de `dias`. Los issues son los abiertos y los cerrados.
 - Los tokens tienen la misma demora que en [`uso_runtime`](#uso_runtime). Para el costo y los modelos, usá `uso_runtime`.
 - Si el plan del workspace limita el historial, la respuesta cubre menos días y lo dice.
-- Si una lectura falla, la respuesta es un error. No muestra ceros ni una parte de los números.
+- Si falla una de las 4 lecturas, la respuesta es un error. No muestra ceros ni una parte de los números. Si falla la lectura de los estados propios, el estado sale con su clave, por ejemplo `qa`.
+- Si la lista de agentes pesa más de 1 MB, la respuesta es: "La lista de agentes es demasiado grande. No puedo armar el resumen.". Pedir menos días no sirve. En ese caso, los números del resultado estructurado quedan en 0: no son datos.
 - Un invitado no tiene permiso para ver estos datos.
 - Tiene un límite de llamadas simultáneas (ver [Lecturas largas simultáneas](#lecturas-largas-simultáneas)).
 
@@ -1156,7 +1166,7 @@ Lee `GET /api/autopilots` y, para los nombres, `GET /api/agents` o `GET /api/squ
 - El orden es por fecha de creación, el autopilot más nuevo primero.
 - No lista autopilots archivados ni los de un proyecto privado que no ves.
 - Un invitado no tiene permiso para ver los autopilots.
-- **Falta el cron:** si Multica no da el detalle de un autopilot, ese autopilot sale igual, con "cron sin leer" y `falta_cron: true`. La primera línea dice cuántos son. Si Multica no responde, el MCP no lee los otros detalles de la página.
+- **Falta el cron:** si Multica no da el detalle de un autopilot, ese autopilot sale igual, con "cron sin leer" y `falta_cron: true`. La primera línea dice cuántos son, por ejemplo "Hay 3 autopilots. Falta el cron de 1: no pude leerlo.". Si Multica no responde o contesta 429, el MCP no lee los otros detalles de la página.
 
 Ejemplo: "¿Qué autopilots fallaron?". Texto de la respuesta:
 
@@ -1198,6 +1208,7 @@ Resultado estructurado (un autopilot):
 Lee `GET /api/runtimes` y, para el nombre del dueño, `GET /api/workspaces/{id}/members`.
 
 - Por runtime: `nombre`, `online`, `modo` (`local` o `cloud`), `dueno` (nombre e id) y `ultima_senal`.
+- Sin `dueno` o sin `ultima_senal`: Multica no informa ese dato, y el texto no lo nombra.
 - Un owner o admin del workspace ve también los runtimes privados de otras personas. Otro miembro ve los suyos, los públicos y los que compartieron con él. La respuesta no avisa de lo que no ves. Un invitado no ve runtimes.
 - El orden es por fecha de creación, el runtime más viejo primero.
 - **Nombre de la máquina:** si nadie le puso nombre al runtime, Multica puede usar el del proveedor y el de la máquina, por ejemplo "claude (laptop-ana)". Ese nombre sale. Para cambiarlo, renombrá el runtime en Multica.
